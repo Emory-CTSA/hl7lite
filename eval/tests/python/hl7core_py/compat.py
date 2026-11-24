@@ -135,14 +135,14 @@ class _Rec:
 
     def __init__(self, rec, prof: Site, rows=None):
         """rec: a MessageRecords (its batches hold this message only), or None with rows = (kind, control_id,
-        patient_to_bed rows, [(bed kind, rows)], adt rows) already split from a multi-message take (read_hl7_file)."""
+        visit_to_bed rows, [(bed kind, rows)], adt rows) already split from a multi-message take (read_hl7_file)."""
         self._rec, self._prof = rec, prof
         if rows is None:
             b = rec.batches
-            rows = (rec.kind, rec.outcome.control_id, b.patient_to_bed.to_row_dicts("ns"),
+            rows = (rec.kind, rec.outcome.control_id, b.visit_to_bed.to_row_dicts("ns"),
                     [(k.kind, k.to_row_dicts("ns")) for k in b.bed.values()], b.adt_events.to_row_dicts("ns"))
-        self.kind, self.control_id, self._p2b, beds, self._adt = rows
-        own = [r for r in self._p2b if r["source"] in (0, 1)]
+        self.kind, self.control_id, self._v2b, beds, self._adt = rows
+        own = [r for r in self._v2b if r["source"] in (0, 1)]
         self._own = own[0] if own else {}  # header-first: the message's own PID, never an OBX code
         bed = []
         for kind, krows in beds:
@@ -202,7 +202,7 @@ class _Rec:
         return [{"hospital": _s(p["hospital"]), "bed_unit": _s(p["bed_unit"]), "bed_id": _s(p["bed_id"]),
                  "pid": _s(p["patient_id"]), "visit_id": _s(p["visit_id"]), "first_name": _s(p["given_name"]),
                  "last_name": _s(p["family_name"]), "middle_initial": _s(p["middle_initial"]),
-                 "start_t": INT64_MIN if p["time_ns"] is None else p["time_ns"], "end_t": _OPEN_END} for p in self._p2b]
+                 "start_t": INT64_MIN if p["time_ns"] is None else p["time_ns"], "end_t": _OPEN_END} for p in self._v2b]
 
 
 def _alarm_channel(code) -> str:
@@ -380,9 +380,9 @@ _TAKE_EVERY = 512  # read_hl7_file: messages per add_list + take (bounds pending
 
 
 def _split_rows(out, oc, base: int) -> list:
-    """Rows of one take over the messages of `oc` (Session.add_list with base) -> per message (kind, control_id, p2b rows,
+    """Rows of one take over the messages of `oc` (Session.add_list with base) -> per message (kind, control_id, v2b rows,
     [(bed kind, rows)], adt rows), as _Rec(None, prof, rows) wants. Bed/adt rows map by source_offset - base,
-    patient_to_bed rows by the per-message counts (they are stored in message order)."""
+    visit_to_bed rows by the per-message counts (they are stored in message order)."""
     n = len(oc.kinds)
     beds = [{} for _ in range(n)]
     for kb in out.bed.values():
@@ -393,11 +393,11 @@ def _split_rows(out, oc, base: int) -> list:
     if out.adt_events.rows:
         for r in out.adt_events.to_row_dicts("ns"):
             adt[r["source_offset"] - base].append(r)
-    p2b, at = out.patient_to_bed.to_row_dicts("ns"), 0
+    v2b, at = out.visit_to_bed.to_row_dicts("ns"), 0
     res = []
     for i in range(n):
-        k = oc.patient_to_bed[i]
-        res.append((oc.kinds[i], oc.control_ids[i], p2b[at:at + k], list(beds[i].items()), adt[i]))
+        k = oc.visit_to_bed[i]
+        res.append((oc.kinds[i], oc.control_ids[i], v2b[at:at + k], list(beds[i].items()), adt[i]))
         at += k
     return res
 

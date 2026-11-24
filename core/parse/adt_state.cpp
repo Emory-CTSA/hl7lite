@@ -258,9 +258,10 @@ void AdtState::end_row(AdtId vk, const Entry& e, Change ch, bool no_pid) {
   r.has_prior_bed = true;
   r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
   r.visit_id = vid(vk, e);
+  r.start_time = e.time;   // frugal: ISS-508  the time of the row that opened or last moved the stay
 }
 
-void AdtState::merge_row(AdtId vk, const Entry& e, std::string_view patient, std::string_view prior) {
+AdtState::Row& AdtState::merge_row(AdtId vk, const Entry& e, std::string_view patient, std::string_view prior) {
   Row& r = next();
   r.change = Change::merge;
   r.patient = patient;
@@ -269,19 +270,27 @@ void AdtState::merge_row(AdtId vk, const Entry& e, std::string_view patient, std
   r.own_bed = true;
   r.bed = {e.bed3->hospital, e.bed3->unit, e.bed3->id, e.raw ? &e.raw->text : &kEmpty};
   r.visit_id = vid(vk, e);
+  return r;
+}
+
+// frugal: ISS-510  the open stay of visit vk now carries another visit ID: a merge row names the one its earlier rows carried
+// (prior_visit; empty: a placeholder visit)
+void AdtState::rename_row(AdtId vk, const Entry& e, std::string_view prior_visit) {
+  merge_row(vk, e, cur_text(e.patient), {}).prior_visit_id = prior_visit;
 }
 
 // Q2: another visit mapped to `bk` is displaced: its placement ends (an end row with its own bed and no text of the message)
+// frugal: ISS-508  an inferred end: change 4; a unit-only bed counts unit_displaced
 void AdtState::displace(AdtId bk, AdtId vk, Counts& c) {
   const AdtId* ov = occ_.get(bk);
   if (!ov || *ov == vk) return;
   const AdtId o = *ov;
   if (const Entry* oe = place_.get(o)) {
     const Entry e = *oe;
-    end_row(o, e, Change::end, true);
+    end_row(o, e, Change::end_inferred, true);
     close(o, e);
     ++c.displaced;
-    if (e.bed3->id.empty() && e.bed3->key[0] == 'd') ++st_.unit_displaced;
+    if (e.bed3->id.empty() && e.bed3->key[0] == 'd') ++c.unit_displaced;
   }
   occ_.del(bk);
 }
@@ -309,33 +318,57 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
         ++st_.shortcut;
         return rows();
       }
+  // frugal: ISS-511  the common stale case first, with no visit lookup: another patient's observation older than the bed's
+  // occupant from the same source (a replayed or late stream: every message would take the full path otherwise)
+  if (displace_on)
+    if (const AdtId* ov = occ_.get(bk))
+      if (const Entry* oe = place_.get(*ov); oe && oe->source == o.source && o.time && oe->time && *o.time < *oe->time) {
+        const Name* pn = find_name(KeyKind::patient, o.patient);
+        const Name* vn = sel.empty() ? nullptr : find_name(KeyKind::visit, sel);
+        if ((!pn || key_of_name(*pn) != oe->patient) && !(vn && key_of_name(*vn) == *ov)) {
+          ++c.stale;
+          return rows();
+        }
+      }
   const AdtId pk = key_of_name(intern(KeyKind::patient, o.patient));
-  AdtId vk{};
+  AdtId vk{}, pv{};   // pv: the patient's placeholder visit, placed, that the real visit vk re-keys
   bool ph = false;
   if (!sel.empty()) {
     vk = key_of_name(intern(KeyKind::visit, sel));
-    if (!place_.get(vk) && key(pk).n_open > 0) {   // a real visit for a patient placed under its placeholder: re-key it
-      const AdtId pv = placeholder_of(pk);
-      if (const Entry* pe = place_.get(pv)) {
-        Entry e = *pe;
-        e.placeholder = false;
-        place_.del(pv);
-        place_.put(vk, e);
-        if (const AdtId* ov = occ_.get(e.bed); ov && *ov == pv) occ_.put(e.bed, vk);
-        Key K = key(pk);
-        K.xo = id_xor(id_xor(K.xo, pv), vk);
-        kput(pk, K);
-        ++st_.rekeys;
-      }
-    }
+    if (!place_.get(vk) && key(pk).n_open > 0)
+      if (const AdtId p = placeholder_of(pk); place_.get(p)) pv = p;
   } else {
     vk = visit_less(pk, bk);
     ph = vk == placeholder_of(pk);
   }
+  // frugal: ISS-511  G4: an observation that would displace the bed's occupant but is older than the occupant's placement, from the
+  // same source, is stale: no row, no state change (checked before any edit; across sources, or with a null time: arrival order)
+  if (displace_on) {
+    const AdtId at = has_id(pv) ? pv : vk;
+    const Entry* ep = place_.get(at);
+    if (!(ep && ep->patient == pk && ep->bed == bk))
+      if (const AdtId* ov = occ_.get(bk); ov && *ov != at)
+        if (const Entry* oe = place_.get(*ov); oe && oe->source == o.source && o.time && oe->time && *o.time < *oe->time) {
+          ++c.stale;
+          return rows();
+        }
+  }
+  if (has_id(pv)) {   // a real visit for a patient placed under its placeholder: re-key it
+    Entry e = *place_.get(pv);
+    e.placeholder = false;
+    place_.del(pv);
+    place_.put(vk, e);
+    if (const AdtId* ov = occ_.get(e.bed); ov && *ov == pv) occ_.put(e.bed, vk);
+    Key K = key(pk);
+    K.xo = id_xor(id_xor(K.xo, pv), vk);
+    kput(pk, K);
+    ++st_.rekeys;
+    rename_row(vk, e, {});   // frugal: ISS-510  G11: the stay's rows so far carried no visit ID
+  }
   std::optional<Entry> cur;
   if (const Entry* ep = place_.get(vk)) cur = *ep;
   if (cur && cur->patient != pk) {   // the visit was another patient's: its placement ends
-    end_row(vk, *cur, Change::end, true);
+    end_row(vk, *cur, Change::end_inferred, true);   // frugal: ISS-508
     unindex(cur->bed, vk);
     close(vk, *cur);
     ++st_.repatient;
@@ -392,6 +425,12 @@ std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
     vk = visit_less(key_of_name(*pn), bk);
   }
   const Entry* ep = has_id(vk) ? place_.get(vk) : nullptr;
+  bool by_bed = false;
+  // frugal: ISS-512  G7: a visit ID with no placement (another visit ID than the placement's, or a placeholder): the patient's
+  // placement in the PV1-3 bed ends (end_by_bed)
+  if (!ep && pn && !sel.empty() && !o.bed.none())
+    if (const AdtId* ov = occ_.get(bed_lookup(o.bed)->bid))
+      if (const Entry* be = place_.get(*ov); be && be->patient == key_of_name(*pn)) vk = *ov, ep = be, by_bed = true;
   if (!ep) {
     ++c.unchanged;
     return rows();
@@ -401,6 +440,7 @@ std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
     ++c.stale;
     return rows();
   }
+  if (by_bed) ++c.end_by_bed;
   Row& r = next();
   r.change = Change::end;
   r.patient = cur_text(e.patient);
@@ -408,6 +448,7 @@ std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
   r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
   if (o.bed.none()) r.own_bed = true, r.bed = {e.bed3->hospital, e.bed3->unit, e.bed3->id, e.raw ? &e.raw->text : &kEmpty};
   r.visit_id = vid(vk, e);   // the placement's visit (owner 2026-11-23: never the account)
+  r.start_time = e.time;     // frugal: ISS-508
   unindex(e.bed, vk);
   close(vk, e);
   return rows();
@@ -444,12 +485,10 @@ std::span<const AdtState::Row> AdtState::merge_patient(std::string_view prior, s
     for (const AdtId v : scratch_) {
       const Entry e = *place_.get(v);
       ++c.merge_conflict;
+      end_row(v, e, Change::end_inferred, true);   // frugal: ISS-509  the ended stay's closing row (its own ids), then the merge row
       unindex(e.bed, v);
       close(v, e);
       merge_row(sv, se, sn.text, prior);
-      Row& r = rows_[nrows_ - 1];
-      r.has_prior_bed = true;
-      r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
     }
     remap(k0, k1, &sn);
     return rows();
@@ -468,7 +507,13 @@ std::span<const AdtState::Row> AdtState::merge_patient(std::string_view prior, s
 
 // frugal: REQ-080
 // frugal: ISS-503  an account merge follows MRG's surviving account; placements stay (their account is re-pointed)
-void AdtState::merge_account(std::string_view prior, std::string_view survivor) {
+std::span<const AdtState::Row> AdtState::merge_account(std::string_view prior, std::string_view survivor) {
+  nrows_ = 0;
+  merge_account_rows(prior, survivor);
+  return rows();
+}
+
+void AdtState::merge_account_rows(std::string_view prior, std::string_view survivor) {
   if (prior.empty() || survivor.empty() || prior == survivor) return;
   const Name& pn = intern(KeyKind::account, prior);
   const Name& sn = intern(KeyKind::account, survivor);
@@ -486,16 +531,27 @@ void AdtState::merge_account(std::string_view prior, std::string_view survivor) 
       place_.put(v, e);
     }
   }
-  // D15: a visit whose ID came from PID-18 (PV1-19 empty: the fallback) follows the surviving account: its names are merged with no
-  // row and its placement stays (otherwise the next message would be a new visit in the same bed, F6)
+  // D15: a visit whose ID came from PID-18 (PV1-19 empty: the fallback) follows the surviving account: its names are merged and its
+  // placement stays (otherwise the next message would be a new visit in the same bed, F6). frugal: ISS-510  G12: a placed visit
+  // that changes its ID writes a merge row naming the ID its rows carried
   if (const Name* vp = find_name(KeyKind::visit, prior)) {
     const Name& vs = intern(KeyKind::visit, survivor);
     const AdtId v0 = key_of_name(*vp), v1 = key_of_name(vs);
     const bool p0 = place_.get(v0) != nullptr, p1 = place_.get(v1) != nullptr;
-    if (v0 == v1) set_cur(v0, &vs);
-    else if (p0 && !p1) remap(v1, v0, &vs);
-    else if (!p0) remap(v0, v1, &vs);
+    AdtId kept{};   // the placed visit whose ID becomes `survivor`
+    std::string_view old;
+    if (v0 == v1) {
+      if (p0) kept = v0, old = cur_text(v0);
+      set_cur(v0, &vs);
+    } else if (p0 && !p1) {
+      kept = v0, old = cur_text(v0);
+      remap(v1, v0, &vs);
+    } else if (!p0) {
+      if (p1) kept = v1, old = cur_text(v1);
+      remap(v0, v1, &vs);
+    }
     // both placed: two open visits, left as they are
+    if (has_id(kept) && old != vs.text) rename_row(kept, *place_.get(kept), old);
   }
 }
 
@@ -513,23 +569,24 @@ std::span<const AdtState::Row> AdtState::merge_visit(std::string_view prior, std
   std::optional<Entry> e0, e1;
   if (const Entry* e = place_.get(k0)) e0 = *e;
   if (const Entry* e = place_.get(k1)) e1 = *e;
+  // frugal: ISS-510  prior_visit_id: the visit ID the stay's rows carried (the merged visit's, when the survivor keeps its ID)
+  const std::string_view old0 = cur_text(k0), old1 = cur_text(k1);
   if (k0 == k1) {
     set_cur(k0, &sn);
-    if (e0) merge_row(k0, *e0, cur_text(e0->patient), {});
+    if (e0) merge_row(k0, *e0, cur_text(e0->patient), {}).prior_visit_id = old0;
   } else if (e0 && !e1) {
     remap(k1, k0, &sn);
-    merge_row(k0, *e0, cur_text(e0->patient), {});
+    merge_row(k0, *e0, cur_text(e0->patient), {}).prior_visit_id = old0;
   } else if (e0 && e1) {
     ++c.merge_conflict;
+    end_row(k0, *e0, Change::end_inferred, true);   // frugal: ISS-509  before the remap: the row carries the prior visit ID
     unindex(e0->bed, k0);
     close(k0, *e0);
     remap(k0, k1, &sn);
-    merge_row(k1, *e1, cur_text(e1->patient), {});
-    Row& r = rows_[nrows_ - 1];
-    r.has_prior_bed = true;
-    r.prior_bed_raw = e0->raw ? std::string_view(e0->raw->text) : std::string_view();
+    merge_row(k1, *e1, cur_text(e1->patient), {}).prior_visit_id = old1 != sn.text ? old1 : old0;
   } else {
     remap(k0, k1, &sn);
+    if (e1 && old1 != sn.text) merge_row(k1, *e1, cur_text(e1->patient), {}).prior_visit_id = old1;
   }
   return rows();
 }
@@ -540,7 +597,7 @@ std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_pat
                                                      std::string_view new_account, Counts& c) {
   nrows_ = 0;
   if (prior_patient.empty() || survivor.empty() || prior_patient == survivor) return rows();
-  if (!account.empty() && !new_account.empty()) merge_account(account, new_account);
+  if (!account.empty() && !new_account.empty()) merge_account_rows(account, new_account);
   const Name* pn = find_name(KeyKind::patient, prior_patient);
   if (!pn) return rows();
   const AdtId k0 = key_of_name(*pn);
@@ -562,13 +619,11 @@ std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_pat
       merge_row(nv, *place_.get(nv), survivor, prior_patient);
       continue;
     }
-    // F4: the survivor's own placeholder placement stays; the moved one ended (merge_conflict, prior_bed_raw)
+    // F4: the survivor's own placeholder placement stays; the moved one ended (merge_conflict)
     ++c.merge_conflict;
+    end_row(v, e, Change::end_inferred, true);   // frugal: ISS-509  the moved placement's closing row (its own ids), then the merge row
     const AdtId sv = placeholder_of(k1);
     merge_row(sv, *place_.get(sv), survivor, prior_patient);
-    Row& r = rows_[nrows_ - 1];
-    r.has_prior_bed = true;
-    r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
   }
   return rows();
 }

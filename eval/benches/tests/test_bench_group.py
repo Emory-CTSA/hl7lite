@@ -177,7 +177,7 @@ def test_full_rows_sweep_labels_and_take_interval(monkeypatch):
     hc.load_site = lambda p: None
     hc.Session = lambda prof: types.SimpleNamespace(
         add=lambda m: types.SimpleNamespace(error=None),
-        take=lambda: types.SimpleNamespace(bed={"a": Batch()}, adt_events=Batch(), patient_to_bed=Batch()))
+        take=lambda: types.SimpleNamespace(bed={"a": Batch()}, adt_events=Batch(), visit_to_bed=Batch()))
     monkeypatch.setitem(sys.modules, "hl7core", hc)
     monkeypatch.delitem(sys.modules, "hl7core_bench", raising=False)
 

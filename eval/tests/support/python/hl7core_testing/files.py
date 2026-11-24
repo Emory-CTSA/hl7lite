@@ -37,19 +37,19 @@ def split_messages(text, split: str = "auto") -> list:
 
 
 # frugal: ISS-132
-def read_hl7_file(path, prof: Site, *, kinds=None, split: str = "auto", patient_to_bed: bool = True,
+def read_hl7_file(path, prof: Site, *, kinds=None, split: str = "auto", visit_to_bed: bool = True,
                   adt: bool = True) -> tuple[Outputs, Report]:
     """One file -> (Outputs, Report) on a fresh Session (a new fold stream per file). source_offset = byte offset."""
     with open(os.fspath(path), "rb") as f:
         data = f.read()
-    s = Session(prof, kinds=kinds, patient_to_bed=patient_to_bed, adt=adt)
+    s = Session(prof, kinds=kinds, visit_to_bed=visit_to_bed, adt=adt)
     add_buffer(s, data, split=split)
     return s.take(), s.report()
 
 
 # frugal: ISS-132
 def convert_msg_to_json(msg, prof: Site) -> str:
-    """json.dumps of the message's rows (to_row_dicts(time="ns")) and its patient_to_bed observations."""
+    """json.dumps of the message's rows (to_row_dicts(time="ns")) and its visit_to_bed observations."""
     rec = parse_message(prof, msg)
     return json.dumps({"kind": rec.kind, "error": rec.error, "rows": rec.to_row_dicts(time="ns"),
-                       "patient_to_bed": rec.patient_to_bed(time="ns")})
+                       "visit_to_bed": rec.visit_to_bed(time="ns")})

@@ -254,7 +254,7 @@ long count_rep_comp(sv v) {
 }
 
 #if !HL7CORE_RUNNER_LEGACY_LIB
-// full task (ISS-139): per message Session::add with profiles/sites/emory.profile.json (all bed kinds, adt_event, patient_to_bed).
+// full task (ISS-139): per message Session::add with profiles/sites/emory.profile.json (all bed kinds, adt_event, visit_to_bed).
 // Pending batches are taken every kTakeEvery messages (bounded memory) and, per column buffer, the sizes and the last data byte are
 // summed into the sink (not every byte; the Python contestants' sink does the same), so the rows are materialized and cannot be optimized away. A reject (utf8, parse, multiple_msh, missing_pid) is an error.
 constexpr unsigned kTakeEvery = 512;
@@ -653,7 +653,7 @@ struct Hl7coreRunner {
             st.bed_pending = 0;
             const hl7core::SessionOutputs out = b->take();
             for (const auto& k : out.bed) acc += batch_bytes(k);
-            acc += batch_bytes(out.adt_events) + batch_bytes(out.patient_to_bed);
+            acc += batch_bytes(out.adt_events) + batch_bytes(out.visit_to_bed);
         }
         g_sink = g_sink + acc;  // frugal: ISS-150  lexical counts: untimed_counts, after the timer
         return true;

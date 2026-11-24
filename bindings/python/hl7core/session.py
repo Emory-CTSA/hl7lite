@@ -3,7 +3,7 @@
 Message in -> typed columnar batches (Records) per site message kind (numpy views over hl7core record batches), row dicts
 only on request. Message kinds come from the site `dispatch` + `kinds` blocks (any ORU service type, plus ADT); each names
 the record it fills (`kinds.<k>.record`); no site literal here. Two
-association outputs, never merged: patient_to_bed, bed_to_observation (the bed kinds);
+association outputs, never merged: visit_to_bed, bed_to_observation (the bed kinds);
 plus message_unrouted / message_error (whole message text; ISS-146) and one Hl7CoreWarning per add/add_many/add_list
 call with that call's counts, none at take() (ISS-242).
 Times are int64 UTC epoch ns; `Records.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
@@ -23,7 +23,7 @@ from . import _core
 from .site import (Error, KindInfo, MessageError, Site, SiteError, load_site)  # noqa: F401  (re-exported)
 from .records import INT64_MIN, Records, T, TYPE_NAMES  # noqa: F401  (re-exported)
 
-_TAKE_NAMES = tuple(_core.take_names())  # adt_event, patient_to_bed, message_unrouted, message_error
+_TAKE_NAMES = tuple(_core.take_names())  # adt_event, visit_to_bed, message_unrouted, message_error
 _ERR_NAMES = list(_core.session_error_names())
 
 
@@ -55,17 +55,17 @@ _NEW = tuple.__new__
 class Outcome(NamedTuple):
     kind: str
     error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid), else None
-    rows: int          # bed and adt_event rows stored (patient_to_bed rows not included)
+    rows: int          # bed and adt_event rows stored (visit_to_bed rows not included)
     control_id: str
     warnings: tuple = ()  # frugal: ISS-242  this message's counts, in _WARN_NAMES order (dropped_no_pid, pid_conflict, no_period, unknown, errors)
 
 
 class Outcomes(NamedTuple):
-    """Session.add_list result: per-message lists, message order. patient_to_bed = its patient_to_bed rows stored."""
+    """Session.add_list result: per-message lists, message order. visit_to_bed = its visit_to_bed rows stored."""
     kinds: list
     errors: list           # reject code or None
     rows: list             # bed and adt_event rows stored
-    patient_to_bed: list
+    visit_to_bed: list
     control_ids: list
     warnings: object = None  # frugal: ISS-242  int64 array (n, 5): per message, in _WARN_NAMES order
 
@@ -75,13 +75,13 @@ class Outcomes(NamedTuple):
 
 class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
-    too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict,
-    rows, unchanged, stale, displaced, merge_conflict}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321),
+    too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, visit_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict,
+    rows, unchanged, stale, displaced, merge_conflict, end_by_bed, unit_displaced}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321),
     adt_state{patients, aliases} (gauges of the ADT state, ISS-476). Attribute access
-    mirrors the keys. patient_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
+    mirrors the keys. visit_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
     gives no patient id is not stored, counted dropped_no_pid (bed rows are kept; null_pid stays 0); a PID-3 id and an OBX
     mrn that are both present and differ count pid_conflict (DV-11). ISS-476: obs counts the observations, rows the
-    patient_to_bed rows stored (one per change; docs/HL7CORE_PY.md 3.7)."""
+    visit_to_bed rows stored (one per change; docs/HL7CORE_PY.md 3.7)."""
 
     def __getattr__(self, k):
         try:
@@ -92,28 +92,28 @@ class Report(dict):
 
 
 class Outputs:
-    """The batches of Session.take(): bed (= bed_to_observation, by site kind name), adt_events, patient_to_bed,
+    """The batches of Session.take(): bed (= bed_to_observation, by site kind name), adt_events, visit_to_bed,
     message_unrouted (a message with an unknown dispatch: code unknown_kind, ISS-146), message_error (a rejected message:
     utf8, parse, multiple_msh, missing_pid); `site` = the name of the site
     that parsed them (batch metadata, no longer a per-row column: ISS-144)."""
 
     # frugal: ISS-144
     # frugal: ISS-146
-    def __init__(self, bed: dict, adt_events: Records, patient_to_bed: Records, site: str | None = None,
+    def __init__(self, bed: dict, adt_events: Records, visit_to_bed: Records, site: str | None = None,
                  message_unrouted: Records | None = None, message_error: Records | None = None):
         self.site = site
         self.bed = bed
         self.bed_to_observation = bed  # the same objects, no copy (section 3.8)
         self.adt_events = adt_events
-        self.patient_to_bed = patient_to_bed
+        self.visit_to_bed = visit_to_bed
         self.message_unrouted = message_unrouted
         self.message_error = message_error
 
     # frugal: ISS-156
     def to_arrow(self, copy: bool = False) -> dict:
-        """kind name -> pyarrow.Table for every bed kind, adt_events, patient_to_bed, message_unrouted, message_error
+        """kind name -> pyarrow.Table for every bed kind, adt_events, visit_to_bed, message_unrouted, message_error
         (zero-copy by default; see Records.to_arrow)."""
-        bs = {**self.bed, "adt_events": self.adt_events, "patient_to_bed": self.patient_to_bed}
+        bs = {**self.bed, "adt_events": self.adt_events, "visit_to_bed": self.visit_to_bed}
         for n in ("message_unrouted", "message_error"):
             if getattr(self, n) is not None:
                 bs[n] = getattr(self, n)
@@ -123,7 +123,7 @@ class Outputs:
         b = ", ".join(f"{k}={v.rows}" for k, v in self.bed.items())
         m = "".join(f", {n}={x.rows}" for n, x in (("message_unrouted", self.message_unrouted),
                                                    ("message_error", self.message_error)) if x is not None)
-        return f"Outputs(bed[{b}], adt_events={self.adt_events.rows}, patient_to_bed={self.patient_to_bed.rows}{m})"
+        return f"Outputs(bed[{b}], adt_events={self.adt_events.rows}, visit_to_bed={self.visit_to_bed.rows}{m})"
 
 
 # frugal: ISS-132
@@ -133,7 +133,7 @@ class Session:
     """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Site instead."""
 
     # frugal: ISS-450  max_message_bytes: a longer message is errors.too_large; None: the site's options.max_message_bytes
-    def __init__(self, site: Site, *, kinds=None, patient_to_bed: bool = True, adt: bool = True,
+    def __init__(self, site: Site, *, kinds=None, visit_to_bed: bool = True, adt: bool = True,
                  max_message_bytes: int | None = None):
         if not isinstance(site, Site):
             raise TypeError("Session: a hl7core Site expected (load_site)")
@@ -141,7 +141,7 @@ class Session:
             raise ValueError("Session: max_message_bytes must be a positive integer or None")
         self.site = site
         try:
-            self._s = _core.Session(site._raw, None if kinds is None else list(kinds), patient_to_bed, adt,
+            self._s = _core.Session(site._raw, None if kinds is None else list(kinds), visit_to_bed, adt,
                                     max_message_bytes or 0)
         except ValueError as e:
             raise Error(str(e)) from None
@@ -194,8 +194,8 @@ class Session:
 
     # frugal: ISS-479
     def reset_adt_state(self):
-        """A new ADT state: the patient-to-bed map and the merge aliases are cleared, so each patient's next observation is a
-        patient_to_bed start row. take(), reset_stream() and reset_report() keep the state (one Session per ordered stream)."""
+        """A new ADT state: the visit-to-bed map and the merge aliases are cleared, so each patient's next observation is a
+        visit_to_bed start row. take(), reset_stream() and reset_report() keep the state (one Session per ordered stream)."""
         self._s.reset_adt_state()
 
     # frugal: ISS-145
@@ -208,10 +208,10 @@ class Session:
             self._infos = [r.column_infos() for r in raws]
         names, inf = self._names, self._infos
         bed = {n: Records(r, n, self._records[n], i) for n, r, i in zip(names, raws, inf)}
-        adt, p2b, unrouted, error = _TAKE_NAMES  # frugal: ISS-225  the fixed outputs' order from the ABI (hl7c_enum_name TAKE)
+        adt, v2b, unrouted, error = _TAKE_NAMES  # frugal: ISS-225  the fixed outputs' order from the ABI (hl7c_enum_name TAKE)
         # frugal: ISS-445  adt_event rows carry their site kind in the `kind` column; the batch is labelled by its record
         out = Outputs(bed, Records(raws[-4], adt, adt, inf[-4]),
-                      Records(raws[-3], p2b, p2b, inf[-3]), self.site.name,
+                      Records(raws[-3], v2b, v2b, inf[-3]), self.site.name,
                       Records(raws[-2], unrouted, unrouted, inf[-2]),  # frugal: ISS-146
                       Records(raws[-1], error, error, inf[-1]))
         return out
@@ -242,8 +242,8 @@ class MessageRecords:
             rows += [{"kind": b.kind, **r} for r in b.to_row_dicts(time)]  # an adt_event row's own `kind` column wins (ISS-445)
         return rows
 
-    def patient_to_bed(self, time: str = "ns") -> list[dict]:
-        return self.batches.patient_to_bed.to_row_dicts(time)
+    def visit_to_bed(self, time: str = "ns") -> list[dict]:
+        return self.batches.visit_to_bed.to_row_dicts(time)
 
 
 # frugal: ISS-132

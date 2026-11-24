@@ -89,7 +89,7 @@ def _dv(aspect, a, b):
     if aspect == "stays":
         ref_c, got_c = Counter(map(tuple, a)), Counter(map(tuple, b))
         if not (ref_c - got_c) and all(s[0] == "" for s in (got_c - ref_c).elements()):
-            return "DV-38"  # baseline rejects an unparseable PV1-3; hl7core keeps a null-bed patient_to_bed row
+            return "DV-38"  # baseline rejects an unparseable PV1-3; hl7core keeps a null-bed visit_to_bed row
     return None
 
 

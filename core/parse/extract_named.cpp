@@ -35,10 +35,10 @@ void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, std::spa
       if (n == fixed[k].name) break;
     return k;
   };
-  enum : std::size_t { kAdt = 0, kP2b = 1, kUnrouted = 2 };   // SessionOutputs::fixed() order
+  enum : std::size_t { kAdt = 0, kV2b = 1, kUnrouted = 2 };   // SessionOutputs::fixed() order
   SessionOptions o;
   if (!outputs.empty()) {
-    bool adt = false, p2b = false;
+    bool adt = false, v2b = false;
     for (std::size_t i = 0; i < outputs.size(); ++i) {
       const std::string& n = outputs[i];
       const KindSpec* k = profile->kind(n);
@@ -49,11 +49,11 @@ void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, std::spa
       if ((!bed && f == fixed.size()) || again) throw SiteOutputError(i);
       if (bed) o.kinds.push_back(n);
       adt = adt || f == kAdt;
-      p2b = p2b || f == kP2b;
+      v2b = v2b || f == kV2b;
     }
     o.no_bed = o.kinds.empty();
     o.adt = adt;
-    o.patient_to_bed = p2b;
+    o.visit_to_bed = v2b;
   }
   open_site(std::move(profile), std::move(o));
   auto s = std::make_unique<SiteNamed>();

@@ -98,7 +98,7 @@ string run_session(const std::vector<Fixture>& fx) {
   const SessionOutputs t = rb.take();
   for (std::size_t i = 0; i < t.bed.size(); ++i) take(out, t.bed_kinds[i].c_str(), t.bed[i]);
   take(out, "adt_event", t.adt_events);
-  take(out, "patient_to_bed", t.patient_to_bed);
+  take(out, "visit_to_bed", t.visit_to_bed);
   take(out, "message_unrouted", t.message_unrouted);
   take(out, "message_error", t.message_error);
   const SessionReport& r = rb.report();
@@ -108,11 +108,11 @@ string run_session(const std::vector<Fixture>& fx) {
          " first_too_wide_pos=" + std::to_string(r.first_too_wide.pos_or_none()) + "\n";
   // the groups come from the one counter enumeration (ISS-222), keys in enumeration order
   std::map<string, std::map<string, std::uint64_t>> g;
-  for (const char* name : {"rows", "errors", "time", "patient_to_bed"}) g[name];
+  for (const char* name : {"rows", "errors", "time", "visit_to_bed"}) g[name];
   for_each_counter(r, rb.site(), [&g](const char* grp, std::string_view k, std::int64_t v) {
     if (auto it = g.find(grp); it != g.end()) it->second[string(k)] = static_cast<std::uint64_t>(v);
   });
-  for (const char* name : {"rows", "errors", "time", "patient_to_bed"}) group(out, name, g[name]);
+  for (const char* name : {"rows", "errors", "time", "visit_to_bed"}) group(out, name, g[name]);
   return out;
 }
 

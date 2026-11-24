@@ -413,10 +413,10 @@ TEST_CASE("generated tables agree with the row structs and batches", "[batch][sc
   REQUIRE(HL7C_RECORD_COUNT == 7);
   CHECK(HL7C_RECORD_ADT_EVENT == 0);
   CHECK(HL7C_RECORD_WAVEFORM_SEGMENT == 3);
-  CHECK(HL7C_RECORD_PATIENT_TO_BED == 4);
+  CHECK(HL7C_RECORD_VISIT_TO_BED == 4);
   CHECK(HL7C_RECORD_MESSAGE_ERROR == 5);
   CHECK(HL7C_RECORD_MESSAGE_UNROUTED == 6);
-  CHECK(std::string(schema::kinds[HL7C_RECORD_PATIENT_TO_BED].name) == "patient_to_bed");
+  CHECK(std::string(schema::kinds[HL7C_RECORD_VISIT_TO_BED].name) == "visit_to_bed");
   CHECK(std::string(schema::kinds[HL7C_RECORD_MESSAGE_UNROUTED].name) == "message_unrouted");
   for (int k = 0; k < HL7C_RECORD_COUNT; ++k) {
     RecordBatch b(k);

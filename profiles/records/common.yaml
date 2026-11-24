@@ -38,7 +38,7 @@ trailer:   # appended to the `common` kinds only; the named groups below carry n
 # A column with no source is derived by the site layer (recipes, row ordinals, offsets). The scope follows the segment:
 # MSH/PID/PV1/EVN once per message, OBR once per OBR, OBX per row. A message-level source reads the first non-empty occurrence
 # of its field: when a message repeats PID or PV1 and the first one leaves the field empty, a later one's value is taken
-# (owner 2026-11-18, ISS-357; the bed rows, patient_to_bed and message_* rows). adt_event and the patient_to_bed rows of an ADT
+# (owner 2026-11-18, ISS-357; the bed rows, visit_to_bed and message_* rows). adt_event and the visit_to_bed rows of an ADT
 # message read PID/PV1/EVN/MRG per pair instead: each pair's own segments only (ISS-474, F6; MRG: adt_event only, ISS-475).
 groups:
   bed_common:   # msg_header: bed-centric rows and adt_event: bed identity, no patient columns (3.1)
@@ -57,10 +57,10 @@ groups:
     - {name: bed_raw, type: string, nullable: true, source: PV1-3, doc: "PV1-3 W"}
     - {name: source_offset, type: int64, unit: byte, doc: "message byte offset in the source"}
     - {name: source_length, type: int32, unit: byte, doc: "message length in bytes"}
-  patient_common:   # patient_to_bed and future patient-centric kinds (3.2)
-    - {name: patient_id, type: string, nullable: true, doc: "PID-3 (recipe pid_3) or the OBX patient code; never null on patient_to_bed (DV-12: no pid, no row)"}
+  patient_common:   # visit_to_bed and future patient-centric kinds (3.2)
+    - {name: patient_id, type: string, nullable: true, doc: "PID-3 (recipe pid_3) or the OBX patient code; never null on visit_to_bed (DV-12: no pid, no row)"}
     - {name: patient_id_raw, type: string, nullable: true, source: PID-3, doc: "PID-3 W of the message"}
-    - {name: visit_id, type: string, nullable: true, doc: "PID-18 (recipe pid_18), else PV1-19"}
+    - {name: visit_id, type: string, nullable: true, doc: "the visit ID rule: the first of the site's options.visit_id_sources the message sends (default PV1-19, then PID-18 recipe pid_18); visit_to_bed: the surviving ID after merges"}
     - {name: visit_id_pid18, type: string, nullable: true, doc: "candidate: PID-18 (recipe pid_18) of the message"}
     - {name: visit_id_pv119, type: string, nullable: true, source: PV1-19.1, doc: "candidate: PV1-19 of the message"}
     - {name: patient_name, type: string, nullable: true, source: PID-5, doc: "PID-5 W of the message"}

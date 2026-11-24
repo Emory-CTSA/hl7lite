@@ -1,7 +1,7 @@
 """ISS-219 (R23) prototype: cffi ABI-mode glue over libhl7core_c.so (CON-011), no compiler at install time.
 
 Same work per call as the pybind11 _core Session: add -> (kind, error, rows, control_id); add_list -> 5 lists (ABI 6: one
-hl7c_session_add_many call, the patient_to_bed count from each outcome); take -> zero-copy numpy views; report -> dict.
+hl7c_session_add_many call, the visit_to_bed count from each outcome); take -> zero-copy numpy views; report -> dict.
 Declarations are copied from cabi/include/hl7core/cabi/hl7core_c.h (HL7C_API stripped); only what the Session needs.
 """
 
@@ -41,7 +41,7 @@ void hl7c_session_free(hl7c_session* s);
 int32_t hl7c_session_bed_count(const hl7c_session* s);
 typedef struct hl7c_outcome {
   const char* kind; int64_t kind_len; const char* control_id; int64_t control_id_len; int32_t error; int64_t rows;
-  int64_t patient_to_bed; int64_t warn[5]; /* HL7C_WARN_COUNT (ISS-242): the library writes it, the struct size must match */
+  int64_t visit_to_bed; int64_t warn[5]; /* HL7C_WARN_COUNT (ISS-242): the library writes it, the struct size must match */
 } hl7c_outcome;
 hl7c_status hl7c_session_add(hl7c_session* s, const char* msg, int64_t len, int64_t source_offset, hl7c_outcome* out);
 hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, const size_t* lens,
@@ -61,7 +61,7 @@ lib = ffi.dlopen(os.path.abspath(LIB_PATH))
 
 # hl7c_type -> numpy dtype (core/generated/records/include/hl7core/generated/records/hl7core_schema.h); default uint8 (bool, uint8, arenas, list/extras)
 _DTYPES = {1: np.int8, 2: np.int16, 3: np.int32, 4: np.int64, 5: np.float32, 6: np.float64, 9: np.int64, 13: np.uint16}
-_TAKE_FIXED = 4  # HL7C_SESSION_TAKE_FIXED: adt_event, patient_to_bed, message_unrouted, message_error
+_TAKE_FIXED = 4  # HL7C_SESSION_TAKE_FIXED: adt_event, visit_to_bed, message_unrouted, message_error
 _U8 = np.dtype(np.uint8)
 _I64 = np.dtype(np.int64)
 
@@ -152,10 +152,10 @@ class Session:
                                          offs, n, oc), "add_list")
         kinds = [unpack(o.kind, o.kind_len).decode() for o in oc]
         cids = [unpack(o.control_id, o.control_id_len).decode() for o in oc]
-        return kinds, [o.error for o in oc], [o.rows for o in oc], [o.patient_to_bed for o in oc], cids
+        return kinds, [o.error for o in oc], [o.rows for o in oc], [o.visit_to_bed for o in oc], cids
 
     def take(self):
-        """-> [(owner, [[arrays] per column])]: bed kinds, adt_event, patient_to_bed, unrouted, error."""
+        """-> [(owner, [[arrays] per column])]: bed kinds, adt_event, visit_to_bed, unrouted, error."""
         n = lib.hl7c_session_bed_count(self._s) + _TAKE_FIXED
         out = ffi.new("hl7c_batch*[]", n)
         _check(lib.hl7c_session_take(self._s, out, n), "take")
@@ -170,7 +170,7 @@ class Session:
         """The one counter enumeration (ABI 6): "group.key" -> d[group][key], "messages" -> d["messages"]."""
         name = ffi.new("const char**")
         val = ffi.new("int64_t*")
-        d = {g: {} for g in ("numbers", "rows", "errors", "time", "patient_to_bed")}
+        d = {g: {} for g in ("numbers", "rows", "errors", "time", "visit_to_bed")}
         i = 0
         while True:
             st = lib.hl7c_session_counter(self._s, i, name, val)

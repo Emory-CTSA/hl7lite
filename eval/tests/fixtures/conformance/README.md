@@ -13,11 +13,11 @@ reads them in file-name order and turns CRLF / LF into CR, dropping trailing CRs
 
 ## Expected output (`expected/`)
 
-- `session.canon`: a Session over the profile `profiles/sites/emory.profile.json` (all bed kinds, patient_to_bed and ADT on):
+- `session.canon`: a Session over the profile `profiles/sites/emory.profile.json` (all bed kinds, visit_to_bed and ADT on):
   one `# add <file> kind= error= rows= cid=` line per fixture (source_offset = file index), then every batch of `take()`
   as `# take <label> rows=<n>` + its canonical JSON lines (DES-012; bed kinds in profile order, adt_event,
-  patient_to_bed, message_unrouted, message_error), then `# report ...` and one `# <group> k=v ...` line per counter
-  group (rows, errors, time, patient_to_bed; keys sorted).
+  visit_to_bed, message_unrouted, message_error), then `# report ...` and one `# <group> k=v ...` line per counter
+  group (rows, errors, time, visit_to_bed; keys sorted).
 - `extract.canon`: one ParsePlanExtractor (UTC profile = `hl7c_parse_plan_extractor_create(NULL)`), fixed binding set: MSH-7 -> dt group
   (timestamp_ns, uint8, int16), OBX-2 -> code group (uint8, string), OBX-3 -> `dict_obx3` (uint16, dictionaries on),
   OBX-5 -> float32 (routed by OBX-2), extras. Per fixture `store_rows(..., "OBX")` into a fresh batch:
@@ -83,6 +83,10 @@ review the diff, and add an entry under "Expected-file history".
     bindings with a non-zero tag, which the fix does not touch (line 592 filter), so no change was expected there.
   - `# report`: typed 39 -> 59, extras 389 -> 369, undecoded 387 -> 367 (the 20 OBX-3 fields, typed instead of extras).
   - `# dict_obx3`: empty -> the 13 OBX-3 texts in first-seen order (indices 2..14).
+- ABI 9 (ISS-506..513): `session.canon` label `# take patient_to_bed` -> `# take visit_to_bed` (record rename); its 3 rows gain the
+  two appended columns `start_time_ns` and `prior_visit_id` (both null: no closing or renaming row here); the counter line
+  `# patient_to_bed ...` -> `# visit_to_bed ...` with the new keys `end_by_bed=0` and `unit_displaced=0`. No other line;
+  `extract.canon` untouched. `digests.txt`: the `session` digest follows (652f134082b10db0 -> 9d81f3cb640e83af).
 
 ## Regenerating
 

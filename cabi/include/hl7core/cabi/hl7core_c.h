@@ -49,7 +49,7 @@ extern "C" {
 #define HL7C_DEPRECATED(msg)
 #endif
 
-#define HL7C_ABI_VERSION 8   /* frugal: ISS-208, ISS-369 */
+#define HL7C_ABI_VERSION 9   /* frugal: ISS-208, ISS-369, ISS-506 */
 /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
    4: legacy rows (hl7c_rows_*, hl7c_extract_message); 5: bed-centric sessions (hl7c_profile_*, hl7c_session_*,
    hl7c_split_buffer; ISS-132); 6: legacy rows and the five legacy records removed, records renamed (hl7c_record),
@@ -57,7 +57,10 @@ extern "C" {
    7: hl7c_profile* -> hl7c_site*, hl7c_extractor_* -> hl7c_parse_plan_extractor_*, the site (multi-output) extractor
    (hl7c_parse_plan_extractor_open, _store_outputs; ISS-358, ISS-368);
    8: hl7c_split_buffer, HL7C_SPLIT_* and HL7C_ENUM_SPLIT removed (ISS-409); HL7C_NO_EXTRAS (ISS-405); the message handle
-   hl7c_message_* (REQ-077, ISS-432); hl7c_validate_* (REQ-076, DES-058); coding_* site error names removed (ISS-403)
+   hl7c_message_* (REQ-077, ISS-432); hl7c_validate_* (REQ-076, DES-058); coding_* site error names removed (ISS-403);
+   9: record patient_to_bed -> visit_to_bed (record_version 4: start_time_ns, prior_visit_id, change 4),
+   HL7C_SESSION_NO_PATIENT_TO_BED -> HL7C_SESSION_NO_VISIT_TO_BED, hl7c_outcome.patient_to_bed -> visit_to_bed, counters
+   patient_to_bed.* -> visit_to_bed.* (ISS-506); every record's visit_id follows options.visit_id_sources (ISS-507)
    (docs/ABI_CHANGES.md) */
 
 typedef enum hl7c_result {
@@ -112,7 +115,7 @@ typedef enum hl7c_enum_group {
   HL7C_ENUM_TYPE = 3,          /* hl7c_type: column type names ("int32", "list", "extras", ...) */
   HL7C_ENUM_ITEM_KIND = 4,     /* extractor item kinds: 0 "none", then HL7C_ITEM_* (1 "dict_obx3" .. 5 "partition_key",
                                   6 "text", 7 "fill" (not bindable), 8 "row_ordinal" .. 11 "record_length") */
-  HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, patient_to_bed,
+  HL7C_ENUM_TAKE = 6,          /* the fixed outputs of hl7c_session_take after the bed kinds: adt_event, visit_to_bed,
                                   message_unrouted, message_error (HL7C_SESSION_TAKE_FIXED of them) */
   HL7C_ENUM_TIME = 7,          /* time error codes (TimeErr, the dt err_class and session time.* names), values 0..9;
                                   slots 7 and 8 are retired (ISS-119) and return NULL while 9 "no_zone" is a name: the one
@@ -216,7 +219,7 @@ HL7C_API hl7c_status hl7c_parse_plan_extractor_set_debug_log(hl7c_parse_plan_ext
  * so the site may be freed first. A session (message buffer, recipe resolver, DST fold stream, batches, report) is used
  * by one thread at a time. Message kinds come from the site `dispatch` + `kinds` blocks, by name; no site literal here.
  * Outputs of hl7c_session_take: the bed kinds (records numeric_sample, alarm, waveform_segment; the association
- * bed_to_observation), then adt_event, patient_to_bed, message_unrouted and message_error. Nothing is merged or joined.
+ * bed_to_observation), then adt_event, visit_to_bed, message_unrouted and message_error. Nothing is merged or joined.
  * Timestamps are int64 UTC epoch ns; a null value has its validity bit clear (its data slot is 0, not a sentinel). */
 typedef struct hl7c_site hl7c_site;
 typedef struct hl7c_session hl7c_session;
@@ -254,7 +257,7 @@ HL7C_API int32_t hl7c_site_fixed_offset(const hl7c_site* p, int32_t* minutes);
 HL7C_API int32_t hl7c_site_kind_count(const hl7c_site* p);
 HL7C_API hl7c_status hl7c_site_kind(const hl7c_site* p, int32_t i, hl7c_kind_info* out);
 
-#define HL7C_SESSION_NO_PATIENT_TO_BED 1  /* flags: no patient_to_bed observations */
+#define HL7C_SESSION_NO_VISIT_TO_BED 1  /* flags: no visit_to_bed observations */
 #define HL7C_SESSION_NO_ADT 2             /* flags: no adt_event rows */
 /* kinds: nkinds bed kind names to emit (NULL / 0: every bed kind of the site); HL7C_E_RANGE, position = the index of a
  * name that is not a bed kind of the site. */
@@ -287,9 +290,9 @@ typedef struct hl7c_outcome {
   const char* control_id;  /* MSH-10, same lifetime */
   int64_t control_id_len;
   int32_t error;           /* HL7C_SESSION_OK or a reject code */
-  int64_t rows;            /* bed and adt_event rows stored (patient_to_bed rows not included) */
-  int64_t patient_to_bed;  /* patient_to_bed rows stored (ISS-476: one per change of the patient-to-bed mapping, counter
-                              patient_to_bed.rows; the observations are counter patient_to_bed.obs) */
+  int64_t rows;            /* bed and adt_event rows stored (visit_to_bed rows not included) */
+  int64_t visit_to_bed;  /* visit_to_bed rows stored (ISS-476: one per change of the visit-to-bed mapping, counter
+                              visit_to_bed.rows; the observations are counter visit_to_bed.obs) */
   int64_t warn[HL7C_WARN_COUNT]; /* this message's warning counts, by HL7C_ENUM_WARN index (ISS-242) */
 } hl7c_outcome;
 
@@ -305,12 +308,12 @@ HL7C_API hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* m
  * (hl7core/io/split.h, hl7io_split_buffer, in the source tree under tools/io). */
 /* Starts a new DST fold-resolution stream (a new file); a session starts with none. */
 HL7C_API void hl7c_session_reset_stream(hl7c_session* s);
-/* frugal: ISS-479  Clears the ADT state (ISS-476, ABI 8 addition): the current patient-to-bed map and the merge aliases, so each
- * patient's next observation is a patient_to_bed start row. take, reset_stream and reset_report keep the state: it belongs to one
+/* frugal: ISS-479  Clears the ADT state (ISS-476, ABI 8 addition): the current visit-to-bed map and the merge aliases, so each
+ * patient's next observation is a visit_to_bed start row. take, reset_stream and reset_report keep the state: it belongs to one
  * ordered stream of messages (one session per stream). NULL s: nothing. */
 HL7C_API void hl7c_session_reset_adt_state(hl7c_session* s);
 /* Moves the batches out: n must be bed_count + HL7C_SESSION_TAKE_FIXED, else HL7C_E_RANGE. out[i] for i < bed_count = the
- * batch of bed kind i, then adt_event, patient_to_bed, message_unrouted, message_error. Each is a new batch the caller
+ * batch of bed kind i, then adt_event, visit_to_bed, message_unrouted, message_error. Each is a new batch the caller
  * frees; the session starts new, empty ones. A freed batch's buffers go back to its session for a later take to reuse
  * (ISS-237); batches may be freed on any thread, before or after the session. */
 #define HL7C_SESSION_TAKE_FIXED 4
@@ -322,10 +325,11 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   rounding, too wide, not numeric, empty OBX-5 = null; first_too_wide_index: ordinal of the first message with a too_wide
  *   value since the last reset_report, first_too_wide_pos: byte offset of its OBX-5 field in that message, both -1 when
  *   none: ISS-223, ABI 6 additive); rows.<site kind>; errors.<session error name>; time.<time error name> (plus gap_shifted, fold_second, fold_*: ISS-269);
- *   patient_to_bed.{displaced,dropped_no_pid,merge_conflict,null_pid,null_time,obs,pid_conflict,rows,stale,unchanged} (null_pid
- *   is 0 since ISS-145; dropped_no_pid: an observation without a patient id from its own source, not stored; pid_conflict: PID-3
- *   and OBX mrn both non-empty and different; ISS-476, ABI 8 additive: obs counts the observations seen, rows the rows stored,
- *   one per change of the patient-to-bed mapping, unchanged/stale/displaced/merge_conflict as docs/HL7CORE_PY.md 3.7);
+ *   visit_to_bed.{displaced,dropped_no_pid,end_by_bed,merge_conflict,null_pid,null_time,obs,pid_conflict,rows,stale,unchanged,
+ *   unit_displaced} (ABI 9: renamed from patient_to_bed.*; null_pid is 0 since ISS-145; dropped_no_pid: an observation without a
+ *   patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and different; ISS-476: obs counts
+ *   the observations seen, rows the rows stored, one per change of the visit-to-bed mapping,
+ *   unchanged/stale/displaced/merge_conflict/end_by_bed/unit_displaced as docs/HL7CORE_PY.md 3.7);
  *   bad_utf8 (no group: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive); adt_state.{aliases,patients}
  *   (ISS-476, last: gauges of the ADT state after the last message). *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
@@ -341,10 +345,10 @@ HL7C_API hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void
  * hl7c_parse_plan_extractor_free, _counter (the keys of hl7c_session_counter), _reset_report and _set_debug_log serve both. A
  * plan-mode call (bind,bind_kind, set_dictionaries, dictionary_text, set_extras, store) on a site extractor and a site
  * call (output_*, store_outputs, reset_stream) on a plan extractor return HL7C_E_ARG, position 0.
- * outputs: n names of the outputs to emit, any order, none twice: the site's bed kinds and adt_event, patient_to_bed,
+ * outputs: n names of the outputs to emit, any order, none twice: the site's bed kinds and adt_event, visit_to_bed,
  * message_unrouted, message_error (the HL7C_ENUM_TAKE names). NULL / 0: every output in hl7c_session_take order. An unknown
  * or repeated name: HL7C_E_RANGE, position = its index. An output left out is not emitted (a bed kind, adt_event and
- * patient_to_bed rows are not derived; rejects and unrouted rows are counted but their rows are dropped). */
+ * visit_to_bed rows are not derived; rejects and unrouted rows are counted but their rows are dropped). */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* const* outputs, int32_t n,
                                                     hl7c_parse_plan_extractor** out);
 HL7C_API int32_t hl7c_parse_plan_extractor_output_count(const hl7c_parse_plan_extractor* e);   /* 0 for NULL or a plan extractor */

@@ -5033,9 +5033,9 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
     SessionOptions opt;   // the Session the extractor must match
   };
   std::vector<Case> cases;
-  cases.push_back({{"patient_to_bed", "vitals", "message_error"}, [] { SessionOptions o; o.kinds = {"vitals"}; o.adt = false; return o; }()});
-  cases.push_back({{"adt_event"}, [] { SessionOptions o; o.no_bed = true; o.patient_to_bed = false; return o; }()});   // no bed kind
-  cases.push_back({{"message_unrouted", "alarm", "waveform", "adt_event", "patient_to_bed"},
+  cases.push_back({{"visit_to_bed", "vitals", "message_error"}, [] { SessionOptions o; o.kinds = {"vitals"}; o.adt = false; return o; }()});
+  cases.push_back({{"adt_event"}, [] { SessionOptions o; o.no_bed = true; o.visit_to_bed = false; return o; }()});   // no bed kind
+  cases.push_back({{"message_unrouted", "alarm", "waveform", "adt_event", "visit_to_bed"},
                    [] { SessionOptions o; o.kinds = {"alarm", "waveform"}; return o; }()});
   for (const Case& c : cases) {
     INFO(c.names[0]);
@@ -5050,7 +5050,7 @@ TEST_CASE("site extractor: named outputs resolve (the error carries the index), 
     std::int64_t off = 0;
     for (const string& m : msgs) {
       const Session::Outcome a = ref.add(m, off), b = x.store_named_outputs(m, off, ptrs);
-      CHECK((a.kind == b.kind && a.err == b.err && a.rows == b.rows && a.control_id == b.control_id && a.patient_to_bed == b.patient_to_bed &&
+      CHECK((a.kind == b.kind && a.err == b.err && a.rows == b.rows && a.control_id == b.control_id && a.visit_to_bed == b.visit_to_bed &&
              a.warn == b.warn));
       off += 100;
     }

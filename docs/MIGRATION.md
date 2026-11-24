@@ -47,12 +47,12 @@ C++ code that includes `hl7core/parse/sites/site.hpp` or `recipe.hpp`:
 
 | hl7lite call (module) | hl7core call | note |
 |---|---|---|
-| `read_hl7_file(file, history_fn, current_fn)` (hl7_io) | `hc.Session` (one per file and thread), `hc.Session.add_list` with the file's messages (split by your file reader), then `hc.Session.take` | returns `Outputs`: bed kinds, `adt_events`, `patient_to_bed`, `message_error`, `message_unrouted`; no history/current parquet, no stays |
+| `read_hl7_file(file, history_fn, current_fn)` (hl7_io) | `hc.Session` (one per file and thread), `hc.Session.add_list` with the file's messages (split by your file reader), then `hc.Session.take` | returns `Outputs`: bed kinds, `adt_events`, `visit_to_bed`, `message_error`, `message_unrouted`; no history/current parquet, no stays |
 | `hl7_data_factory(HierarchicalMessage(...), stream)` (hl7_ds) | `hc.parse_message` (prof, text, stream) | a rejected or unknown message is a value (`hc.MessageRecords` `.error`, `.kind`), not `ValueError`; `strict=True` raises `hc.MessageError` |
 | `.to_row_dicts(time_as_epoch)` | `hc.MessageRecords.to_row_dicts` (`time="ns"`, `"datetime64"` or `"iso"`) | bed rows carry no patient columns (see Columns) |
 | `.to_row_json`, `convert_msg_to_json(msg)` (hl7_io) | `json.dumps(hc.parse_message(prof, msg).to_row_dicts(time="ns"))` | |
-| `.get_pid_loc_mapping()` | `hc.MessageRecords.patient_to_bed` | one row per observation; no start/end |
-| `update_patient_info(history, current, ids)` (hl7_io) | none | patient-to-bed stays are the caller's join of `patient_to_bed` with the bed rows (`docs/HL7CORE_PY.md` section 4) |
+| `.get_pid_loc_mapping()` | `hc.MessageRecords.visit_to_bed` (ABI 9; `patient_to_bed` before) | one row per change of the visit-to-bed mapping (start, move, end, merge, inferred end); a closing row carries its stay's `start_time_ns` |
+| `update_patient_info(history, current, ids)` (hl7_io) | none | visit-to-bed stays are the caller's join of `visit_to_bed` with the bed rows (`docs/HL7CORE_PY.md` section 4) |
 | `TimeStream` (hl7_time) | `hc.Session` (its DST fold stream); `hc.Session.reset_stream` for a new file | |
 | `parse_time`, `c_parse_time` (hl7_datatypes, parse_time_tz) | none | times arrive as int64 UTC epoch ns columns (`*_ns`); `hc.format_time` formats them |
 | `extract_bed_id` (hl7_extractor_common) | none | `hospital`, `bed_unit`, `bed_id` columns of every bed record (profile recipe `pv1_3`) |
@@ -96,8 +96,8 @@ hl7lite v0.2.0 row column -> hl7core column. Same name and meaning: `control_id`
 | `UoM` | `unit` |
 | `values` | numeric: `value` (+ `value_text`); alarm: `value_text`; waveform: `samples` (+ `samples_text`) |
 | `pd_samp_ms` | waveform `sample_period_ms` |
-| `pid`, `visit_id`, `first_name`, `last_name`, `middle_initial` (`pat_fn`, `pat_ln` in `read_hl7_file`) | moved to `patient_to_bed`: `patient_id`, `visit_id`, `given_name`, `family_name`, `middle_initial` |
-| `pat_infos` `start_t` / `end_t` | `patient_to_bed` `time_ns` (no end) |
+| `pid`, `visit_id`, `first_name`, `last_name`, `middle_initial` (`pat_fn`, `pat_ln` in `read_hl7_file`) | moved to `visit_to_bed`: `patient_id`, `visit_id`, `given_name`, `family_name`, `middle_initial`. `visit_id` follows the site's `options.visit_id_sources` (default PV1-19, then PID-18; hl7lite: PID-18, then PV1-19: set `["PID-18", "PV1-19"]` for its rule; DV-15) |
+| `pat_infos` `start_t` / `end_t` | `visit_to_bed` `time_ns` of the start or move row; the end is the stay's closing row (change 2 or 4), whose `start_time_ns` repeats the start |
 | `nsamp`, `values_nested`, `seg_id`, `dir`, `file` | dropped (`nsamp` = `len(samples)`; position: `source_offset`, `source_length`) |
 
 New columns and the full schema: `docs/HL7CORE_PY.md` section 3.

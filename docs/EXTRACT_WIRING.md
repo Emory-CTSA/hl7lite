@@ -101,11 +101,11 @@
   `hl7c_batch_create_columns`. The Python binding has `ParsePlanExtractor` and `new_batch`; the wheel checks the ABI version at import.
 - ABI 7 (ISS-358, ISS-368): the C calls are `hl7c_parse_plan_extractor_*` (the list above under its ABI 3 names). The site extractor
   (`ParsePlanExtractor::open_site` / `store_outputs`, the engine of `Session`) is public in C and Python: `hl7c_parse_plan_extractor_open(site,
-  outputs, n, &e)` names the outputs (site bed kinds, `adt_event`, `patient_to_bed`, `message_unrouted`, `message_error`; none: all in
+  outputs, n, &e)` names the outputs (site bed kinds, `adt_event`, `visit_to_bed`, `message_unrouted`, `message_error`; none: all in
   `hl7c_session_take` order), `_store_outputs(e, msg, len, source_offset, batches, &outcome)` appends one message to the caller's
   batches (one per output, each of its record; rejects and the outcome as `hl7c_session_add`), `_output_count`, `_output_name`,
   `_reset_stream`; `_counter` / `_reset_report` / `_set_debug_log` / `_free` are shared. An output left out is not emitted: a bed kind, `adt_event` or
-  `patient_to_bed` named by no output is not derived (its rows and the rows of the messages that need it are not made), while a reject
+  `visit_to_bed` named by no output is not derived (its rows and the rows of the messages that need it are not made), while a reject
   or unrouted row with no output is dropped but counted. A parse_plan-mode call on a site extractor, and the reverse, return `HL7C_E_ARG`.
   Python: `ParsePlanExtractor.open(site, outputs=None)`, `.outputs()`, `.store_outputs(message, batches, source_offset=0)`, `.reset_stream()`,
   `new_batch("<record>")` for an output batch; `report()` has the `Session.report` shape. docs/ABI_CHANGES.md.

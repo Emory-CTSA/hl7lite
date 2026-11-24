@@ -62,7 +62,7 @@ def _prof():
 
 
 def core(*msgs):
-    """hl7core on each message: {"kind", "error", "rows", "p2b", "report"} (rows = bed/adt rows, p2b = patient_to_bed)."""
+    """hl7core on each message: {"kind", "error", "rows", "v2b", "report"} (rows = bed/adt rows, v2b = visit_to_bed)."""
     import hl7core as hc
     out = []
     for m in msgs:
@@ -75,7 +75,7 @@ def core(*msgs):
         # frugal: ISS-146: the message tables as pseudo report keys (code, hl7_type, truncated) per row
         for t in ("message_unrouted", "message_error"):
             rep[t] = [(r["code"], r["hl7_type"], r["truncated"]) for r in getattr(res, t).to_row_dicts()]
-        out.append({"kind": o.kind, "error": o.error, "rows": rows, "p2b": res.patient_to_bed.to_row_dicts(), "report": rep})
+        out.append({"kind": o.kind, "error": o.error, "rows": rows, "v2b": res.visit_to_bed.to_row_dicts(), "report": rep})
     return out
 
 
@@ -137,7 +137,7 @@ ROW_MAP = {"msh_time": "msg_time_ns", "profile": "msg_profile", "hl7_type": "hl7
            "obx_start_t": "obx_time_ns", "value_type": "value_type", "UoM": "unit", "ref_range": "ref_range",
            "pd_samp_ms": "sample_period_ms", "nsamp": "nsamp"}
 ROW_PATIENT = {"pid": "patient_id", "visit_id": "visit_id", "first_name": "given_name", "last_name": "family_name",
-               "middle_initial": "middle_initial"}  # baseline row key -> patient_to_bed (or adt) column
+               "middle_initial": "middle_initial"}  # baseline row key -> visit_to_bed (or adt) column
 PAT_MAP = {"hospital": "hospital", "bed_unit": "bed_unit", "bed_id": "bed_id", "pid": "patient_id",
            "visit_id": "visit_id", "first_name": "given_name", "last_name": "family_name",
            "middle_initial": "middle_initial", "start_t": "time_ns", "end_t": None}
@@ -156,7 +156,7 @@ def _event(r):
 def collapse(pats, event=None):
     """A baseline's patient observations of ONE message under hl7core's change rule (ISS-476, Q6), as a fresh Session sees them:
     an end (A03, A11) or a planned event has no stay to change; an observation without a bed is no change; a patient seen
-    again in the same bed is unchanged. What is left is comparable with hl7core's patient_to_bed rows (one per change)."""
+    again in the same bed is unchanged. What is left is comparable with hl7core's visit_to_bed rows (one per change)."""
     if event in _END or event in _PLANNED:
         return []
     cur, out = {}, []
@@ -186,7 +186,7 @@ def diff(r, c):
         return out
     if len(r["rows"]) != len(c["rows"]):
         out.append(("n_rows", len(r["rows"]), len(c["rows"])))
-    p0 = c["p2b"][0] if c["p2b"] else {}
+    p0 = c["v2b"][0] if c["v2b"] else {}
     # core emits rows grouped per kind; align them to the baseline's OBR order by service name. Row pairing needs equal row
     # counts: when they differ (the baseline dedups, DV-17) only the count is a difference here, not the row fields.
     crows = []
@@ -210,9 +210,9 @@ def diff(r, c):
             else:
                 out.append((k, v, "<unmapped>"))
     pats = collapse(r["pats"] or [], _event(r))
-    if len(pats) != len(c["p2b"]):
-        out.append(("n_pats", len(pats), len(c["p2b"])))
-    for a, b in zip(pats, c["p2b"]):
+    if len(pats) != len(c["v2b"]):
+        out.append(("n_pats", len(pats), len(c["v2b"])))
+    for a, b in zip(pats, c["v2b"]):
         for k, v in a.items():
             if PAT_MAP.get(k):
                 out.append(("pat." + k, v, b.get(PAT_MAP[k], "<absent>")))
@@ -236,10 +236,10 @@ def ref_obs(r, fields):
 
 
 def core_obs(c, fields, rep=()):
-    """(kind, error, rows, patient_id of each patient_to_bed row, first-row fields (row, else its first patient_to_bed row), report subset)."""
+    """(kind, error, rows, patient_id of each visit_to_bed row, first-row fields (row, else its first visit_to_bed row), report subset)."""
     row = c["rows"][0] if c["rows"] else {}
-    p = c["p2b"][0] if c["p2b"] else {}
-    return (c["kind"], c["error"], len(c["rows"]), [p["patient_id"] for p in c["p2b"]],
+    p = c["v2b"][0] if c["v2b"] else {}
+    return (c["kind"], c["error"], len(c["rows"]), [p["patient_id"] for p in c["v2b"]],
             {f: row.get(f, p.get(f, "<absent>")) for f in fields}, _nz({k: c["report"][k] for k in rep}))
 
 
@@ -251,12 +251,12 @@ def observe(msg, rf, cf, rep=()):
 
 
 def core_seq(*msgs):
-    """hl7core over a message sequence on ONE Session: the patient_to_bed rows as (patient_id, visit_id, bed_id, time_ns)."""
+    """hl7core over a message sequence on ONE Session: the visit_to_bed rows as (patient_id, visit_id, bed_id, time_ns)."""
     import hl7core as hc
     s = hc.Session(_prof())
     for m in msgs:
         s.add(m)
-    return [(r["patient_id"], r["visit_id"], r["bed_id"], r["time_ns"]) for r in s.take().patient_to_bed.to_row_dicts()]
+    return [(r["patient_id"], r["visit_id"], r["bed_id"], r["time_ns"]) for r in s.take().visit_to_bed.to_row_dicts()]
 
 
 def ref_py(v, code, *args):

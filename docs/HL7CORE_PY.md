@@ -13,10 +13,10 @@ Goals
   for tests) but columnar first: numpy views over hl7core `RecordBatch`, row dicts only on request.
 - G2 No hl7lite limitations: message kinds come from the site (`dispatch` + `kinds`), so any ORU service type
   (not only OBR-4 `182777000`/`196616`/`69121`) and ADT are handled with no code change; no site literal in the binding.
-- G3 Two association outputs, never merged inside the binding, with no notion of run or stay: (1) `patient_to_bed`
+- G3 Two association outputs, never merged inside the binding, with no notion of run or stay: (1) `visit_to_bed`
   (time-stamped patient/bed observations); (2) `bed_to_observation` (bed-centric rows: vitals/numeric, alarm, waveform and
   site-defined kinds; bed identity, no patient columns). ADT yields
-  `adt_event` rows and `patient_to_bed` observations. Stays are derived later by joining (1) with (2) on time.
+  `adt_event` rows and `visit_to_bed` observations. Stays are derived later by joining (1) with (2) on time.
 - G4 Times: site zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
   `tz` required for sites); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
 - G5 Threading per docs/DESIGN.md: `Site` shared and immutable; `Session` (message, resolver, time stream, builders,
@@ -38,7 +38,7 @@ prof = hc.load_site(path_or_json)          # str path, PathLike, JSON text or di
 prof.name; prof.zone; prof.kinds()             # [KindInfo(name, output, family)], family in bed|adt|patient
 # prof.recipe: no such call exists (planned, never built); recipe results are columns (bed_id, patient_id, ...)
 
-s = hc.Session(prof, *, kinds=None, patient_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
+s = hc.Session(prof, *, kinds=None, visit_to_bed=True, adt=True)   # per thread; kinds=None -> all bed kinds
 s = hc.Session(prof, max_message_bytes=N)      # ISS-450: a longer message -> errors.too_large + one message_error row, before any
                                                # parse; N a positive int; None (default): the site's options.max_message_bytes (absent: no limit)
 s.add(message: str | bytes | buffer) -> Outcome         # Outcome(kind: str, error: str | None, rows: int, control_id: str)
@@ -50,7 +50,7 @@ s.report() -> Report; s.reset_report()
 
 out.bed: dict[str, Batch]                      # by site kind name: "vitals", "alarm", "waveform", site kinds
 out.adt_events: Batch                          # adt_event (.kind "adt_event"; each row's site kind in its `kind` column, ISS-445)
-out.patient_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
+out.visit_to_bed: Batch                      # patient/bed observations, one row each, nothing merged (section 3.7)
 out.bed_to_observation: dict[str, Batch]       # = out.bed viewed as association rows (section 3.8); same objects, no copy
 out.message_unrouted: Batch                    # unknown dispatch, one row per message, whole text (section 3.10, DV-22)
 out.message_error: Batch                       # rejected message (utf8, parse, multiple_msh, missing_pid), whole text
@@ -60,7 +60,7 @@ hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="site" | "u
 
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
 rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # MessageRecords(kind, error, batches)
-rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.patient_to_bed() -> list[dict]
+rec.to_row_dicts(time="ns" | "datetime64" | "iso") -> list[dict]; rec.visit_to_bed() -> list[dict]
 
 # parse-only pass, no Session and no rows (ISS-157): one C++ loop, counts aggregated over the call.
 # ISS-184: benchmark / diagnostic hooks, NOT in the main module: `import hl7core_bench as hb` (the hl7core._bench extension,
@@ -173,7 +173,7 @@ Columnar access (ISS-156): the numpy views (`column`, `validity`, `list_column`)
 is zero-copy over the same buffers (`large_string` / `large_binary` / `large_list`; only bool columns are
 built by a copy) and the arrays keep the batch alive, so they stay valid after the next `take()`; `to_arrow(copy=True)` is
 the same values cast to string/binary (lists stay large_list), with its own copy of every buffer (owner Q3). `Outputs.to_arrow()` and `Session.take_arrow()` return `{kind: pa.Table}`
-(bed kinds, `adt_events`, `patient_to_bed`, `message_unrouted`, `message_error`).
+(bed kinds, `adt_events`, `visit_to_bed`, `message_unrouted`, `message_error`).
 
 View lifetime (ISS-390, fixes ISS-393): every `data()` / `validity()` / `offsets()` array (and a `to_arrow()` table built on them) keeps
 its Batch alive and counts as a live view (`Batch.exports`). `ParsePlanExtractor.store_message` / `store_rows` / `store_outputs` into a
@@ -216,9 +216,9 @@ running Python (only 3.12 was verified here). The GIL is never released.
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), `duplicate_segment` (a repeated MSH, PID, PV1 or EVN whose values are not
-extracted, per segment; an ADT^A17 swap gives an adt_event and a patient_to_bed row per PID/PV1 pair, ISS-439), `mrg_ignored`
+extracted, per segment; an ADT^A17 swap gives an adt_event and a visit_to_bed row per PID/PV1 pair, ISS-439), `mrg_ignored`
 (an MRG of an ADT message: A34/A40 merges are not applied, per segment), ...), `time[err]` (`bad_time`, `bad_offset`,
-`too_short`, `gap_shifted`, `fold_second`, `fold_out_of_order`, `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; ISS-269, docs/DESIGN.md: nonzero keys only; counted once per message at its successful end, a rejected or rolled-back message counts nothing, the end check runs only for a message that resolved a fold cell, and scans first if an open fold cell would trigger the scan, so a message stored in several calls is checked once with its final values; on an extractor's own stream `decode_time` counts a message only after a store call has counted it, a message decoded but never stored adds only `fold_second` and `fold_unresolved`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `patient_to_bed` (`obs`,
+`too_short`, `gap_shifted`, `fold_second`, `fold_out_of_order`, `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; ISS-269, docs/DESIGN.md: nonzero keys only; counted once per message at its successful end, a rejected or rolled-back message counts nothing, the end check runs only for a message that resolved a fold cell, and scans first if an open fold cell would trigger the scan, so a message stored in several calls is checked once with its final values; on an extractor's own stream `decode_time` counts a message only after a store call has counted it, a message decoded but never stored adds only `fold_second` and `fold_unresolved`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `visit_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
 Per-message problems are values (Outcome/Report), never exceptions. `add()` (that message), and `add_many()`, `add_list()` (once per call)
@@ -270,21 +270,22 @@ kinds:                                       # new top-level key: message kind n
 Types: `ts` = timestamp_ns int64 UTC (nullable via validity), `str` = string, `?` = nullable.
 
 Record naming (ABI 6, R18/R22; docs/GLOSSARY.md): the records are `adt_event` 0, `alarm` 1, `numeric_sample` 2,
-`waveform_segment` 3, `patient_to_bed` 4, `message_error` 5, `message_unrouted` 6 (ids by column group, then name). Renamed:
+`waveform_segment` 3, `visit_to_bed` 4 (`patient_to_bed` until ABI 8), `message_error` 5, `message_unrouted` 6 (ids by column group, then name). Renamed:
 `patient_adt_event` -> `adt_event`, `bed_alarm` -> `alarm`, `bed_numeric_sample` -> `numeric_sample`, `bed_waveform_segment` ->
 `waveform_segment`; the five legacy records of those names (ids 0..4 until ABI 5, with `lab_result`) are gone. A profile kind
 names its record with `kinds.<k>.record` (was `output`), so the profile name and the record name are now the same string.
 "Kind" is the site's message kind; the Python batch class is `Records`.
 
-Schema after ISS-144 (record_version 2 of every bed kind, except adt_event (4: ISS-445 kind column, ISS-475 MRG columns), patient_to_bed (3, ISS-476 change columns) and numeric_sample (3, ISS-442 notes column); docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
+Schema after ISS-144 (record_version 2 of every bed kind, except adt_event (4: ISS-445 kind column, ISS-475 MRG columns; 5: ISS-507 the visit ID rule), visit_to_bed (3, ISS-476 change columns; 4, ISS-506 `start_time_ns`, `prior_visit_id`) and numeric_sample (3, ISS-442 notes column); docs/HL7CORE_REVIEW.md section (c)). `W` = the whole field (all
 repetitions, escapes untouched, one string); no bed kind has positional `extras`; "" and HL7 `""` are null in every nullable
 string column (O-8). The site name is batch metadata (`Outputs.site`), not a column.
 3.1 `bed_common` (replaces `common` for bed kinds and adt_event): `msg_time_ns ts?` MSH-7; `msg_tz_offset_min int16?`;
 `control_id str` MSH-10; `seq int32` row ordinal in message; `hl7_type str` MSH-9 W (dispatch reads c1/c2); `sending_app str?`
 MSH-3 W; `sending_facility str?` MSH-4 W; `processing_id str?` MSH-11 c1; `msg_profile str?` MSH-21 W (DV-13); `hospital str?`,
 `bed_unit str?`, `bed_id str?` PV1-3 via `pv1_3` (Q12); `bed_raw str?` PV1-3 W; `source_offset int64`, `source_length int32`.
-3.2 `patient_common` (patient_to_bed and future patient kinds): `patient_id str?` PID-3 recipe `pid_3`; `patient_id_raw str?` PID-3 W;
-`visit_id str?` PID-18 recipe, else PV1-19 (primary, Q13); candidates `visit_id_pid18 str?`, `visit_id_pv119 str?`; `patient_name str?`
+3.2 `patient_common` (visit_to_bed and future patient kinds): `patient_id str?` PID-3 recipe `pid_3`; `patient_id_raw str?` PID-3 W;
+`visit_id str?` the visit ID rule (ISS-507): the first of the site's `options.visit_id_sources` the message sends, default PV1-19,
+then PID-18 recipe (docs/PROFILES.md; the same rule as adt_event's); candidates `visit_id_pid18 str?`, `visit_id_pv119 str?`; `patient_name str?`
 PID-5 W; `given_name str?`, `family_name str?`, `middle_initial str?` PID-5 recipe (Q29); `patient_class str?` PV1-2.
 3.3 `numeric_sample` (vitals; one row per OBX, Q15): bed_common + `src str?` OBR-21; `service str?` OBR-4 W; `service_code str?`
 OBR-4 c1 (dispatch key); `obr_start_ns ts?` OBR-7; `obr_end_ns ts?` OBR-8 (empty = OBR-7); `obx_time_ns ts?` OBX-14; `obx_id str?`
@@ -300,7 +301,8 @@ period OBX; samples after the last one: null, `errors.no_period`; unknown unit: 
 ISS-143); `samples list<float32>` (non-numeric -> NaN); `samples_text str?` OBX-5 W when a token is non-numeric or inexact.
 3.6 `adt_event` (a faithful log of the ADT messages, REQ-078; one row per PID/PV1 pair, one per EVN without a pair, ISS-474):
 bed_common + `event_code str` (MSH-9 c2, else the row's EVN-1; Q22, DV-24); `event_time_ns ts?` the row's EVN-2;
-`event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys, as sent); `prior_hospital`, `prior_bed_unit`,
+`event_tz_offset_min int16?`; `patient_id str?`, `visit_id str?` + `visit_id_pid18`, `visit_id_pv119` (event keys, as sent;
+`visit_id` by the visit ID rule of 3.2, record_version 5, ISS-507); `prior_hospital`, `prior_bed_unit`,
 `prior_bed_id str?` PV1-6 via `pv1_3` (Q23); `prior_bed_raw str?` PV1-6 W; `kind str` the site message kind of the row (record_version
 3, ISS-445: a site with several adt-family kinds labels each row with its own; `Outputs.adt_events.kind` is the record name
 `adt_event`, and `MessageRecords.to_row_dicts` takes `kind` from this column). Record_version 4 (ISS-475) appends the pair's MRG:
@@ -311,36 +313,47 @@ row's ordinal in the message. Pairing (REQ-081, REQ-082): a PID opens a pair; an
 the first pair); a second PV1 opens a new pair with the same PID; each pair reads only its own segments (an A17 is two pairs). A
 repeated MSH (where the site keeps the message) and a pair's second MRG count `errors.duplicate_segment`; a pair without PV1
 `errors.missing_segment` when its event's structure has a PV1 (not A30, A34-A36, A43, A44, A46-A49).
-3.7 `patient_to_bed` (association 1; one row per change of the patient-to-bed mapping, record_version 3, ISS-476, REQ-079):
-patient_common + `hospital`,
+3.7 `visit_to_bed` (association 1; one row per change of the visit-to-bed mapping; record_version 4, ABI 9: renamed from
+`patient_to_bed`, ISS-476, ISS-506, REQ-079): patient_common + `hospital`,
 `bed_unit`, `bed_id str?` (the bed keys); `bed_raw str?` PV1-3 W; `time_ns ts?` (MSH-7, or OBR-7 for OBX codes;
 null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-centric message, 2 OBX vendor patient code);
 `control_id str`, `seq int32` (message id, row ordinal); `source_offset int64` (the message key, joins to the other kinds); `event_code str?`
 (ADT rows: as 3.6; null on bed messages, F11); `patient_id_pid str?`, `patient_id_obx str?` (both candidates of the
 message on every row, like `visit_id_pid18`/`visit_id_pv119`/`patient_id_raw`/`patient_name`; `patient_id` = this row's source
-value, after merges the surviving id, Q9); `change uint8` (0 start, 1 move, 2 end, 3 merge); `prior_patient_id str?` (merge rows:
-the identifier the mapping came from); `prior_bed_raw str?` (move and end rows: the bed left).
+value, after merges the surviving id, Q9); `visit_id` the stay's visit (the visit ID rule, section 3.2; after merges the surviving
+ID; null for a stay with no visit ID, a placeholder); `change uint8` (0 start, 1 move, 2 end, 3 merge, 4 end inferred);
+`prior_patient_id str?` (merge rows: the identifier the mapping came from); `prior_bed_raw str?` (move and end rows: the bed left);
+`start_time_ns ts?` (closing rows, change 2 and 4: the `time_ns` of the start or move row that opened the stay, ISS-508; null on
+other rows); `prior_visit_id str?` (merge rows that rename a visit: the `visit_id` the stay's earlier rows carried, null for a
+placeholder; visit-merge rows name the merged visit, ISS-510; null on other rows).
 The Session keeps an ADT state across messages (one Session per ordered stream; `take()`, `reset_stream()` and `reset_report()`
-keep it, `reset_adt_state()` clears it): the current bed of each patient. An observation whose bed equals the current one adds no
-row (`patient_to_bed.unchanged`; also an observation without a bed: unknown is not a change); another bed is a `start` or `move`
-row; A03/A11 end the stay (`end`, the bed of PV1-3, else the stored one); planned events (A05, A14-A16 and their cancels) change
-nothing; another patient in an occupied bed ends the occupant's stay (an `end` row with the stored bed and no PID text of the
-message, `patient_to_bed.displaced`), except a bed message's OBX-code id next to its PID id (two ids of one patient,
-`pid_conflict`); an observation older than the stored one from the same source changes nothing (`patient_to_bed.stale`). Merges
-(ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3 to PID-18, A42/A50 MRG-5 to PV1-19, A44
-moves the account's stay from patient MRG-1 to PID-3; a stay of the prior id becomes the survivor's (`merge` row; a survivor
-with a stay of its own keeps its bed, `patient_to_bed.merge_conflict`), and later rows carry the surviving ids. A39, A51 and
-the MRG of other events are logged in adt_event only (`errors.mrg_ignored`). `patient_to_bed.obs` counts the observations,
-`patient_to_bed.rows` the rows stored (as `Outcome.patient_to_bed`); `adt_state.patients` and `adt_state.aliases` are gauges
-of the state after the last message.
+keep it, `reset_adt_state()` clears it): the open placements, one visit in one bed (ISS-502). An observation whose bed equals the
+current one adds no row (`visit_to_bed.unchanged`; also an observation without a bed: unknown is not a change); another bed is a
+`start` or `move` row; A03/A11 end the stay (`end`, the bed of PV1-3, else the stored one); an A03/A11 whose visit has no
+placement ends the patient's placement in its PV1-3 bed (`visit_to_bed.end_by_bed`, ISS-512); planned events (A05, A14-A16 and
+their cancels) change nothing. An end no message states is change 4 (ISS-508): another visit in an occupied bed ends the
+occupant's stay (with the stored bed and no PID text of the message, `visit_to_bed.displaced`; a unit-only bed also counts
+`visit_to_bed.unit_displaced`), and so does a visit seen under another patient. A bed message's OBX-code id next to its PID id is
+one placement under two names (both on the row, `pid_conflict`, ISS-513). An observation older than the stored one from the
+same source changes nothing, and so does a displacing observation older than the occupant's placement from the same source
+(`visit_to_bed.stale`, ISS-511). Merges (ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3
+to PID-18, A42/A50 MRG-5 to PV1-19, A44 moves the account's stay from patient MRG-1 to PID-3; a stay of the prior id becomes the
+survivor's (`merge` row), and later rows carry the surviving ids. A survivor with a stay of its own keeps its bed: the prior's
+stay ends first (a change 4 row with the IDs its start row carried, its own bed), then the merge row (`prior_bed_raw` null),
+`visit_to_bed.merge_conflict` (ISS-509). A stay whose visit ID changes writes a merge row naming the old one in `prior_visit_id`:
+a placeholder named by its first real visit ID, a PID-18 visit following an account merge (D15), a visit merge (ISS-510). So
+every stay that ends gets exactly one closing row with its start row's `visit_id`, read through the merge rows (ISS-514). A39,
+A51 and the MRG of other events are logged in adt_event only (`errors.mrg_ignored`). `visit_to_bed.obs` counts the
+observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.patients` and `adt_state.aliases`
+are gauges of the state after the last message.
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID
 segment, empty or `""` PID-3, unresolved recipe, OBX codes without an mrn) is not stored and is counted
-`patient_to_bed.dropped_no_pid`; the bed rows and the adt_event row stay, the message is never skipped. So `patient_id` is
-never null here. A PID-3 id and an OBX mrn that are both present and differ count `patient_to_bed.pid_conflict` (both rows
-kept, DV-11). A null time is kept and counted `patient_to_bed.null_time`.
+`visit_to_bed.dropped_no_pid`; the bed rows and the adt_event row stay, the message is never skipped. So `patient_id` is
+never null here. A PID-3 id and an OBX mrn that are both present and differ count `visit_to_bed.pid_conflict` (both rows
+kept, DV-11). A null time is kept and counted `visit_to_bed.null_time`.
 3.10 `message_unrouted`, `message_error` (ISS-146, DV-22/DV-37; kind ids 10 message_error, 11 message_unrouted, appended
-after patient_to_bed): one row per message; `control_id str?` MSH-10, `msg_time_ns ts?` MSH-7 (parsed without the fold
+after visit_to_bed): one row per message; `control_id str?` MSH-10, `msg_time_ns ts?` MSH-7 (parsed without the fold
 stream), `hl7_type str?` MSH-9 W (null when the message did not parse); `code str` (`unknown_kind`, or the reject code `utf8`,
 `parse`, `multiple_msh`, `missing_pid`); `source_offset int64`, `source_length int32` (the whole message); `text str` the
 message, cut on a UTF-8 boundary to the site option `options.error_text_max_bytes` (default 1048576; invalid UTF-8 bytes
@@ -360,9 +373,9 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | hl7_type (shaped str/list) | hl7_type raw text | Q30 |
 | control_id, deployment | control_id, processing_id (MSH-11 c1) | DV-13 |
 | hospital, bed_unit, bed_id | same (bed_common) + sending_facility (MSH-4 W), sending_app (MSH-3 W) | bed identity stays; Q12 |
-| pid, visit_id | moved: patient_to_bed patient_id (+ patient_id_pid/_obx), visit_id (+ visit_id_pid18/_pv119) | bed rows carry no patient columns (G3) |
-| first_name, last_name (pat_fn, pat_ln in read_hl7_file) | moved: patient_to_bed given_name, family_name | G3 |
-| middle_initial (always '') | moved: patient_to_bed middle_initial (PID-5 read) | G3, Q29 |
+| pid, visit_id | moved: visit_to_bed patient_id (+ patient_id_pid/_obx), visit_id (+ visit_id_pid18/_pv119) | bed rows carry no patient columns (G3) |
+| first_name, last_name (pat_fn, pat_ln in read_hl7_file) | moved: visit_to_bed given_name, family_name | G3 |
+| middle_initial (always '') | moved: visit_to_bed middle_initial (PID-5 read) | G3, Q29 |
 | src | src | |
 | msg_type (OBR-4 c2) | service (OBR-4 W) + service_code (c1); compat rebuilds msg_type = service c2 | DV-02; kind is the site's |
 | start_t, end_t | obr_start_ns, obr_end_ns | |
@@ -375,24 +388,24 @@ hl7lite v0.2.0 column -> hl7core (rows of `to_row_dicts` / `read_hl7_file`; pat_
 | pd_samp_ms | waveform sample_period_ms float32; dropped elsewhere (always NaN) | |
 | nsamp | dropped (= len(samples)); compat rebuilds it | ISS-144 |
 | seg_id, dir, file | dropped; source_offset/source_length; compat adds them | file layout is test-only |
-| pat_infos (get_pid_loc_mapping) | patient_to_bed rows; update_patient_info -> compat only | binding has no stays |
+| pat_infos (get_pid_loc_mapping) | visit_to_bed rows; update_patient_info -> compat only | binding has no stays |
 | pat_infos start_t / end_t | time_ns; start/end only in compat | INT64_MIN open end in compat |
 
 ## 4. The patient-to-bed join is the user's query (owner ruling 2026-10-29: not precomputed, for now)
 
-The binding returns `patient_to_bed` and `bed_to_observation` as separate tables and never joins them: no `consolidate`,
+The binding returns `visit_to_bed` and `bed_to_observation` as separate tables and never joins them: no `consolidate`,
 no runs/stays, no patient_bed_map, no `assign_patients` in the public API. The join below is the contract a query
 (pandas `merge_asof`, SQL ASOF/window join, DuckDB) should implement; `hl7core_testing.assign_patients(bed_batch,
-patient_to_bed, *, at="obr_start_ns")` is a reference implementation used only by tests and the compat layer (vectorized,
+visit_to_bed, *, at="obr_start_ns")` is a reference implementation used only by tests and the compat layer (vectorized,
 returns a new batch = `bed_batch` + patient_common columns, null where unmatched; inputs unchanged). Precomputing it in the
 binding can be reconsidered later.
-- Join rule: for each bed observation, the patient of the latest `patient_to_bed` row on the same bed
+- Join rule: for each bed observation, the patient of the latest `visit_to_bed` row on the same bed
   (`hospital`, `bed_unit`, `bed_id`, all non-null) with `time_ns <= t`, where `t` = column `at`; null if there is none.
   Ties on equal `time_ns`: the later row (input order, then `seq`) wins. Null `t`, null bed key or null `time_ns` rows
-  never match. Since ISS-476 the rows are changes: a matched `end` row (`change` 2) means no patient. `patient_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
+  never match. Since ISS-476 the rows are changes: a matched `end` row (`change` 2) means no patient. `visit_to_bed` has no null-`patient_id` rows (ISS-145): a message without a usable pid adds no row for
   that source (an ADT message without PID is rejected, `missing_pid`; a bed message keeps its bed rows), so the earlier
   mapping stands. No expiry: the match persists indefinitely (open question Q36).
-- Implementation: sort `patient_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time
+- Implementation: sort `visit_to_bed` by (key, time_ns, order), factorize keys of both sides, `np.searchsorted` on time
   within each key block (O((n+m) log m)).
 - Source preference is not applied: all sources are equal observations; a caller wanting one source filters first.
 - hl7lite stay logic (`update_patient_info`, history/current, A,B,A first-stay, `own` header-first fill) is not in the
@@ -425,11 +438,11 @@ eval/tests/python/hl7lite/{test_golden,test_hl7_parsing,test_legacy_app,test_par
 | tokenize_hl7_message, HierarchicalMessage (hl7_tokenizer, hl7_ds) | opaque holders of the raw text (no token lists); tests that inspect tokens stay hl7lite-only |
 | hl7_data_factory(omsg, stream=None) (hl7_ds) | parse_message(prof, text, stream); ValueError on unknown_kind / error as hl7lite |
 | TimeStream (hl7_time) | a Session used only for its time stream |
-| .to_row_dicts(time_as_epoch) / .to_row_json | compat header-first patient fill from the message's own patient_to_bed rows + legacy names; `values` = float32->str round-trip repr only (exact input text stays in the `value_text` / `samples_text` columns, debugging only); datetime64 or ns |
-| .get_pid_loc_mapping() | patient_to_bed rows of that message renamed (pid, first_name, start_t, end_t=INT64_MIN) |
+| .to_row_dicts(time_as_epoch) / .to_row_json | compat header-first patient fill from the message's own visit_to_bed rows + legacy names; `values` = float32->str round-trip repr only (exact input text stays in the `value_text` / `samples_text` columns, debugging only); datetime64 or ns |
+| .get_pid_loc_mapping() | visit_to_bed rows of that message renamed (pid, first_name, start_t, end_t=INT64_MIN) |
 | read_hl7_file(file, history_fn, current_fn, verify_message=False) (hl7_io) | hl7core_testing.add_buffer, compat stay logic (prior=parquet), compat own-header fill, seg_id/dir/file, pat_fn/pat_ln; returns (data, pat_infos); `verify_message=True` -> NotImplementedError (Q31) |
 | read_hl7_file_for_segment(file, fields, verify_message) (hl7_io) | new testing helper `message_fields(text, [(seg, field)])` over C++ `Message` field access |
-| update_patient_info(history, current, patient_ids) (hl7_io) | compat-only reimplementation of hl7lite's stay logic (history/current, A,B,A first-stay) over patient_to_bed rows -> (history, bed_to_pat dict, next); test-only parity |
+| update_patient_info(history, current, patient_ids) (hl7_io) | compat-only reimplementation of hl7lite's stay logic (history/current, A,B,A first-stay) over visit_to_bed rows -> (history, bed_to_pat dict, next); test-only parity |
 | extract_bed_channel_data(msg, dirname, filename, seg_id) (hl7_io) | to_row_dicts(time="ns") + file columns |
 | convert_msg_to_json(msg) (hl7_io) | json.dumps(parse_message(...).to_row_dicts(time="ns")) |
 | get_file_list(dir, ext) (emory.fs_utils) | copied, pure path code |
@@ -445,22 +458,22 @@ H2 (C++, ISS-131), each step lands with its tests:
 1. Schema review (owner): `common.yaml` -> `bed_common.yaml` + `patient_common.yaml`; numeric_sample (+src,
    service_code/name), alarm (`code` = OBX-3, + channel_type, value_type), waveform_segment (+value_type, unit,
    ref_range), adt_event (+offset, keys, prior location, event_code_msh/_evn), candidate columns (hospital_pv1/_msh4,
-   visit_id_pid18/_pv119, patient_id_pid/_obx, channel_id_obx4_21/_obx3), new patient_to_bed (no patient_bed_map);
+   visit_id_pid18/_pv119, patient_id_pid/_obx, channel_id_obx4_21/_obx3), new visit_to_bed (no patient_bed_map);
    record_version bumps, regenerated `core/generated/records/`, digests, DDL.
 2. Site: `kinds` and `requires` in the loader/validator (`site.cpp`) and the `hl7core-profile` compiler;
    `profiles/vendors/ihe_pcd.yaml`, Emory `channel_to_type` table, recompiled `emory.profile.json`; PROFILES.md update.
-3. `BedRowBuilder` (new `bed_rows.{hpp,cpp}`, beside legacy_rows): header + adt_event + patient_to_bed. Reuses from
+3. `BedRowBuilder` (new `bed_rows.{hpp,cpp}`, beside legacy_rows): header + adt_event + visit_to_bed. Reuses from
    legacy_rows.cpp: MSH/PV1/PID header extraction through recipes, the time path (TimeParser + per-builder TimeResolver,
    rejected message leaves the stream unchanged), vendor OBX patient codes (`ObxPat`, R-21), error-code style.
    New: honours MSH-2 separators, first repetition instead of `shape` errors (Q18), writes generated schema columns.
 4. ORU kinds: per-OBR dispatch, OBR/OBX loop (reused from legacy_rows minus R-22 dedup), `decode_floats` for value.
 5. Waveform: sample-OBX selection and period (reused selection logic), samples via `decode_numbers(float*)`.
-6. Catch2 tests for patient_to_bed emission incl. each source, null pid, null time (no consolidation in C++).
+6. Catch2 tests for visit_to_bed emission incl. each source, null pid, null time (no consolidation in C++).
 H3 (ISS-132): C ABI 5 (`hl7c_profile_load/free` shared handle, `hl7c_session_create/add/add_buffer/take/report/reset`,
 kinds by name; ABI 4 symbols kept); pybind `Site`, `Session`, `Batch` name access + numpy views,
 `to_row_dicts`, `parse_message`, `format_time`, `parse_time`; `hl7core_testing.assign_patients` (reference join in numpy, rule in section 4; not in the public API); `hl7core_testing`
 (parquet, file reading/splitting, convert_msg_to_json, compat incl. hl7lite stay logic). Tests in `eval/tests/python/hl7core_py/`.
-Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + patient_to_bed usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat
+Order: H2.1 -> H2.2 -> H2.3 -> H3 ABI/Session skeleton (adt + visit_to_bed usable) -> H2.4 -> H2.5 -> H2.6 -> H3 assign/testing/compat
 -> H4 differential (ISS-133) -> H5 bench (ISS-134) -> H6 retire ABI 4 (ISS-135).
 
 
@@ -472,13 +485,13 @@ the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_tex
 1. Empty/absent OBX-5: accepted (row emitted); OVERRIDE detail (Q17): `value` null, nothing in extras, counted `numbers.empty`.
 2. OBR-4 c2 not a `Signal` name: accepted (dispatch on c1, c2 kept as service_name).
 3. Empty/unknown OBX-3: accepted (keep rows, null channel counted, same defaults).
-4. Bad time: accepted (null column, counted, message kept); a bad MSH-7 patient_to_bed observation is kept with null time (Q34).
+4. Bad time: accepted (null column, counted, message kept); a bad MSH-7 visit_to_bed observation is kept with null time (Q34).
 5. Off-grid/short offsets, long fractions: accepted (TimeParser rules).
 6. Leap second 23:59:60: accepted (land ISS-136).
 7. A,B,A bounce: resolved by structure: no stays in the binding; hl7lite first-stay behavior lives in compat only.
 8. New visit_id: resolved by structure: no stays in the binding; each observation carries its visit_id.
-9. Two patient sources disagree: accepted (both observations with `source`) + OVERRIDE: `patient_id_pid` / `patient_id_obx` columns; superseded by DV-11 (ISS-145): also counted `patient_to_bed.pid_conflict` and warned.
-10. Empty pid observation: superseded by DV-12 (ISS-145): not stored, counted `patient_to_bed.dropped_no_pid` and warned; bed rows kept.
+9. Two patient sources disagree: accepted (both observations with `source`) + OVERRIDE: `patient_id_pid` / `patient_id_obx` columns; superseded by DV-11 (ISS-145): also counted `visit_to_bed.pid_conflict` and warned.
+10. Empty pid observation: superseded by DV-12 (ISS-145): not stored, counted `visit_to_bed.dropped_no_pid` and warned; bed rows kept.
 11. `profile`: accepted (profile name; `msg_profile` = MSH-21 c1).
 12. `hospital`: accepted (PV1-3 primary) + OVERRIDE: `hospital_pv1`, `hospital_msh4` columns.
 13. `visit_id`: accepted (PID-18 then PV1-19 primary) + OVERRIDE: `visit_id_pid18`, `visit_id_pv119` columns.
@@ -489,9 +502,9 @@ the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_tex
 18. Shapes/separators: accepted (honour MSH-2, first repetition, count `shape`, `multiple_msh` error).
 19. Dispatch scope: accepted (per OBR).
 20. MSH-9 ORU guard: accepted (`requires` in the IHE layer).
-21. Missing PID/PV1: accepted for PV1 (null bed, counted); OVERRIDE for no PID: rows kept and the patient_to_bed row kept with its bed, patient_id null; superseded by ISS-137/ISS-145 (ADT rejected `missing_pid`; a bed message keeps its rows, its PID observation is dropped and counted, an OBX-code observation with its own mrn stays).
+21. Missing PID/PV1: accepted for PV1 (null bed, counted); OVERRIDE for no PID: rows kept and the visit_to_bed row kept with its bed, patient_id null; superseded by ISS-137/ISS-145 (ADT rejected `missing_pid`; a bed message keeps its rows, its PID observation is dropped and counted, an OBX-code observation with its own mrn stays).
 22. ADT event code: accepted (primary MSH-9 c2 else EVN-1; EVN-2 else null) + OVERRIDE: `event_code_msh`, `event_code_evn` columns.
-23. ADT map semantics: resolved by structure: no stays in the binding (an ADT message is one patient_to_bed row, source 0).
+23. ADT map semantics: resolved by structure: no stays in the binding (an ADT message is one visit_to_bed row, source 0).
 24. Map time base: resolved by structure: no stays in the binding (`time_ns` per observation; the join uses `time_ns <= t`).
 25. Map persistence: resolved by structure: no stays in the binding; no `prior`, persistence is the caller's.
 26. `bed_raw`, `patient_class`: accepted (bed_common / patient_common).
@@ -502,13 +515,13 @@ the ISS-144 schema (section 3: whole fields, obx_id/subid/instance_id, value_tex
 31. `verify_message=True`: accepted (NotImplementedError).
 32. Time stream content: accepted (list in the register).
 33. Stream scope: accepted (compat resets per file).
-34. Null-time observation: OVERRIDE: kept with null time (validity mask), counted `patient_to_bed.null_time`.
+34. Null-time observation: OVERRIDE: kept with null time (validity mask), counted `visit_to_bed.null_time`.
 35. `seg_id`: accepted (compat only).
 36. Q-H2-9: component 1 in the column; full text in extras when more than one component or repetition (MSH-3, -4, -11, -21; see 3.1).
 
 New rulings (binding, 2026-10-29)
 R1. Alarm `code` = OBX-3 as written; the hl7lite composite OBX-4:OBX-21 stays in `channel_id_obx4_21` (inspection).
-R2. Two association outputs, no run/stay: `patient_to_bed`, `bed_to_observation` (`patient_to_segment` removed, ISS-243).
+R2. Two association outputs, no run/stay: `visit_to_bed`, `bed_to_observation` (`patient_to_segment` removed, ISS-243).
     `consolidate`, 'runs' mode and `patient_bed_map` removed.
 R3. No join in the binding: the patient-to-bed join is part of the user's query for now (rule in section 4; a reference `assign_patients` lives in hl7core_testing only); hl7lite stay logic is in
     `eval/tests/python/hl7core_py/compat.py`, test-only.
@@ -516,6 +529,6 @@ R4. Compat `values` strings = float32->str round-trip repr only; exact input tex
 
 Open questions
 - Q36 (owner; missing-PID part decided 2026-10-29, ISS-137: ADT without PID = error `missing_pid`, message dropped; vitals/
-  waveform/alarm without PID = bed rows kept, no `patient_to_bed` row): does the join in section 4 apply an expiry (a `patient_to_bed` observation stops matching after a
+  waveform/alarm without PID = bed rows kept, no `visit_to_bed` row): does the join in section 4 apply an expiry (a `visit_to_bed` observation stops matching after a
   maximum age or at a later null-patient/other-bed observation), or persist indefinitely as now?
 - Q37 (closed, ISS-243): `patient_to_segment` removed; reopen when a patient-centric kind lands.

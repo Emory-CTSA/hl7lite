@@ -20,8 +20,10 @@ Status: `decided` (owner, 2026-10-31), `proposed` (from docs/API_REVIEW.md, awai
 | extras_table (Batch method) | segment_field_table | returns the selected (segment, field) raw-text entries of the `extras` column as one row per set_id and one column per field | done (ISS-241: `hl7core_bench.segment_field_table`; not product API) |
 | `KindSpec::output`, `kKindOutputKey`, `bed_schema_kind` | `KindSpec::record`, `kKindRecordKey`, `record_id_for_name` | the record a kind writes; the generated record id of a record name (-1 if none) | decided (owner, 2026-11-17; ISS-360) |
 | (new) | pair | one PID of an ADT message with the MRG and PV1 that follow it (before the next PID); one adt_event row each (ISS-474) | decided (owner, 2026-11-22; ISS-470) |
-| (new) | ADT state | a Session's current patient-to-bed map and the alias maps of merged identifiers, kept across messages (ISS-476) | decided (owner, 2026-11-22; ISS-470) |
-| patient_to_bed observation (as a row) | change row | one patient_to_bed row: a start, move, end or merge of the patient-to-bed mapping (ISS-476); "observation" stays the input counted `patient_to_bed.obs` | decided (owner, 2026-11-22; ISS-470) |
+| (new) | ADT state | a Session's current visit-to-bed map (placements) and the name tables of merged identifiers, kept across messages (ISS-476, ISS-501) | decided (owner, 2026-11-22; ISS-470) |
+| patient_to_bed observation (as a row) | change row | one visit_to_bed row: a start, move, end, merge or inferred end of the visit-to-bed mapping (ISS-476, ISS-508); "observation" stays the input counted `visit_to_bed.obs` | decided (owner, 2026-11-22; ISS-470) |
+| `patient_to_bed` (record, take output, counter group, `HL7C_SESSION_NO_PATIENT_TO_BED`, `hl7c_outcome.patient_to_bed`) | `visit_to_bed` (`HL7C_SESSION_NO_VISIT_TO_BED`, `hl7c_outcome.visit_to_bed`) | placements are keyed by visit (ISS-502): one row per change of the visit-to-bed mapping | decided (owner, 2026-11-24; ABI 9, ISS-506) |
+| (new) | closing row | a `visit_to_bed` row with change 2 (end) or 4 (end, inferred); every stay that ends gets exactly one, with its start row's `visit_id` (ISS-514) | decided (owner, 2026-11-24; ISS-508) |
 
 ## Identifier forms (owner, 2026-11-17; ISS-200, ISS-359)
 - parse_plan: C++ and Python identifiers spell `ParsePlan*` / `parse_plan_*` (`PlanEntry` -> `ParsePlanEntry`, `PlanRef` ->

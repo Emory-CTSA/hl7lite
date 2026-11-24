@@ -1,9 +1,9 @@
 """Reference patient-to-bed join (docs/HL7CORE_PY.md section 4), for tests and the compat layer only; the binding never
-joins. Rule: for each bed observation, the patient of the latest patient_to_bed row on the same bed (hospital, bed_unit,
+joins. Rule: for each bed observation, the patient of the latest visit_to_bed row on the same bed (hospital, bed_unit,
 bed_id, all non-null) with time_ns <= t (t = column `at`); null if none. Ties on equal time_ns: the later row (input order)
-wins. Null t, null bed key or null time_ns rows never match. patient_to_bed has no null-patient_id rows (ISS-145, DV-12:
+wins. Null t, null bed key or null time_ns rows never match. visit_to_bed has no null-patient_id rows (ISS-145, DV-12:
 an observation without a pid is not stored), so a message without a pid never blanks an earlier mapping. No expiry (Q36).
-ISS-476: patient_to_bed rows are changes; a matched end row (change 2) means no patient.
+ISS-476: visit_to_bed rows are changes; a matched end row (change 2) means no patient.
 """
 from __future__ import annotations
 
@@ -34,11 +34,11 @@ def _codes(cols: dict, n: int, table: dict) -> np.ndarray:
 
 
 # frugal: ISS-132
-def assign_patients(bed_batch, patient_to_bed, *, at: str = "obr_start_ns") -> dict:
-    """bed_batch, patient_to_bed: Records or dict of columns (to_columns(time="ns")). Returns a new dict of columns =
-    the bed columns + PATIENT_COLUMNS (object arrays, None where unmatched) + `patient_to_bed_row` (int64, -1 none).
+def assign_patients(bed_batch, visit_to_bed, *, at: str = "obr_start_ns") -> dict:
+    """bed_batch, visit_to_bed: Records or dict of columns (to_columns(time="ns")). Returns a new dict of columns =
+    the bed columns + PATIENT_COLUMNS (object arrays, None where unmatched) + `visit_to_bed_row` (int64, -1 none).
     Inputs are unchanged. O((n + m) log m)."""
-    b, p = _cols(bed_batch), _cols(patient_to_bed)
+    b, p = _cols(bed_batch), _cols(visit_to_bed)
     t = np.asarray(b[at], dtype=np.int64)
     n, m = len(t), len(p["time_ns"])
     pt = np.asarray(p["time_ns"], dtype=np.int64)
@@ -74,5 +74,5 @@ def assign_patients(bed_batch, patient_to_bed, *, at: str = "obr_start_ns") -> d
         if c in p:
             a[hit] = np.asarray(p[c], dtype=object)[match[hit]]
         out[c] = a
-    out["patient_to_bed_row"] = match
+    out["visit_to_bed_row"] = match
     return out

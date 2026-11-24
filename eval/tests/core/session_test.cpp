@@ -1,5 +1,5 @@
 // Session: the bed-centric rows (ISS-131 / H2, REQ-068, ISS-235; docs/HL7CORE_PY.md sections 3, 7): hand-made 2.3 / 2.6 messages of each
-// kind, a service type outside the IHE layer through a site layer, ADT events and patient_to_bed observations, the
+// kind, a service type outside the IHE layer through a site layer, ADT events and visit_to_bed observations, the
 // number and time rules (the differential against the legacy rows went with LegacyRowBuilder at ABI 6, R3).
 #include <catch2/catch_test_macros.hpp>
 #include "hl7core/testing/source_root.hpp"
@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -160,6 +161,7 @@ bool rows_touched(const Session& rb, const char* kind) {
 }
 
 const string kPid = "PID|1||MRN7^^^^MR||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";
+const string kPidNoId = "PID|1||||DOE^JANE^Q^^^^L||19800101|F||||||||||V77\r";   // no PID-3: the OBX codes name the patient
 const string kPv1 = "PV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r";
 string msh(const string& type, const string& ver, const string& ts = "20240102030405-0500", const string& id = "C1") {
   return "MSH|^~\\&|APP|FAC|R|R|" + ts + "||" + type + "|" + id + "|P|" + ver + "\r";
@@ -391,9 +393,9 @@ TEST_CASE("bed rows: an OBX-3 recipe name that is invalid UTF-8 is a null channe
 
 // frugal: verifies ISS-322
 // frugal: verifies ISS-306
-// A PV1-3 / PID-5 recipe cut to invalid UTF-8: those cells are null on the ADT event, its prior bed, patient_to_bed and the bed
+// A PV1-3 / PID-5 recipe cut to invalid UTF-8: those cells are null on the ADT event, its prior bed, visit_to_bed and the bed
 // rows of an ORU (the header text); the message and every other cell are kept (Row::str threw before).
-// bad_utf8 (ISS-321, Session only): one per null cell: ADT bed_id + prior_bed_id, 2 x patient_to_bed bed_id + given_name, vitals bed_id.
+// bad_utf8 (ISS-321, Session only): one per null cell: ADT bed_id + prior_bed_id, 2 x visit_to_bed bed_id + given_name, vitals bed_id.
 // frugal: verifies ISS-321
 TEST_CASE("bed rows: PV1-3 and PID-5 recipe text that is invalid UTF-8 is null, the message is kept", "[bed_rows][iss322]") {
   string j = emory_json();
@@ -426,7 +428,7 @@ TEST_CASE("bed rows: PV1-3 and PID-5 recipe text that is invalid UTF-8 is null, 
   CHECK(str(e, "prior_bed_raw", 0) == bed);
   CHECK(str(e, "patient_id", 0) == "MRN7");
   CHECK(str(e, "visit_id", 0) == "V77");
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 2);
   for (std::size_t r = 0; r < 2; ++r) {
     INFO("row " << r);
@@ -892,7 +894,7 @@ TEST_CASE("bed rows: an ORU service type added by a site layer", "[bed_rows]") {
   Session plain(emory());
   CHECK(plain.add(m).kind == "unknown");
   CHECK(err(plain, SessionErr::unknown_kind) == 1);
-  CHECK(plain.outputs().patient_to_bed.rows() == 0);
+  CHECK(plain.outputs().visit_to_bed.rows() == 0);
   Session rb(emory_plus_neuro());
   const auto o = rb.add(m);
   CHECK(o.kind == "neuro");
@@ -902,7 +904,7 @@ TEST_CASE("bed rows: an ORU service type added by a site layer", "[bed_rows]") {
   CHECK(str(n, "service_code", 0) == "99999");
   CHECK(f32(n, "value", 0) == 12.0f);
   CHECK(str(n, "channel_type", 0) == std::nullopt);  // the site kind names no channel_type table
-  CHECK(rb.outputs().patient_to_bed.rows() == 1);
+  CHECK(rb.outputs().visit_to_bed.rows() == 1);
   // the guard: the same OBR in a non-ORU message is not dispatched
   Session g(emory_plus_neuro());
   CHECK(g.add(msh("ORM^O01", "2.6") + kPid + kPv1 + "OBR|1||X|99999^n^LOCAL\rOBX|1|NM|1^ICP^LOCAL||12\r").kind == "unknown");
@@ -927,12 +929,12 @@ TEST_CASE("bed rows: OBRs of several kinds in one message split per OBR", "[bed_
   CHECK(i32(v, "seq", 1) == 2);
   CHECK(str(v, "channel", 1) == "SP");
   CHECK(err(rb, SessionErr::unknown_kind) == 1);  // the third OBR
-  CHECK(rb.outputs().patient_to_bed.rows() == 1);  // one PID observation per message
+  CHECK(rb.outputs().visit_to_bed.rows() == 1);  // one PID observation per message
 }
 
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observations", "[bed_rows]") {
+TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their visit_to_bed observations", "[bed_rows]") {
   Session rb(emory());
   const string evn = "EVN||20240102030000-0500\r";
   REQUIRE(rb.add(msh("ADT^A01", "2.3", "20240102030405-0500", "A1") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err ==
@@ -958,21 +960,23 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
   for (std::size_t r = 0; r < 4; ++r) CHECK(str(e, "kind", r) == "adt");   // frugal: verifies ISS-445  one adt kind: every row
   CHECK(i64(e, "event_time_ns", 3) == kT + 3LL * 3600 * 1000000000LL - 245LL * 1000000000LL);  // local EST
   CHECK(str(e, "patient_id", 0) == "MRN7");
-  CHECK(str(e, "visit_id", 0) == "V77");
+  CHECK(str(e, "visit_id", 0) == "VPV1");   // frugal: verifies ISS-507  the visit ID rule (default PV1-19, then PID-18)
   CHECK(str(e, "visit_id_pid18", 0) == "V77");
   CHECK(str(e, "visit_id_pv119", 0) == "VPV1");
+  CHECK(str(e, "visit_id", 1) == "V77");    // no PV1-19: PID-18
   CHECK(str(e, "bed_id", 0) == "T434-01");
   CHECK(rows_of(rb, "adt") == 4);
   // frugal: verifies ISS-476  one row per change (REQ-079). frugal: verifies ISS-502  the visit ID is PV1-19, else PID-18
   // (options.visit_id_sources, owner 2026-11-23). The A01 and A08 send PV1-19 VPV1; the A02 sends none (VPV1 is in its PV1-18), so its
-  // visit is the account V77: another visit in the same bed, which ends VPV1 and starts V77; the A03 names VPV1, which has no
-  // placement: no row; the A08's VPV1 ends V77 and starts again.
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  // visit is the account V77: another visit in the same bed, which ends VPV1 by inference (change 4) and starts V77; the A03 names
+  // VPV1, which has no placement: the patient's placement in its PV1-3 bed (V77) ends (end_by_bed, ISS-512); the A08's VPV1 starts again.
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 5);
-  const int hour[] = {0, 1, 1, 3, 3};
-  const int change[] = {0, 2, 0, 2, 0};
-  const char* ev[] = {"A01", "A02", "A02", "A08", "A08"};
+  const int hour[] = {0, 1, 1, 2, 3};
+  const int change[] = {0, 4, 0, 2, 0};
+  const char* ev[] = {"A01", "A02", "A02", "A03", "A08"};
   const char* visit[] = {"VPV1", "VPV1", "V77", "V77", "VPV1"};
+  const int start_hour[] = {-1, 0, -1, 1, -1};
   for (std::size_t r = 0; r < 5; ++r) {
     INFO("row " << r);
     CHECK(u8(p, "source", r) == 0);
@@ -985,29 +989,34 @@ TEST_CASE("bed rows: ADT A01/A02/A03/A08 events and their patient_to_bed observa
     CHECK(str(p, "bed_raw", r) == "EUH-4TN-T434");
     CHECK(i64(p, "source_offset", r) == 0);
     CHECK(i64(p, "time_ns", r) == kT + static_cast<std::int64_t>(hour[r]) * 3600 * 1000000000LL);
-    const bool displaced = change[r] == 2;   // the ended visit's row has no text of the message
+    // frugal: verifies ISS-508  a closing row's start_time_ns is the time_ns of the row that opened the stay; null elsewhere
+    CHECK(i64(p, "start_time_ns", r) == (start_hour[r] < 0 ? std::nullopt
+                                                           : std::optional<std::int64_t>(kT + start_hour[r] * 3600 * 1000000000LL)));
+    CHECK(str(p, "prior_visit_id", r) == std::nullopt);
+    const bool displaced = change[r] == 4;   // the ended visit's row has no text of the message
     CHECK(str(p, "patient_id_pid", r) == (displaced ? std::nullopt : std::optional<string>("MRN7")));
     CHECK(str(p, "patient_id_raw", r) == (displaced ? std::nullopt : std::optional<string>("MRN7^^^^MR")));
     CHECK(str(p, "patient_name", r) == (displaced ? std::nullopt : std::optional<string>("DOE^JANE^Q^^^^L")));
-    if (displaced) CHECK(str(p, "prior_bed_raw", r) == "EUH-4TN-T434");
+    if (change[r] >= 2) CHECK(str(p, "prior_bed_raw", r) == "EUH-4TN-T434");
   }
   CHECK(str(p, "given_name", 0) == "JANE");
   CHECK(str(p, "family_name", 0) == "DOE");
   CHECK(str(p, "middle_initial", 0) == "Q");
   CHECK(str(p, "patient_class", 0) == "I");
   CHECK(str(p, "control_id", 1) == "A2");
-  CHECK(rb.report().patient_to_bed.obs == 4);
-  CHECK(rb.report().patient_to_bed.rows == 5);
-  CHECK(rb.report().patient_to_bed.unchanged == 1);
-  // options: adt off still gives the observations; patient_to_bed off gives the events only
+  CHECK(rb.report().visit_to_bed.obs == 4);
+  CHECK(rb.report().visit_to_bed.rows == 5);
+  CHECK(rb.report().visit_to_bed.unchanged == 0);
+  CHECK(rb.report().visit_to_bed.end_by_bed == 1);
+  // options: adt off still gives the observations; visit_to_bed off gives the events only
   Session no_adt(emory(), SessionOptions{{}, true, false});
   no_adt.add(msh("ADT^A01", "2.6") + evn + kPid + kPv1);
   CHECK(no_adt.outputs().adt_events.rows() == 0);
-  CHECK(no_adt.outputs().patient_to_bed.rows() == 1);
-  Session no_p2b(emory(), SessionOptions{{}, false, true});
-  no_p2b.add(msh("ADT^A01", "2.6") + evn + kPid + kPv1);
-  CHECK(no_p2b.outputs().adt_events.rows() == 1);
-  CHECK(no_p2b.outputs().patient_to_bed.rows() == 0);
+  CHECK(no_adt.outputs().visit_to_bed.rows() == 1);
+  Session no_v2b(emory(), SessionOptions{{}, false, true});
+  no_v2b.add(msh("ADT^A01", "2.6") + evn + kPid + kPv1);
+  CHECK(no_v2b.outputs().adt_events.rows() == 1);
+  CHECK(no_v2b.outputs().visit_to_bed.rows() == 0);
 }
 
 // frugal: verifies ISS-445
@@ -1033,7 +1042,7 @@ TEST_CASE("bed rows: A17 swap gives a row per PID/PV1 pair; repeated segments an
   const auto o = rb.add(msh("ADT^A17", "2.6", "20240102030405-0500", "S1") + "EVN|A17|20240102030000-0500\r" + kPid + kPv1 + pid2 + pv12);
   REQUIRE(o.err == SessionErr::ok);
   CHECK(o.rows == 2);
-  CHECK(o.patient_to_bed == 2);
+  CHECK(o.visit_to_bed == 2);
   const RecordBatch& e = rb.outputs().adt_events;
   REQUIRE(e.rows() == 2);
   CHECK(str(e, "patient_id", 0) == "MRN7");
@@ -1042,7 +1051,7 @@ TEST_CASE("bed rows: A17 swap gives a row per PID/PV1 pair; repeated segments an
   CHECK(str(e, "bed_id", 1) == "T435-01");
   CHECK(str(e, "visit_id_pv119", 1) == "VPV2");
   CHECK(str(e, "event_code", 1) == "A17");
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 2);
   CHECK(str(p, "patient_id", 0) == "MRN7");
   CHECK(str(p, "bed_raw", 0) == "EUH-4TN-T434");
@@ -1106,7 +1115,7 @@ TEST_CASE("bed rows: ADT pairs: repeated PID/PV1 pairs, two EVN, two MSH, a seco
     CHECK(str(e, "bed_id", 0) == "T434-01");
     CHECK(str(e, "patient_id", 1) == "MRN8");
     CHECK(str(e, "bed_id", 1) == "T435-01");
-    CHECK(rb.outputs().patient_to_bed.rows() == 2);
+    CHECK(rb.outputs().visit_to_bed.rows() == 2);
     CHECK(err(rb, SessionErr::duplicate_segment) == 0);
     CHECK(err(rb, SessionErr::missing_segment) == 0);
   }
@@ -1128,7 +1137,7 @@ TEST_CASE("bed rows: ADT pairs: repeated PID/PV1 pairs, two EVN, two MSH, a seco
     CHECK(i64(e, "event_time_ns", 3).value() - i64(e, "event_time_ns", 2).value() == 2 * 3600LL * 1000000000LL);
     CHECK(err(rb, SessionErr::duplicate_segment) == 0);
     CHECK(err(rb, SessionErr::missing_segment) == 0);
-    CHECK(rb.report().patient_to_bed.dropped_no_pid == 0);
+    CHECK(rb.report().visit_to_bed.dropped_no_pid == 0);
   }
   SECTION("two MSH: duplicate_segment where the site keeps the message; rejected by default (Q7)") {
     Session all(emory());
@@ -1198,36 +1207,36 @@ string adt_msg(const string& ev, const string& mrn, const string& bed, const str
 }
 const string kBedX = "EUH-4TN-T434", kBedY = "EUH-4TN-T435", kBedZ = "EUH-4TN-T436";
 string canon_of(const SessionOutputs& o);   // defined below
-// the patient_to_bed rows one message stores (Outcome::patient_to_bed counts observations, ABI 8)
-std::uint64_t p2b_rows(Session& rb, const string& m) {
-  const std::uint64_t before = rb.report().patient_to_bed.rows;
+// the visit_to_bed rows one message stores (Outcome::visit_to_bed counts observations, ABI 8)
+std::uint64_t v2b_rows(Session& rb, const string& m) {
+  const std::uint64_t before = rb.report().visit_to_bed.rows;
   REQUIRE(rb.add(m).err == SessionErr::ok);
-  return rb.report().patient_to_bed.rows - before;
+  return rb.report().visit_to_bed.rows - before;
 }
 }  // namespace
 void test_fail_alloc_after(std::int64_t n);   // recipe_test.cpp: allocation failure injection
 std::int64_t test_fail_alloc_left();
 
-// REQ-079 (ISS-476): patient_to_bed holds the changes of the patient-to-bed mapping, from a state across messages.
+// REQ-079 (ISS-476): visit_to_bed holds the changes of the visit-to-bed mapping, from a state across messages.
 // frugal: verifies REQ-079
 // frugal: verifies ISS-476
-TEST_CASE("patient_to_bed: one row per change; repeats, replays and cancels", "[bed_rows][iss476]") {
+TEST_CASE("visit_to_bed: one row per change; repeats, replays and cancels", "[bed_rows][iss476]") {
   Session rb(emory());
-  const RecordBatch& p = rb.outputs().patient_to_bed;
-  CHECK(p2b_rows(rb, adt_msg("A01", "MRN7", kBedX)) == 1);   // start
-  CHECK(p2b_rows(rb, adt_msg("A08", "MRN7", kBedX)) == 0);   // the same bed: no row
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  CHECK(v2b_rows(rb, adt_msg("A01", "MRN7", kBedX)) == 1);   // start
+  CHECK(v2b_rows(rb, adt_msg("A08", "MRN7", kBedX)) == 0);   // the same bed: no row
   const string a02 = adt_msg("A02", "MRN7", kBedY, "04");
-  CHECK(p2b_rows(rb, a02) == 1);                             // move
-  CHECK(p2b_rows(rb, a02) == 0);                             // replay
+  CHECK(v2b_rows(rb, a02) == 1);                             // move
+  CHECK(v2b_rows(rb, a02) == 0);                             // replay
   const string a03 = adt_msg("A03", "MRN7", kBedY, "05");
-  CHECK(p2b_rows(rb, a03) == 1);                             // end
-  CHECK(p2b_rows(rb, a03) == 0);                             // a second A03: nothing to end
-  CHECK(p2b_rows(rb, adt_msg("A13", "MRN7", kBedY, "06")) == 1);   // cancel discharge: start again
-  CHECK(p2b_rows(rb, adt_msg("A12", "MRN7", kBedX, "07")) == 1);   // cancel transfer: move back
-  CHECK(p2b_rows(rb, adt_msg("A11", "MRN7", "", "08")) == 1);      // cancel admit, no PV1-3: end in the stored bed
-  CHECK(p2b_rows(rb, adt_msg("A03", "MRN9", kBedZ, "09")) == 0);   // unknown patient
-  CHECK(p2b_rows(rb, adt_msg("A05", "MRN9", kBedZ, "09")) == 0);   // planned (Q3): no state step
-  CHECK(p2b_rows(rb, adt_msg("A08", "MRN9", "", "09")) == 0);      // no bed: unknown is not a change
+  CHECK(v2b_rows(rb, a03) == 1);                             // end
+  CHECK(v2b_rows(rb, a03) == 0);                             // a second A03: nothing to end
+  CHECK(v2b_rows(rb, adt_msg("A13", "MRN7", kBedY, "06")) == 1);   // cancel discharge: start again
+  CHECK(v2b_rows(rb, adt_msg("A12", "MRN7", kBedX, "07")) == 1);   // cancel transfer: move back
+  CHECK(v2b_rows(rb, adt_msg("A11", "MRN7", "", "08")) == 1);      // cancel admit, no PV1-3: end in the stored bed
+  CHECK(v2b_rows(rb, adt_msg("A03", "MRN9", kBedZ, "09")) == 0);   // unknown patient
+  CHECK(v2b_rows(rb, adt_msg("A05", "MRN9", kBedZ, "09")) == 0);   // planned (Q3): no state step
+  CHECK(v2b_rows(rb, adt_msg("A08", "MRN9", "", "09")) == 0);      // no bed: unknown is not a change
   CHECK(rb.outputs().adt_events.rows() == 12);   // the log keeps every message
   REQUIRE(p.rows() == 6);
   const int change[] = {0, 1, 2, 0, 1, 2};
@@ -1243,7 +1252,7 @@ TEST_CASE("patient_to_bed: one row per change; repeats, replays and cancels", "[
   }
   CHECK(str(p, "bed_id", 5) == "T434-01");   // the stored bed's recipe values
   CHECK(str(p, "patient_name", 5) == "DOE^JANE");
-  const auto& c = rb.report().patient_to_bed;
+  const auto& c = rb.report().visit_to_bed;
   CHECK(c.rows == 6);
   CHECK(c.obs == 11);
   CHECK(c.unchanged == 5);
@@ -1251,22 +1260,23 @@ TEST_CASE("patient_to_bed: one row per change; repeats, replays and cancels", "[
 }
 
 // frugal: verifies ISS-476
-TEST_CASE("patient_to_bed: displacement, stale messages, sources, A17", "[bed_rows][iss476]") {
+TEST_CASE("visit_to_bed: displacement, stale messages, sources, A17", "[bed_rows][iss476]") {
   SECTION("another patient in an occupied bed ends the occupant's stay (Q2)") {
     Session rb(emory());
     rb.add(adt_msg("A01", "MRN7", kBedX));
-    CHECK(p2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "04")) == 2);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "04")) == 2);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     REQUIRE(p.rows() == 3);
     CHECK(str(p, "patient_id", 1) == "MRN7");
-    CHECK(u8(p, "change", 1) == 2);
+    CHECK(u8(p, "change", 1) == 4);   // frugal: verifies ISS-508  an inferred end
+    CHECK(i64(p, "start_time_ns", 1) == i64(p, "time_ns", 0));
     CHECK(str(p, "bed_raw", 1) == kBedX);
     CHECK(str(p, "patient_id_raw", 1) == std::nullopt);   // not the message's patient
     CHECK(str(p, "patient_name", 1) == std::nullopt);
     CHECK(i32(p, "seq", 1) == 0);
     CHECK(str(p, "patient_id", 2) == "MRN8");
     CHECK(i32(p, "seq", 2) == 1);
-    CHECK(rb.report().patient_to_bed.displaced == 1);
+    CHECK(rb.report().visit_to_bed.displaced == 1);
     CHECK(rb.report().adt_patients == 1);
     // a bed message without PID from the occupied bed changes nothing (absence is not evidence)
     REQUIRE(rb.add(msh("ORU^R01", "2.6") + "PV1|1|I|" + kBedX + "\r" + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r").err == SessionErr::ok);
@@ -1276,13 +1286,13 @@ TEST_CASE("patient_to_bed: displacement, stale messages, sources, A17", "[bed_ro
     Session rb(emory());
     rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
     rb.add(adt_msg("A02", "MRN7", kBedY, "12"));
-    CHECK(p2b_rows(rb, adt_msg("A08", "MRN7", kBedX, "11")) == 0);
-    CHECK(rb.report().patient_to_bed.stale == 1);
+    CHECK(v2b_rows(rb, adt_msg("A08", "MRN7", kBedX, "11")) == 0);
+    CHECK(rb.report().visit_to_bed.stale == 1);
     CHECK(rb.outputs().adt_events.rows() == 3);
     const string oru = msh("ORU^R01", "2.6", "20240102110000-0500") + "PID|1||MRN7^^^^MR\rPV1|1|I|" + kBedX + "\r" + vitals_obr() +
                        "OBX|1|NM|1^HR^MDC||72\r";
-    CHECK(p2b_rows(rb, oru) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    CHECK(v2b_rows(rb, oru) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     CHECK(u8(p, "source", 2) == 1);
     CHECK(u8(p, "change", 2) == 1);
   }
@@ -1292,13 +1302,13 @@ TEST_CASE("patient_to_bed: displacement, stale messages, sources, A17", "[bed_ro
     rb.add(adt_msg("A01", "MRN8", kBedY));
     const string a17 = msh("ADT^A17", "2.6", "20240102040000-0500") + "EVN|A17|20240102040000-0500\r" + "PID|1||MRN7^^^^MR\rPV1|1|I|" +
                        kBedY + "\rPID|1||MRN8^^^^MR\rPV1|1|I|" + kBedX + "\r";
-    CHECK(p2b_rows(rb, a17) == 2);
-    CHECK(rb.report().patient_to_bed.displaced == 0);
-    CHECK(p2b_rows(rb, adt_msg("A01", "MRN9", kBedX, "05")) == 2);   // the bed index follows the swap: MRN8 ends
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    CHECK(v2b_rows(rb, a17) == 2);
+    CHECK(rb.report().visit_to_bed.displaced == 0);
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN9", kBedX, "05")) == 2);   // the bed index follows the swap: MRN8 ends
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     REQUIRE(p.rows() == 6);
     CHECK(str(p, "patient_id", 4) == "MRN8");
-    CHECK(u8(p, "change", 4) == 2);
+    CHECK(u8(p, "change", 4) == 4);
   }
 }
 
@@ -1319,17 +1329,19 @@ string adt_mrg(const string& ev, const string& pid3, const string& pid18, const 
 // frugal: verifies REQ-080
 // frugal: verifies REQ-078
 // frugal: verifies ISS-477
-TEST_CASE("patient_to_bed: merges per event move the prior identifier's mapping to the survivor", "[bed_rows][iss477]") {
+TEST_CASE("visit_to_bed: merges per event move the prior identifier's mapping to the survivor", "[bed_rows][iss477]") {
   for (const char* ev : {"A34", "A36", "A40", "A47"}) {
     INFO("patient merge " << ev);
     Session rb(emory());
-    REQUIRE(p2b_rows(rb, adt_mrg("A01", "OLD1", "", "", kBedX, "", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg(ev, "NEW1", "", "OLD1^^^^MR", "", "", "04")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    REQUIRE(v2b_rows(rb, adt_mrg("A01", "OLD1", "", "", kBedX, "", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg(ev, "NEW1", "", "OLD1^^^^MR", "", "", "04")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     REQUIRE(p.rows() == 2);
     CHECK(u8(p, "change", 1) == 3);
     CHECK(str(p, "patient_id", 1) == "NEW1");
     CHECK(str(p, "prior_patient_id", 1) == "OLD1");
+    CHECK(str(p, "prior_visit_id", 1) == std::nullopt);   // frugal: verifies ISS-510  a patient merge renames no visit
+    CHECK(i64(p, "start_time_ns", 1) == std::nullopt);
     CHECK(str(p, "bed_raw", 1) == kBedX);
     CHECK(str(p, "bed_id", 1) == "T434-01");
     CHECK(str(p, "patient_id_raw", 1) == "NEW1^^^^MR");
@@ -1337,8 +1349,8 @@ TEST_CASE("patient_to_bed: merges per event move the prior identifier's mapping 
     CHECK(err(rb, SessionErr::mrg_ignored) == 0);
     // frugal: verifies ISS-478  no PV1: missing_segment only where the event's structure has one (ADT_A39 for A40; ADT_A30 has none)
     CHECK(err(rb, SessionErr::missing_segment) == (string(ev) == "A40" ? 1u : 0u));
-    CHECK(p2b_rows(rb, adt_mrg("A08", "OLD1", "", "", kBedX, "", "05")) == 0);   // the old id in the same bed: unchanged
-    CHECK(p2b_rows(rb, adt_mrg("A02", "OLD1", "", "", kBedY, "", "06")) == 1);   // later rows carry the survivor
+    CHECK(v2b_rows(rb, adt_mrg("A08", "OLD1", "", "", kBedX, "", "05")) == 0);   // the old id in the same bed: unchanged
+    CHECK(v2b_rows(rb, adt_mrg("A02", "OLD1", "", "", kBedY, "", "06")) == 1);   // later rows carry the survivor
     CHECK(str(p, "patient_id", 2) == "NEW1");
     CHECK(str(p, "patient_id_raw", 2) == "OLD1^^^^MR");   // what was sent
     CHECK(rb.report().adt_aliases >= 1);
@@ -1346,44 +1358,59 @@ TEST_CASE("patient_to_bed: merges per event move the prior identifier's mapping 
   for (const char* ev : {"A35", "A41"}) {
     INFO("account merge " << ev);
     Session rb(emory());
-    REQUIRE(p2b_rows(rb, adt_mrg("A01", "P1", "ACC_OLD", "", kBedX, "", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg(ev, "P1", "ACC_NEW", "P1^^^^MR||ACC_OLD", "", "", "04")) == 0);   // no change of bed
-    CHECK(p2b_rows(rb, adt_mrg("A02", "P1", "ACC_OLD", "", kBedY, "", "05")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
-    CHECK(str(p, "visit_id", 1) == "ACC_NEW");          // the surviving account
-    CHECK(str(p, "visit_id_pid18", 1) == "ACC_OLD");    // what was sent
+    REQUIRE(v2b_rows(rb, adt_mrg("A01", "P1", "ACC_OLD", "", kBedX, "", "03")) == 1);
+    // frugal: verifies ISS-510  G12: the PID-18 visit takes the surviving account's ID (D15): a merge row names the old one
+    CHECK(v2b_rows(rb, adt_mrg(ev, "P1", "ACC_NEW", "P1^^^^MR||ACC_OLD", "", "", "04")) == 1);   // no change of bed
+    CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "ACC_OLD", "", kBedY, "", "05")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 1) == 3);
+    CHECK(str(p, "visit_id", 1) == "ACC_NEW");
+    CHECK(str(p, "prior_visit_id", 1) == "ACC_OLD");
+    CHECK(str(p, "prior_patient_id", 1) == std::nullopt);
+    CHECK(str(p, "bed_raw", 1) == kBedX);
+    CHECK(str(p, "visit_id", 2) == "ACC_NEW");          // the surviving account
+    CHECK(str(p, "visit_id_pid18", 2) == "ACC_OLD");    // what was sent
+    CHECK(str(p, "prior_visit_id", 2) == std::nullopt);
     CHECK(str(rb.outputs().adt_events, "mrg_account", 1) == "ACC_OLD");
   }
   for (const char* ev : {"A42", "A50"}) {
     INFO("visit merge " << ev);
     Session rb(emory());
-    REQUIRE(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "VOLD", "03")) == 1);
+    REQUIRE(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "VOLD", "03")) == 1);
     // frugal: verifies ISS-503  a visit merge with only the prior placed: its placement becomes the survivor's, a merge row
-    CHECK(p2b_rows(rb, adt_mrg(ev, "P1", "", "P1^^^^MR||||VOLD", kBedX, "VNEW", "04")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "VOLD", "05")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    CHECK(v2b_rows(rb, adt_mrg(ev, "P1", "", "P1^^^^MR||||VOLD", kBedX, "VNEW", "04")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "VOLD", "05")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     CHECK(u8(p, "change", 1) == 3);
     CHECK(str(p, "visit_id", 1) == "VNEW");
+    CHECK(str(p, "prior_visit_id", 1) == "VOLD");   // frugal: verifies ISS-510  only the prior placed: the row names it
     CHECK(str(p, "visit_id", 2) == "VNEW");
     CHECK(str(rb.outputs().adt_events, "mrg_visit", 1) == "VOLD");
   }
   SECTION("A44: the account's stay moves to another patient; both patients survive (no patient alias)") {
     Session rb(emory());
-    REQUIRE(p2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A44", "P2", "ACC1", "P1^^^^MR||ACC1", "", "", "04")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    REQUIRE(v2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A44", "P2", "ACC1", "P1^^^^MR||ACC1", "", "", "04")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     CHECK(u8(p, "change", 1) == 3);
     CHECK(str(p, "patient_id", 1) == "P2");
     CHECK(str(p, "prior_patient_id", 1) == "P1");
     CHECK(rb.report().adt_aliases == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A44", "P3", "ACC9", "P2^^^^MR||ACC1", "", "", "05")) == 1);   // its account follows to P3
-    CHECK(p2b_rows(rb, adt_mrg("A44", "P4", "", "P3^^^^MR||OTHER", "", "", "06")) == 0);  // another account: no move
+    // its account follows to P3; the stay's visit (named by PID-18 ACC1) takes the surviving account ACC9 first (D15, ISS-510)
+    CHECK(v2b_rows(rb, adt_mrg("A44", "P3", "ACC9", "P2^^^^MR||ACC1", "", "", "05")) == 2);
+    CHECK(str(p, "prior_visit_id", 2) == "ACC1");
+    CHECK(str(p, "visit_id", 2) == "ACC9");
+    CHECK(str(p, "patient_id", 2) == "P2");
+    CHECK(str(p, "prior_patient_id", 3) == "P2");
+    CHECK(str(p, "patient_id", 3) == "P3");
+    CHECK(str(p, "prior_visit_id", 3) == std::nullopt);
+    CHECK(v2b_rows(rb, adt_mrg("A44", "P4", "", "P3^^^^MR||OTHER", "", "", "06")) == 0);  // another account: no move
   }
   SECTION("A39 and A51: logged, not applied (mrg_ignored)") {
     Session rb(emory());
-    REQUIRE(p2b_rows(rb, adt_mrg("A01", "OLD1", "", "", kBedX, "", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A39", "NEW1", "", "OLD1^^^^MR|||EXT1", "", "", "04")) == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A51", "OLD1", "", "OLD1^^^^MR|||||AV1", kBedX, "", "05")) == 0);
+    REQUIRE(v2b_rows(rb, adt_mrg("A01", "OLD1", "", "", kBedX, "", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A39", "NEW1", "", "OLD1^^^^MR|||EXT1", "", "", "04")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A51", "OLD1", "", "OLD1^^^^MR|||||AV1", kBedX, "", "05")) == 0);
     CHECK(err(rb, SessionErr::mrg_ignored) == 2);
     CHECK(str(rb.outputs().adt_events, "mrg_ext_patient_id", 1) == "EXT1");
     CHECK(str(rb.outputs().adt_events, "mrg_alt_visit", 2) == "AV1");
@@ -1393,18 +1420,26 @@ TEST_CASE("patient_to_bed: merges per event move the prior identifier's mapping 
     Session rb(emory());
     rb.add(adt_mrg("A01", "OLD1", "", "", kBedX, "", "03"));
     rb.add(adt_mrg("A01", "NEW1", "", "", kBedY, "", "03"));
-    CHECK(p2b_rows(rb, adt_mrg("A40", "NEW1", "", "OLD1^^^^MR", "", "", "04")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
-    CHECK(str(p, "bed_raw", 2) == kBedY);
-    CHECK(str(p, "prior_bed_raw", 2) == kBedX);
-    CHECK(rb.report().patient_to_bed.merge_conflict == 1);
+    // frugal: verifies ISS-509  the prior's stay ends first (change 4, its own ids and bed), then the merge row (prior_bed_raw null)
+    CHECK(v2b_rows(rb, adt_mrg("A40", "NEW1", "", "OLD1^^^^MR", "", "", "04")) == 2);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 2) == 4);
+    CHECK(str(p, "patient_id", 2) == "OLD1");
+    CHECK(str(p, "bed_raw", 2) == kBedX);
+    CHECK(str(p, "patient_id_raw", 2) == std::nullopt);
+    CHECK(i64(p, "start_time_ns", 2) == i64(p, "time_ns", 0));
+    CHECK(u8(p, "change", 3) == 3);
+    CHECK(str(p, "bed_raw", 3) == kBedY);
+    CHECK(str(p, "prior_bed_raw", 3) == std::nullopt);
+    CHECK(rb.report().visit_to_bed.merge_conflict == 1);
+    CHECK(rb.report().visit_to_bed.displaced == 0);
     CHECK(rb.report().adt_patients == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A40", "B9", "", "A9^^^^MR", "", "", "05")) == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A01", "A9", "", "", kBedZ, "", "06")) == 1);
-    CHECK(str(p, "patient_id", 3) == "B9");
-    CHECK(p2b_rows(rb, adt_mrg("A40", "A9", "", "B9^^^^MR", "", "", "07")) == 1);   // B9 back into A9: no cycle
-    CHECK(str(p, "patient_id", 4) == "A9");
-    CHECK(p2b_rows(rb, adt_mrg("A08", "B9", "", "", kBedZ, "", "08")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A40", "B9", "", "A9^^^^MR", "", "", "05")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A01", "A9", "", "", kBedZ, "", "06")) == 1);
+    CHECK(str(p, "patient_id", 4) == "B9");
+    CHECK(v2b_rows(rb, adt_mrg("A40", "A9", "", "B9^^^^MR", "", "", "07")) == 1);   // B9 back into A9: no cycle
+    CHECK(str(p, "patient_id", 5) == "A9");
+    CHECK(v2b_rows(rb, adt_mrg("A08", "B9", "", "", kBedZ, "", "08")) == 0);
   }
 }
 
@@ -1461,6 +1496,16 @@ struct hl7core::detail::AdtStateTest {
     const auto it = st.names_.find(key_of(kind, at));
     return it == st.names_.end() ? nullptr : &it->second;
   }
+  // frugal: ISS-514  the open placements, one sorted "<key>|<patient>" each: the key is the visit ID, "ph:<patient>" for a placeholder
+  static std::vector<string> open_keys(const AdtState& st) {
+    std::vector<string> l;
+    st.place_.each([&](AdtId v, const AdtState::Entry& e) {
+      const string p(st.cur_text(e.patient));
+      l.push_back((e.placeholder ? "ph:" + p : string(st.cur_text(v))) + "|" + p);
+    });
+    std::sort(l.begin(), l.end());
+    return l;
+  }
   // every entry of an ADT state, one sorted line each: the entity view; a memo entry (a name alone under its own id, a bed, a
   // placeholder id) is not state and is left out
   static string dump(const AdtState& st) {
@@ -1500,42 +1545,51 @@ using detail::AdtStateTest;
 // real visit ID comes; a visit merge with both visits placed keeps the survivor's bed (merge_conflict, prior_bed_raw).
 // frugal: verifies ISS-502
 // frugal: verifies ISS-503
-TEST_CASE("patient_to_bed: visit-keyed placements, placeholders and visit merges", "[bed_rows][iss502][iss503]") {
+TEST_CASE("visit_to_bed: visit-keyed placements, placeholders and visit merges", "[bed_rows][iss502][iss503]") {
   SECTION("two visits of one patient in two beds; a visit-less message moves nothing it does not name") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedY, "V2", "04")) == 1);   // a start, not a move
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedY, "V2", "04")) == 1);   // a start, not a move
     CHECK(rb.report().adt_patients == 2);
-    CHECK(p2b_rows(rb, adt_msg("A08", "P1", kBedY, "05")) == 0);   // no visit ID: its placement in that bed
-    CHECK(p2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedX, "V1", "06")) == 1);
+    CHECK(v2b_rows(rb, adt_msg("A08", "P1", kBedY, "05")) == 0);   // no visit ID: its placement in that bed
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedX, "V1", "06")) == 1);
     CHECK(rb.report().adt_patients == 1);
   }
   SECTION("a visit-less message in another bed moves the patient's only placement") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_msg("A02", "P1", kBedY, "04")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_msg("A02", "P1", kBedY, "04")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     CHECK(u8(p, "change", 1) == 1);
     CHECK(str(p, "visit_id", 1) == "V1");
     CHECK(rb.report().adt_patients == 1);
   }
   SECTION("a placeholder visit is re-keyed to the first real visit ID") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_msg("A01", "P1", kBedX)) == 1);
-    CHECK(str(rb.outputs().patient_to_bed, "visit_id", 0) == std::nullopt);   // a placeholder visit has no ID
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P1", "", "", kBedX, "V1", "04")) == 0);   // same bed: unchanged, now visit V1
-    CHECK(p2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V1", "05")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
-    CHECK(u8(p, "change", 1) == 1);
+    CHECK(v2b_rows(rb, adt_msg("A01", "P1", kBedX)) == 1);
+    CHECK(str(rb.outputs().visit_to_bed, "visit_id", 0) == std::nullopt);   // a placeholder visit has no ID
+    // frugal: verifies ISS-510  G11: the re-key writes a merge row (prior_visit_id null: the placeholder); same bed: no other row
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P1", "", "", kBedX, "V1", "04")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V1", "05")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 1) == 3);
     CHECK(str(p, "visit_id", 1) == "V1");
+    CHECK(str(p, "prior_visit_id", 1) == std::nullopt);
+    CHECK(str(p, "prior_patient_id", 1) == std::nullopt);
+    CHECK(str(p, "bed_raw", 1) == kBedX);
+    CHECK(u8(p, "change", 2) == 1);
+    CHECK(str(p, "visit_id", 2) == "V1");
     CHECK(rb.report().adt_patients == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedY, "V1", "06")) == 1);   // the later closing row carries that visit_id
+    CHECK(str(p, "visit_id", 3) == "V1");
+    CHECK(i64(p, "start_time_ns", 3) == i64(p, "time_ns", 2));
   }
   SECTION("the same patient's new visit in the same bed ends the old visit and starts the new one (G5)") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V2", "04")) == 2);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
-    CHECK(u8(p, "change", 1) == 2);
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V2", "04")) == 2);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 1) == 4);
     CHECK(str(p, "visit_id", 1) == "V1");
     CHECK(u8(p, "change", 2) == 0);
     CHECK(str(p, "visit_id", 2) == "V2");
@@ -1543,50 +1597,59 @@ TEST_CASE("patient_to_bed: visit-keyed placements, placeholders and visit merges
   }
   SECTION("a visit ID seen under another patient ends the old patient's placement") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P2", "", "", kBedY, "V1", "04")) == 2);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
-    CHECK(u8(p, "change", 1) == 2);
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P2", "", "", kBedY, "V1", "04")) == 2);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 1) == 4);   // frugal: verifies ISS-508  an inferred end
+    CHECK(i64(p, "start_time_ns", 1) == i64(p, "time_ns", 0));
     CHECK(str(p, "patient_id", 1) == "P1");
     CHECK(str(p, "bed_raw", 1) == kBedX);
     CHECK(u8(p, "change", 2) == 0);
     CHECK(str(p, "patient_id", 2) == "P2");
     CHECK(rb.report().adt_patients == 1);
-    CHECK(p2b_rows(rb, adt_msg("A01", "P3", kBedX, "05")) == 1);   // P1's bed was freed: nobody displaced
+    CHECK(v2b_rows(rb, adt_msg("A01", "P3", kBedX, "05")) == 1);   // P1's bed was freed: nobody displaced
   }
   SECTION("a visit merge with both visits placed: the survivor keeps its bed, the prior's bed is freed") {
     Session rb(emory());
     rb.add(adt_mrg("A01", "P1", "", "", kBedX, "VOLD", "03"));
     rb.add(adt_mrg("A01", "P1", "", "", kBedY, "VNEW", "03"));
-    CHECK(p2b_rows(rb, adt_mrg("A42", "P1", "", "P1^^^^MR||||VOLD", "", "VNEW", "04")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
-    CHECK(u8(p, "change", 2) == 3);
-    CHECK(str(p, "bed_raw", 2) == kBedY);
-    CHECK(str(p, "prior_bed_raw", 2) == kBedX);
-    CHECK(rb.report().patient_to_bed.merge_conflict == 1);
+    // frugal: verifies ISS-509  the prior visit's stay ends first (change 4, the old visit ID, its own bed), then the merge row
+    CHECK(v2b_rows(rb, adt_mrg("A42", "P1", "", "P1^^^^MR||||VOLD", "", "VNEW", "04")) == 2);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 2) == 4);
+    CHECK(str(p, "visit_id", 2) == "VOLD");
+    CHECK(str(p, "bed_raw", 2) == kBedX);
+    CHECK(u8(p, "change", 3) == 3);
+    CHECK(str(p, "visit_id", 3) == "VNEW");
+    CHECK(str(p, "prior_visit_id", 3) == "VOLD");
+    CHECK(str(p, "bed_raw", 3) == kBedY);
+    CHECK(str(p, "prior_bed_raw", 3) == std::nullopt);
+    CHECK(rb.report().visit_to_bed.merge_conflict == 1);
     CHECK(rb.report().adt_patients == 1);
-    CHECK(p2b_rows(rb, adt_msg("A01", "P2", kBedX, "05")) == 1);   // the freed bed: nobody displaced
+    CHECK(v2b_rows(rb, adt_msg("A01", "P2", kBedX, "05")) == 1);   // the freed bed: nobody displaced
   }
   SECTION("a patient merge moves the prior's placeholder placement to the survivor; its real visit ID re-keys it") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A40", "P2", "", "P1^^^^MR", "", "", "04")) == 1);
-    const RecordBatch& p = rb.outputs().patient_to_bed;
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A40", "P2", "", "P1^^^^MR", "", "", "04")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
     CHECK(u8(p, "change", 1) == 3);
     CHECK(str(p, "patient_id", 1) == "P2");
     CHECK(str(p, "visit_id", 1) == std::nullopt);
-    CHECK(p2b_rows(rb, adt_msg("A08", "P2", kBedX, "05")) == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V9", "06")) == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V9", "07")) == 1);   // the prior ID: rows with the surviving ID
-    CHECK(str(p, "patient_id", 2) == "P2");
-    CHECK(str(p, "visit_id", 2) == "V9");
+    CHECK(v2b_rows(rb, adt_msg("A08", "P2", kBedX, "05")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V9", "06")) == 1);   // the re-key's merge row (ISS-510)
+    CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V9", "07")) == 1);   // the prior ID: rows with the surviving ID
+    CHECK(str(p, "patient_id", 3) == "P2");
+    CHECK(str(p, "visit_id", 3) == "V9");
     CHECK(rb.report().adt_patients == 1);
   }
   SECTION("a unit-only location is one bed (bed id \"0\") and displaces") {
     Session rb(emory());
-    rb.add(adt_msg("A01", "P1", "EUH-4TN"));
-    CHECK(p2b_rows(rb, adt_msg("A01", "P2", "EUH-4TN", "04")) == 2);
-    CHECK(rb.report().patient_to_bed.displaced == 1);
+    // ("EUH-4TN" alone is no recipe triple: a bed by its raw text; the recipe's unit-only form is "EUH-ANES-CART^^^EUH")
+    rb.add(adt_msg("A01", "P1", "EUH-ANES-CART^^^EUH"));
+    CHECK(v2b_rows(rb, adt_msg("A01", "P2", "EUH-ANES-CART^^^EUH", "04")) == 2);
+    CHECK(rb.report().visit_to_bed.displaced == 1);
+    CHECK(rb.report().visit_to_bed.unit_displaced == 1);   // frugal: verifies ISS-508
   }
 }
 
@@ -1595,7 +1658,7 @@ TEST_CASE("patient_to_bed: visit-keyed placements, placeholders and visit merges
 // A44 is the survivor's placeholder (a later real visit ID re-keys it); a survivor with a placeholder placement of its own keeps it.
 // frugal: verifies ISS-502
 // frugal: verifies ISS-503
-TEST_CASE("patient_to_bed: visit ID PV1-19 first; an account merge keeps the visit; a moved placeholder is the survivor's",
+TEST_CASE("visit_to_bed: visit ID PV1-19 first; an account merge keeps the visit; a moved placeholder is the survivor's",
           "[bed_rows][iss502][iss503]") {
   const auto with = [](const string& value) {
     string j = emory_json();
@@ -1607,19 +1670,19 @@ TEST_CASE("patient_to_bed: visit ID PV1-19 first; an account merge keeps the vis
   };
   SECTION("F6: A41 between two messages of one visit gives no row") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "V1", "03")) == 1);
-    CHECK(str(rb.outputs().patient_to_bed, "visit_id", 0) == "V1");   // PV1-19, not the account
-    CHECK(p2b_rows(rb, adt_mrg("A41", "P1", "ACC2", "P1^^^^MR||ACC1", "", "", "04")) == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P1", "ACC2", "", kBedX, "V1", "05")) == 0);
-    CHECK(p2b_rows(rb, adt_mrg("A03", "P1", "ACC2", "", kBedX, "V1", "06")) == 1);
-    CHECK(str(rb.outputs().patient_to_bed, "visit_id", 1) == "V1");   // the placement's visit, never the account
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "V1", "03")) == 1);
+    CHECK(str(rb.outputs().visit_to_bed, "visit_id", 0) == "V1");   // PV1-19, not the account
+    CHECK(v2b_rows(rb, adt_mrg("A41", "P1", "ACC2", "P1^^^^MR||ACC1", "", "", "04")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P1", "ACC2", "", kBedX, "V1", "05")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "ACC2", "", kBedX, "V1", "06")) == 1);
+    CHECK(str(rb.outputs().visit_to_bed, "visit_id", 1) == "V1");   // the placement's visit, never the account
   }
   SECTION("options.visit_id_sources [\"PID-18\", \"PV1-19\"] names the visit by PID-18; a bad list is rejected") {
     Session rb(load(with("[\"PID-18\",\"PV1-19\"]")));
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "V1", "03")) == 1);
-    CHECK(str(rb.outputs().patient_to_bed, "visit_id", 0) == "ACC1");
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P1", "ACC1", "", kBedX, "V2", "04")) == 0);   // another PV1-19, the same PID-18: same visit
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P1", "", "", kBedX, "V1", "05")) == 2);       // no PID-18: PV1-19 names another visit
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "V1", "03")) == 1);
+    CHECK(str(rb.outputs().visit_to_bed, "visit_id", 0) == "ACC1");
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P1", "ACC1", "", kBedX, "V2", "04")) == 0);   // another PV1-19, the same PID-18: same visit
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P1", "", "", kBedX, "V1", "05")) == 2);       // no PID-18: PV1-19 names another visit
     for (const char* bad : {"[]", "[\"PV1-3\"]", "[\"PID-18\",\"PID-18\"]", "[18]", "\"PID-18\""}) {
       INFO(bad);
       CHECK_FALSE(load_site(with(bad)).ok());
@@ -1627,21 +1690,22 @@ TEST_CASE("patient_to_bed: visit ID PV1-19 first; an account merge keeps the vis
   }
   SECTION("options.visit_id_sources [\"PV1-19\"]: PID-18 never names a visit") {
     Session rb(load(with("[\"PV1-19\"]")));
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "", "03")) == 1);
-    CHECK(str(rb.outputs().patient_to_bed, "visit_id", 0) == std::nullopt);       // a placeholder visit
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P1", "ACC2", "", kBedX, "", "04")) == 0);   // another PID-18: the same (visit-less) stay
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "ACC1", "", kBedX, "", "03")) == 1);
+    CHECK(str(rb.outputs().visit_to_bed, "visit_id", 0) == std::nullopt);       // a placeholder visit
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P1", "ACC2", "", kBedX, "", "04")) == 0);   // another PID-18: the same (visit-less) stay
   }
   SECTION("F4: an A44 moves a placeholder placement; the survivor's real visit ID re-keys it") {
     Session rb(emory());
-    CHECK(p2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "", "03")) == 1);
-    CHECK(p2b_rows(rb, adt_mrg("A44", "P2", "", "P1^^^^MR", "", "", "04")) == 1);
-    CHECK(str(rb.outputs().patient_to_bed, "patient_id", 1) == "P2");
-    CHECK(p2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V9", "05")) == 0);   // re-keyed: no new visit in the bed
+    CHECK(v2b_rows(rb, adt_mrg("A01", "P1", "", "", kBedX, "", "03")) == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A44", "P2", "", "P1^^^^MR", "", "", "04")) == 1);
+    CHECK(str(rb.outputs().visit_to_bed, "patient_id", 1) == "P2");
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V9", "05")) == 1);   // re-keyed (a merge row): no new visit in the bed
+    CHECK(u8(rb.outputs().visit_to_bed, "change", 2) == 3);
     CHECK(rb.report().adt_patients == 1);
   }
   SECTION("F4: a survivor with a placeholder placement of its own keeps it; the moved one ends") {
     detail::AdtState st;
-    SessionReport::P2b c;
+    SessionReport::V2b c;
     const auto obs = [&](const char* p, const char* b) {
       detail::AdtState::Obs o;
       o.patient = p;
@@ -1654,10 +1718,14 @@ TEST_CASE("patient_to_bed: visit ID PV1-19 first; an account merge keeps the vis
     obs("P2", "Y1");
     st.mark();
     const auto rows = st.move_account("P1", "", "P2", "", c);
-    REQUIRE(rows.size() == 1);
-    CHECK(rows[0].patient == "P2");
+    REQUIRE(rows.size() == 2);   // frugal: verifies ISS-509  the moved placement's end row (old ids), then the merge row
+    CHECK(rows[0].change == detail::AdtState::Change::end_inferred);
+    CHECK(rows[0].patient == "P1");
     CHECK(rows[0].prior_bed_raw == "X1");
-    CHECK(*rows[0].bed.raw == "Y1");
+    CHECK(rows[1].change == detail::AdtState::Change::merge);
+    CHECK(rows[1].patient == "P2");
+    CHECK_FALSE(rows[1].has_prior_bed);
+    CHECK(*rows[1].bed.raw == "Y1");
     st.commit();
     CHECK(c.merge_conflict == 1);
     CHECK(st.patients() == 1);
@@ -1670,7 +1738,7 @@ TEST_CASE("patient_to_bed: visit ID PV1-19 first; an account merge keeps the vis
 // frugal: verifies ISS-501
 TEST_CASE("adt state: the bed cache key is the recipe input text plus the separators", "[bed_rows][iss501]") {
   detail::AdtState st;
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   using BV = detail::AdtState::BedView;
   const auto obs = [&](const char* p, const BV& b) {
     detail::AdtState::Obs o;
@@ -1710,7 +1778,7 @@ TEST_CASE("adt state: an ID's identity is a fixed hash, the same in two states; 
   CHECK(detail::key_of(KeyKind::patient, "MRN7") == mrn7);
   CHECK(detail::key_of(KeyKind::visit, "V1234567890123456789") == K128{0xaddb58619d4eb4bfULL, 0x6cbf179128385e74ULL});   // 2 blocks + tail
   CHECK_FALSE(detail::key_of(KeyKind::visit, "MRN7") == mrn7);   // the kind is in the seed
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   const auto obs = [&](detail::AdtState& st, const char* p, const char* b) {
     detail::AdtState::Obs o;
     o.patient = p;
@@ -1733,7 +1801,7 @@ TEST_CASE("adt state: an ID's identity is a fixed hash, the same in two states; 
 TEST_CASE("adt state: a freed slot is reused by the next new entity of its kind; rows stay correct", "[bed_rows][iss501]") {
   using detail::KeyKind;
   detail::AdtState st;
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   const auto obs = [&](const char* p, const char* b) {
     detail::AdtState::Obs o;
     o.patient = p;
@@ -1773,7 +1841,7 @@ TEST_CASE("adt state: a freed slot is reused by the next new entity of its kind;
 TEST_CASE("adt state: a hash collision in the name table keeps both names", "[bed_rows][iss501]") {
   using detail::KeyKind;
   detail::AdtState st;
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   AdtStateTest::plant(st, KeyKind::patient, "PX", "P2");   // "PX" holds P2's table slot
   const auto obs = [&](const char* p, const char* b) {
     detail::AdtState::Obs o;
@@ -1802,7 +1870,7 @@ TEST_CASE("adt state: a hash collision in the name table keeps both names", "[be
 // frugal: verifies ISS-505
 TEST_CASE("adt state: the no-change shortcut never hides a merge, an ID change or a new visit", "[bed_rows][iss505]") {
   detail::AdtState st;
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   const auto obs = [&](const char* p, const char* v) {
     detail::AdtState::Obs o;
     o.patient = p;
@@ -1844,15 +1912,15 @@ struct NoShortcut {
   NoShortcut(const NoShortcut&) = delete;
   NoShortcut& operator=(const NoShortcut&) = delete;
 };
-// the patient_to_bed rows (canonical JSON) and the counters of a message list, with or without the shortcut
-string p2b_run(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, bool shortcut) {
+// the visit_to_bed rows (canonical JSON) and the counters of a message list, with or without the shortcut
+string v2b_run(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, bool shortcut) {
   std::optional<NoShortcut> off;
   if (!shortcut) off.emplace();
   Session rb(site);
   for (const string& m : msgs) rb.add(m);
   string s;
-  write_canonical(rb.outputs().patient_to_bed, s);
-  const auto& p = rb.report().patient_to_bed;
+  write_canonical(rb.outputs().visit_to_bed, s);
+  const auto& p = rb.report().visit_to_bed;
   for (const std::uint64_t v : {p.obs, p.rows, p.unchanged, p.stale, p.displaced, p.merge_conflict}) s += " " + std::to_string(v);
   return s;
 }
@@ -1869,7 +1937,7 @@ TEST_CASE("adt state: rows are the same with and without the no-change shortcut"
       adt_msg("A08", "P2", kBedX, "09"), adt_msg("A01", "P3", kBedX, "10"), adt_msg("A08", "P3", kBedX, "11"),
       adt_mrg("A41", "P3", "ACC2", "P3^^^^MR||ACC1", "", "", "12"), adt_mrg("A08", "P3", "ACC2", "", kBedY, "", "13")};
   const auto site = emory();
-  CHECK(p2b_run(site, msgs, false) == p2b_run(site, msgs, true));
+  CHECK(v2b_run(site, msgs, false) == v2b_run(site, msgs, true));
 }
 
 // ISS-505: the same over the 9 corpus files (eval/benches/data; skipped when none is present). Slow: hidden, ctest core:adt_corpus_rows.
@@ -1886,7 +1954,7 @@ TEST_CASE("adt state: corpus rows are the same with and without the no-change sh
       std::vector<string> msgs;
       RecordSplitter sp(text);
       for (std::string_view r; sp.next(r);) msgs.emplace_back(r);
-      CHECK(p2b_run(site, msgs, false) == p2b_run(site, msgs, true));
+      CHECK(v2b_run(site, msgs, false) == v2b_run(site, msgs, true));
       ++n;
     }
   if (n == 0) SKIP("no corpus present");
@@ -1898,7 +1966,7 @@ TEST_CASE("adt state: corpus rows are the same with and without the no-change sh
 // frugal: verifies ISS-504
 TEST_CASE("adt state: constant displacement gives end and start rows and allocates nothing when warm", "[bed_rows][iss476][iss504]") {
   detail::AdtState st;
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   const auto obs = [&](int i) {
     char id[16];
     std::snprintf(id, sizeof id, "P%07d", i % 200);   // known IDs (a new ID is a new name: the name table grows)
@@ -1922,19 +1990,19 @@ TEST_CASE("adt state: constant displacement gives end and start rows and allocat
 
 // ISS-476 (3.4, ISS-465): reset_adt_state clears the state; take, reset_stream and reset_report keep it; a throwing message leaves it.
 // frugal: verifies ISS-476
-TEST_CASE("patient_to_bed: the ADT state across resets and a throwing message", "[bed_rows][iss476][iss465]") {
+TEST_CASE("visit_to_bed: the ADT state across resets and a throwing message", "[bed_rows][iss476][iss465]") {
   Session rb(emory());
   const string a01 = adt_msg("A01", "MRN7", kBedX);
-  CHECK(p2b_rows(rb, a01) == 1);
+  CHECK(v2b_rows(rb, a01) == 1);
   CHECK(rb.report().adt_patients == 1);
   rb.take();
   rb.reset_stream();
   rb.reset_report();
   CHECK(rb.report().adt_patients == 1);   // a gauge: the state is kept
-  CHECK(p2b_rows(rb, a01) == 0);
+  CHECK(v2b_rows(rb, a01) == 0);
   rb.reset_adt_state();
   CHECK(rb.report().adt_patients == 0);
-  CHECK(p2b_rows(rb, a01) == 1);
+  CHECK(v2b_rows(rb, a01) == 1);
   // a message that throws (a failed allocation at each point it reaches) leaves the state as before: added again it gives the rows
   // of a session that never saw the failure
   const string m0 = adt_msg("A01", "MRN8", kBedY), m1 = adt_msg("A01", "MRN7", kBedX), m2 = adt_msg("A02", "MRN7", kBedY, "04");
@@ -1961,7 +2029,7 @@ TEST_CASE("patient_to_bed: the ADT state across resets and a throwing message", 
     INFO("failed allocation " << k);
     CHECK(canon_of(s.outputs()) == before);
     CHECK(s.report().adt_patients == 2);
-    REQUIRE(p2b_rows(s, m2) == 2);   // MRN8 displaced, MRN7 moved: the state was as before the failure
+    REQUIRE(v2b_rows(s, m2) == 2);   // MRN8 displaced, MRN7 moved: the state was as before the failure
     CHECK(canon_of(s.outputs()) == want);
   }
   CHECK(thrown > 0);
@@ -1973,7 +2041,7 @@ string report_of(const SessionReport& r) {
   string s = std::to_string(r.messages) + " " + std::to_string(r.bad_utf8) + " " + std::to_string(r.adt_patients) + " " +
              std::to_string(r.adt_aliases) + " |";
   for (const std::uint64_t e : r.errors) s += " " + std::to_string(e);
-  const auto& c = r.patient_to_bed;
+  const auto& c = r.visit_to_bed;
   s += " |";
   for (const std::uint64_t v : {c.obs, c.null_pid, c.null_time, c.dropped_no_pid, c.pid_conflict, c.rows, c.unchanged, c.stale, c.displaced,
                                 c.merge_conflict})
@@ -1987,7 +2055,7 @@ string report_of(const SessionReport& r) {
 // show every bed's occupant (a new patient in each bed: the end rows) and every patient's entry (A03: the end rows) and aliases.
 // frugal: verifies ISS-504
 // frugal: verifies ISS-465
-TEST_CASE("patient_to_bed: a message failing after its ADT state change leaves state, rows and counters as before",
+TEST_CASE("visit_to_bed: a message failing after its ADT state change leaves state, rows and counters as before",
           "[bed_rows][iss504][iss465]") {
   const string kBedW = "EUH-4TN-T437";
   struct Case {
@@ -2067,7 +2135,7 @@ TEST_CASE("patient_to_bed: a message failing after its ADT state change leaves s
 // frugal: verifies ISS-504
 // frugal: verifies ISS-465
 TEST_CASE("adt state: roll_back after every edit kind restores the tables exactly; commit keeps them", "[bed_rows][iss504][iss465]") {
-  SessionReport::P2b c;
+  SessionReport::V2b c;
   const auto bed = [](const char* b) {
     return detail::AdtState::BedView{b, "H", "U", b, b};
   };
@@ -2239,7 +2307,7 @@ TEST_CASE("bed rows: MSH-3/4/21 are stored whole, MSH-11 as component 1 (DV-13)"
     CHECK(str(e, "processing_id", 0) == "P");
     CHECK(str(e, "msg_profile", 0) == "PRF~IHE_PCD~X^Y");
     CHECK_FALSE(has_col(e, "extras"));
-    CHECK_FALSE(has_col(rb->outputs().patient_to_bed, "extras"));
+    CHECK_FALSE(has_col(rb->outputs().visit_to_bed, "extras"));
   }
   SECTION("empty and HL7 null fields: null (O-8)") {
     const auto rb = run("", "\"\"", "", "\"\"");
@@ -2278,7 +2346,7 @@ TEST_CASE("bed rows: HL7 \"\" is null in string columns and an empty time or val
   CHECK(rb.report().numbers.empty == 1);
   CHECK(i64(v, "obr_end_ns", 0) == i64(v, "obr_start_ns", 0));  // `""` OBR-8 = empty = OBR-7
   CHECK(terr(rb, "bad_char") == 0);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 1);
   CHECK(str(p, "visit_id", 0) == std::nullopt);
   CHECK(str(p, "visit_id_pid18", 0) == std::nullopt);
@@ -2300,16 +2368,16 @@ TEST_CASE("bed rows: an empty pid drops the observation, a null time is kept, bo
   REQUIRE(rb.add(msh("ADT^A01", "2.6", "2024010203040") + kPid + kPv1).err == SessionErr::ok);    // bad MSH-7
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + kPid).err == SessionErr::ok);                             // no PV1: null bed, no change
   CHECK(rb.outputs().adt_events.rows() == 5);  // the messages are never skipped
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 2);
   for (std::size_t r = 0; r < 2; ++r) CHECK(str(p, "patient_id", r) == "MRN7");
   CHECK(i64(p, "time_ns", 0) == std::nullopt);
   CHECK(i64(p, "time_ns", 1) == std::nullopt);
-  CHECK(rb.report().patient_to_bed.unchanged == 1);   // frugal: verifies ISS-476  a null bed is no change
-  CHECK(rb.report().patient_to_bed.null_pid == 0);
-  CHECK(rb.report().patient_to_bed.dropped_no_pid == 2);
-  CHECK(rb.report().patient_to_bed.pid_conflict == 0);
-  CHECK(rb.report().patient_to_bed.null_time == 2);
+  CHECK(rb.report().visit_to_bed.unchanged == 1);   // frugal: verifies ISS-476  a null bed is no change
+  CHECK(rb.report().visit_to_bed.null_pid == 0);
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 2);
+  CHECK(rb.report().visit_to_bed.pid_conflict == 0);
+  CHECK(rb.report().visit_to_bed.null_time == 2);
   CHECK(terr(rb, "too_short") == 1);
   CHECK(err(rb, SessionErr::missing_segment) == 1);
 }
@@ -2326,37 +2394,40 @@ TEST_CASE("bed rows: no-pid policy per patient source, pid_conflict", "[bed_rows
   const auto a = rb.add(msh("ORU^R01", "2.6") + kPv1 + vitals_obr() + codes);
   CHECK(a.err == SessionErr::ok);
   CHECK(a.rows == 3);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 1);
   CHECK(u8(p, "source", 0) == 2);
   CHECK(str(p, "patient_id", 0) == "OBXMRN");
   CHECK(str(p, "patient_id_pid", 0) == std::nullopt);
-  CHECK(rb.report().patient_to_bed.dropped_no_pid == 1);
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 1);
   // PID present, the OBX codes carry a name but no mrn: the OBX observation is dropped
   rb.reset_adt_state();   // ISS-476: each message on its own (the state would make a repeat unchanged)
   REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|ST|67933^FIRST^MDC||ANN\r").err == SessionErr::ok);
   REQUIRE(p.rows() == 2);
   CHECK(u8(p, "source", 1) == 1);
   CHECK(str(p, "patient_id", 1) == "MRN7");
-  CHECK(rb.report().patient_to_bed.dropped_no_pid == 2);
-  CHECK(rb.report().patient_to_bed.pid_conflict == 0);
-  // both ids, different: two observations, one conflict; the OBX id does not displace the PID id of its own message (ISS-476)
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 2);
+  CHECK(rb.report().visit_to_bed.pid_conflict == 0);
+  // both ids, different: one conflict and one placement (ISS-513): the PID observation's row carries both ids, the OBX one is unchanged
   rb.reset_adt_state();
   REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + codes).err == SessionErr::ok);
-  REQUIRE(p.rows() == 4);
-  CHECK(rb.report().patient_to_bed.displaced == 0);
-  CHECK(rb.report().patient_to_bed.pid_conflict == 1);
+  REQUIRE(p.rows() == 3);
+  CHECK(str(p, "patient_id", 2) == "MRN7");
+  CHECK(str(p, "patient_id_pid", 2) == "MRN7");
+  CHECK(str(p, "patient_id_obx", 2) == "OBXMRN");
+  CHECK(rb.report().visit_to_bed.displaced == 0);
+  CHECK(rb.report().visit_to_bed.pid_conflict == 1);
   REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + codes).err == SessionErr::ok);   // frugal: verifies ISS-476
-  CHECK(p.rows() == 4);   // the same pair again: both unchanged, no back and forth
-  CHECK(rb.report().patient_to_bed.pid_conflict == 2);
+  CHECK(p.rows() == 3);   // the same pair again: unchanged, no back and forth
+  CHECK(rb.report().visit_to_bed.pid_conflict == 2);
   // both ids, equal: no conflict; the second observation is unchanged
   rb.reset_adt_state();
   REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|ST|3426^MRN^CAPSULE||MRN7\r").err == SessionErr::ok);
-  CHECK(p.rows() == 5);
-  CHECK(rb.report().patient_to_bed.obs == 8);
-  CHECK(rb.report().patient_to_bed.pid_conflict == 2);
-  CHECK(rb.report().patient_to_bed.dropped_no_pid == 2);
-  CHECK(rb.report().patient_to_bed.null_pid == 0);
+  CHECK(p.rows() == 4);
+  CHECK(rb.report().visit_to_bed.obs == 8);
+  CHECK(rb.report().visit_to_bed.pid_conflict == 2);
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 2);
+  CHECK(rb.report().visit_to_bed.null_pid == 0);
 }
 
 namespace {
@@ -2473,62 +2544,68 @@ TEST_CASE("bed rows: message text cap and truncated flag", "[bed_rows][iss146]")
 }
 
 // Q36 (owner, 2026-10-29): no PID segment. ADT: rejected and counted, nothing stored. Bed message: rows kept, no
-// patient_to_bed row (the earlier ADT mapping stands).
+// visit_to_bed row (the earlier ADT mapping stands).
 // frugal: verifies ISS-137
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no patient_to_bed row for a bed message", "[bed_rows]") {
+TEST_CASE("bed rows: a missing PID rejects an ADT message and adds no visit_to_bed row for a bed message", "[bed_rows]") {
   Session rb(emory());
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == SessionErr::ok);
   const auto adt_rows = rb.outputs().adt_events.rows();
-  const auto p_rows = rb.outputs().patient_to_bed.rows();
+  const auto p_rows = rb.outputs().visit_to_bed.rows();
   CHECK(std::string(session_err_name(SessionErr::missing_pid)) == "missing_pid");
   const auto o = rb.add(msh("ADT^A02", "2.6") + "EVN|A02|20240102040000-0500\r" + kPv1);
   CHECK(o.err == SessionErr::missing_pid);
   CHECK(o.rows == 0);
   CHECK(err(rb, SessionErr::missing_pid) == 1);
   CHECK(rb.outputs().adt_events.rows() == adt_rows);
-  CHECK(rb.outputs().patient_to_bed.rows() == p_rows);
+  CHECK(rb.outputs().visit_to_bed.rows() == p_rows);
   const auto v = rb.add(msh("ORU^R01", "2.6") + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r");
   CHECK(v.err == SessionErr::ok);
   CHECK(v.rows == 1);
   CHECK(bed_of(rb.outputs(), "vitals")->rows() == 1);
-  CHECK(rb.outputs().patient_to_bed.rows() == p_rows);
+  CHECK(rb.outputs().visit_to_bed.rows() == p_rows);
   CHECK(err(rb, SessionErr::missing_pid) == 1);  // a bed message is not an error
-  CHECK(rb.report().patient_to_bed.dropped_no_pid == 1);  // ISS-145 (F14): its PID observation is counted
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 1);  // ISS-145 (F14): its PID observation is counted
   CHECK(rb.outputs().message_error.rows() == 1);         // ISS-146: the rejected ADT is kept
 }
 
-// Q9: both patient sources of a vitals message are observations; both candidates on every row.
+// Q9: both patient sources of a vitals message are observations; both candidates on every row. ISS-513 (G9, owner Q8): a PID id and an
+// OBX id of one message are one placement: the PID observation's row carries both; the OBX observation makes the row only with no PID id.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234
-TEST_CASE("bed rows: PID and OBX vendor codes give two patient_to_bed observations", "[bed_rows]") {
+// frugal: verifies ISS-513
+TEST_CASE("bed rows: PID and OBX vendor codes give one visit_to_bed placement, both candidates on its row", "[bed_rows]") {
   Session rb(emory());
   // default vendor (OBR-21 matches no vendor): mrn CAPSULE:3426, first MDC:67933, last MDC:67932
-  const string m = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr("20240102030000-0500") +
-                   "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\rOBX|3|ST|67932^LAST^MDC||U\r"
-                   "OBX|4|NM|1^HR^MDC||72\r";
-  REQUIRE(rb.add(m).err == SessionErr::ok);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const string body = kPv1 + vitals_obr("20240102030000-0500") +
+                      "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\rOBX|3|ST|67932^LAST^MDC||U\r"
+                      "OBX|4|NM|1^HR^MDC||72\r";
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPid + body).err == SessionErr::ok);
+  rb.reset_adt_state();
+  REQUIRE(rb.add(msh("ORU^R01", "2.6") + kPidNoId + body).err == SessionErr::ok);
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 2);
   CHECK(u8(p, "source", 0) == 1);
   CHECK(str(p, "patient_id", 0) == "MRN7");
   CHECK(i64(p, "time_ns", 0) == kT);
+  CHECK(str(p, "patient_id_pid", 0) == "MRN7");
+  CHECK(str(p, "patient_id_raw", 0) == "MRN7^^^^MR");
   CHECK(u8(p, "source", 1) == 2);
   CHECK(str(p, "patient_id", 1) == "OBXMRN");
+  CHECK(str(p, "patient_id_pid", 1) == std::nullopt);
   CHECK(str(p, "given_name", 1) == "ANN");
   CHECK(str(p, "family_name", 1) == std::nullopt);  // the legacy "U" marker is no name
   CHECK(i64(p, "time_ns", 1) == kT - 245LL * 1000000000LL);  // OBR-7
-  CHECK(i32(p, "seq", 1) == 1);
+  CHECK(i32(p, "seq", 1) == 0);
   for (std::size_t r = 0; r < 2; ++r) {
-    CHECK(str(p, "patient_id_pid", r) == "MRN7");
     CHECK(str(p, "patient_id_obx", r) == "OBXMRN");
     CHECK(str(p, "visit_id_pid18", r) == "V77");  // ISS-144 (F17): header candidates on every row
     CHECK(str(p, "visit_id_pv119", r) == "VPV1");
-    CHECK(str(p, "patient_id_raw", r) == "MRN7^^^^MR");
     CHECK(str(p, "event_code", r) == std::nullopt);
   }
-  CHECK(bed_of(rb.outputs(), "vitals")->rows() == 4);  // code OBX are rows too
+  CHECK(rb.report().visit_to_bed.pid_conflict == 1);
+  CHECK(bed_of(rb.outputs(), "vitals")->rows() == 8);  // code OBX are rows too
 }
 
 // frugal: verifies ISS-444
@@ -2538,31 +2615,32 @@ TEST_CASE("bed rows: vendor codes under every OBR, first value per role, OBR-7 o
   const string hr = "OBX|1|NM|1^HR^MDC||72\r";
   const string alarm = "OBR|2||X|196616^MDC_EVT_ALARM^MDC|||20240102030405-0500\rOBX|1|ST|196616^MDC_EVT_ALARM^MDC||ALM\r";
   // codes only under OBR 2 (same group: OBR 1's row is stored first)
-  const string same = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr(t1) + hr + vitals_obr() +
+  // no PID-3: the OBX observation makes the row (ISS-513)
+  const string same = msh("ORU^R01", "2.6") + kPidNoId + kPv1 + vitals_obr(t1) + hr + vitals_obr() +
                       "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||ANN\r";
   // codes only under OBR 3, a later vitals group after an alarm OBR
-  const string later = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr(t1) + hr + alarm + vitals_obr() +
+  const string later = msh("ORU^R01", "2.6") + kPidNoId + kPv1 + vitals_obr(t1) + hr + alarm + vitals_obr() +
                        "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\r";
   // first name under OBR 1, mrn and another first name under OBR 2: the first value per role wins, OBR 1's time
-  const string split = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr(t1) + "OBX|1|ST|67933^FIRST^MDC||ANN\r" +
+  const string split = msh("ORU^R01", "2.6") + kPidNoId + kPv1 + vitals_obr(t1) + "OBX|1|ST|67933^FIRST^MDC||ANN\r" +
                        vitals_obr() + "OBX|1|ST|3426^MRN^CAPSULE||OBXMRN\rOBX|2|ST|67933^FIRST^MDC||BOB\r";
   for (const string* m : {&same, &later, &split}) {
     REQUIRE(rb.add(*m).err == SessionErr::ok);
     rb.reset_adt_state();   // ISS-476: each message's observations on their own (a repeat is unchanged)
   }
-  const RecordBatch& p = rb.outputs().patient_to_bed;
-  REQUIRE(p.rows() == 6);   // per message: PID (source 1), OBX (source 2)
-  for (std::size_t r = 1; r < 6; r += 2) {
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  REQUIRE(p.rows() == 3);   // per message: OBX (source 2)
+  for (std::size_t r = 0; r < 3; ++r) {
     INFO("row " << r);
     CHECK(u8(p, "source", r) == 2);
     CHECK(str(p, "patient_id", r) == "OBXMRN");
   }
-  CHECK(str(p, "given_name", 1) == "ANN");
+  CHECK(str(p, "given_name", 0) == "ANN");
+  CHECK(i64(p, "time_ns", 0) == kT);
+  CHECK(str(p, "given_name", 1) == std::nullopt);
   CHECK(i64(p, "time_ns", 1) == kT);
-  CHECK(str(p, "given_name", 3) == std::nullopt);
-  CHECK(i64(p, "time_ns", 3) == kT);
-  CHECK(str(p, "given_name", 5) == "ANN");
-  CHECK(i64(p, "time_ns", 5) == kT - 245LL * 1000000000LL);
+  CHECK(str(p, "given_name", 2) == "ANN");
+  CHECK(i64(p, "time_ns", 2) == kT - 245LL * 1000000000LL);
 }
 
 // ISS-119: one fold stream per builder; ISS-136: 23:59:60; ISS-267: MSH-7 anchors per sender, begun after the last reject.
@@ -2745,7 +2823,7 @@ TEST_CASE("bed rows: MSH-2 separators are honoured, repetitions use the first on
   CHECK(str(v, "control_id", 0) == "C1");
   CHECK(str(v, "channel", 0) == "MDC_ECG_HEART_RATE");
   CHECK(f32(v, "value", 0) == 72.0f);
-  CHECK(str(rb.outputs().patient_to_bed, "patient_id", 0) == "MRN7");
+  CHECK(str(rb.outputs().visit_to_bed, "patient_id", 0) == "MRN7");
   CHECK(err(rb, SessionErr::shape) == 2);  // MSH-10 and PID-3
 }
 
@@ -2760,7 +2838,7 @@ std::shared_ptr<const Site> emory_pid3_mr() {
   j.insert(p + k.size(), R"("select":{"component":5,"prefer":["MR"]},)");
   return load(j);
 }
-// One ADT message with the given PID-3 and PID-5; returns the first patient_to_bed row's fields.
+// One ADT message with the given PID-3 and PID-5; returns the first visit_to_bed row's fields.
 struct PidOut {
   std::optional<string> id, family, given, middle;
   std::uint64_t recipe_errs, shape_errs;
@@ -2768,7 +2846,7 @@ struct PidOut {
 PidOut pid_of(std::shared_ptr<const Site> prof, const string& f3, const string& f5) {
   Session rb(std::move(prof));
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\rPID|1||" + f3 + "||" + f5 + "\r" + kPv1).err == SessionErr::ok);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 1);
   return {str(p, "patient_id", 0), str(p, "family_name", 0), str(p, "given_name", 0), str(p, "middle_initial", 0),
           err(rb, SessionErr::recipe), err(rb, SessionErr::shape)};
@@ -2947,26 +3025,25 @@ TEST_CASE("bed rows: vendor patient codes from the cache, per vendor, first valu
   // CAPSULE:1929 is the ge_unity mrn and no default-vendor role; MDC:67933 is the default first_name and no ge_unity role
   const string codes = "OBX|1|ST|1929^^CAPSULE||UNITYMRN\rOBX|2|ST|1929^^CAPSULE||SECOND\rOBX|3|ST|67933^FIRST^MDC||ANN\r"
                        "OBX|4|ST|3426^MRN^CAPSULE||DEFMRN\rOBX|5|ST|3426^MRN^CAPSULE||LATER\r";
-  const string dflt = msh("ORU^R01", "2.6") + kPid + kPv1 + obr_src("DEV_1") + codes;
-  const string unity = msh("ORU^R01", "2.6") + kPid + kPv1 + obr_src("GEUnityIS_7") + codes;
+  // no PID-3: the OBX observation makes the row (with a PID-3 it is the PID observation's second id, ISS-513)
+  const string dflt = msh("ORU^R01", "2.6") + kPidNoId + kPv1 + obr_src("DEV_1") + codes;
+  const string unity = msh("ORU^R01", "2.6") + kPidNoId + kPv1 + obr_src("GEUnityIS_7") + codes;
   for (const string* m : {&dflt, &unity, &dflt, &unity}) {
     REQUIRE(rb.add(*m).err == SessionErr::ok);
     rb.reset_adt_state();   // ISS-476: each message's observations on their own
   }
-  const RecordBatch& p = rb.outputs().patient_to_bed;
-  REQUIRE(p.rows() == 8);  // per message: PID (source 1), OBX (source 2)
-  for (std::size_t r = 0; r < 8; ++r) {
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  REQUIRE(p.rows() == 4);  // per message: OBX (source 2)
+  for (std::size_t r = 0; r < 4; ++r) {
     INFO("row " << r);
-    const bool obx = r % 2 == 1, def = r % 4 < 2;
-    CHECK(u8(p, "source", r) == (obx ? 2 : 1));
-    if (obx) {
-      CHECK(str(p, "patient_id", r) == (def ? "DEFMRN" : "UNITYMRN"));
-      CHECK(str(p, "given_name", r) == (def ? std::optional<string>("ANN") : std::nullopt));
-    }
+    const bool def = r % 2 == 0;
+    CHECK(u8(p, "source", r) == 2);
+    CHECK(str(p, "patient_id", r) == (def ? "DEFMRN" : "UNITYMRN"));
+    CHECK(str(p, "given_name", r) == (def ? std::optional<string>("ANN") : std::nullopt));
     CHECK(str(p, "patient_id_obx", r) == (def ? "DEFMRN" : "UNITYMRN"));
   }
   CHECK(bed_of(rb.outputs(), "vitals")->rows() == 20);
-  CHECK(rb.report().patient_to_bed.pid_conflict == 4);
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 4);
 }
 
 // frugal: verifies ISS-154
@@ -3210,14 +3287,9 @@ TEST_CASE("bed rows: repetitions at the start, end and escaped, with cached bad 
   CHECK(err(rb, SessionErr::shape) == 9);   // OBX 2, 4, 5 per message
   CHECK(err(rb, SessionErr::recipe) == 3);  // OBX 2 per message, cached after the first
   CHECK(err(rb, SessionErr::empty_channel) == 6);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
-  std::size_t obx_rows = 0;
-  for (std::size_t r = 0; r < static_cast<std::size_t>(p.rows()); ++r)
-    if (u8(p, "source", r) == 2) {
-      ++obx_rows;
-      CHECK(str(p, "patient_id", r) == "DEFMRN");
-    }
-  CHECK(obx_rows == 3);
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  REQUIRE(p.rows() == 3);   // ISS-513: one placement per message (the PID's); the OBX mrn is its row's patient_id_obx
+  for (std::size_t r = 0; r < 3; ++r) CHECK(str(p, "patient_id_obx", r) == "DEFMRN");
 }
 
 // frugal: verifies ISS-163
@@ -3296,7 +3368,7 @@ bool same_outputs(const SessionOutputs& a, const SessionOutputs& b) {
   if (a.bed.size() != b.bed.size()) return false;
   for (std::size_t i = 0; i < a.bed.size(); ++i)
     if (!same_batch(a.bed[i], b.bed[i])) return false;
-  return same_batch(a.adt_events, b.adt_events) && same_batch(a.patient_to_bed, b.patient_to_bed) &&
+  return same_batch(a.adt_events, b.adt_events) && same_batch(a.visit_to_bed, b.visit_to_bed) &&
          same_batch(a.message_unrouted, b.message_unrouted) && same_batch(a.message_error, b.message_error);
 }
 string obr4(const string& code, int sec) {  // OBR-7 = 03:04:<sec>
@@ -3312,7 +3384,7 @@ void check_against_fresh(const std::vector<string>& msgs) {
   Session warm(emory());
   std::array<std::uint64_t, kSessionErrCount> errors{};
   std::vector<std::int64_t> rows(warm.outputs().bed.size(), 0);
-  std::int64_t unrouted = 0, p2b = 0;
+  std::int64_t unrouted = 0, v2b = 0;
   for (std::size_t i = 0; i < msgs.size(); ++i) {
     INFO("message " << i);
     Session cold(emory());
@@ -3325,12 +3397,12 @@ void check_against_fresh(const std::vector<string>& msgs) {
     for (std::size_t k = 0; k < errors.size(); ++k) errors[k] += cold.report().errors[k];
     for (std::size_t j = 0; j < rows.size(); ++j) rows[j] += cold.outputs().bed[j].rows();
     unrouted += cold.outputs().message_unrouted.rows();
-    p2b += cold.outputs().patient_to_bed.rows();
+    v2b += cold.outputs().visit_to_bed.rows();
   }
   CHECK(warm.report().errors == errors);
   for (std::size_t j = 0; j < rows.size(); ++j) CHECK(warm.outputs().bed[j].rows() == rows[j]);
   CHECK(warm.outputs().message_unrouted.rows() == unrouted);
-  CHECK(warm.outputs().patient_to_bed.rows() == p2b);
+  CHECK(warm.outputs().visit_to_bed.rows() == v2b);
 }
 }  // namespace
 
@@ -3385,7 +3457,7 @@ TEST_CASE("bed rows: the header recipe memo counts recipe on every failing use a
   rb.reset_adt_state();
   REQUIRE(rb.add(vit).err == SessionErr::ok);
   CHECK(err(rb, SessionErr::recipe) == 11);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 4);  // one per message (the PID source)
   for (std::size_t r = 0; r < 4; ++r) {
     CHECK(str(p, "middle_initial", r) == "c");  // PID-5 component 3 when the recipe fails
@@ -3952,20 +4024,20 @@ TEST_CASE("site: each add writes only the batches Session passes it; taken batch
   REQUIRE(rb.add(v).err == SessionErr::ok);
   const SessionOutputs t = rb.take();
   REQUIRE(bed_of(t, "vitals")->rows() == 1);
-  REQUIRE(t.patient_to_bed.rows() == 1);
+  REQUIRE(t.visit_to_bed.rows() == 1);
   REQUIRE(rb.add(v).err == SessionErr::ok);
   REQUIRE(rb.add(msh("ADT^A01", "2.6") + "EVN|A01|20240102030000-0500\r" + kPid + kPv1).err == SessionErr::ok);
   REQUIRE(rb.add("garbage").err == SessionErr::parse);
   CHECK(bed_of(t, "vitals")->rows() == 1);
-  CHECK(t.patient_to_bed.rows() == 1);
+  CHECK(t.visit_to_bed.rows() == 1);
   CHECK(t.adt_events.rows() == 0);
   CHECK(t.message_error.rows() == 0);
   const SessionOutputs& o = rb.outputs();
   CHECK(bed_of(o, "vitals")->rows() == 1);
   CHECK(o.adt_events.rows() == 1);
   CHECK(o.message_error.rows() == 1);
-  CHECK(o.patient_to_bed.rows() == 0);   // frugal: verifies ISS-476  take() keeps the ADT state: the same patient and bed are unchanged
-  CHECK(rb.report().patient_to_bed.unchanged == 2);
+  CHECK(o.visit_to_bed.rows() == 0);   // frugal: verifies ISS-476  take() keeps the ADT state: the same patient and bed are unchanged
+  CHECK(rb.report().visit_to_bed.unchanged == 2);
 }
 
 // DES-056: a `header` slot moves its recipe input; the raw columns keep their fields; another segment is refused.
@@ -3979,7 +4051,7 @@ TEST_CASE("site: a profile header slot moves a recipe's input field, raw columns
   const RecordBatch& a = rb.outputs().adt_events;
   REQUIRE(a.rows() == 1);
   CHECK(str(a, "patient_id", 0) == "ALT9");
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 1);
   CHECK(str(p, "patient_id", 0) == "ALT9");
   CHECK(str(p, "patient_id_raw", 0) == "MRN7^^^^MR");
@@ -4000,7 +4072,7 @@ TEST_CASE("site: rejects left out of the profile list do not apply (multiple_msh
   CHECK(a.rows == 1);
   CHECK(err(rb, SessionErr::missing_pid) == 0);
   CHECK(rb.outputs().adt_events.rows() == 1);
-  CHECK(rb.report().patient_to_bed.dropped_no_pid == 1);
+  CHECK(rb.report().visit_to_bed.dropped_no_pid == 1);
   const auto v = rb.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r" + msh("ORU^R01", "2.6"));
   CHECK(v.err == SessionErr::ok);
   CHECK(v.rows == 1);
@@ -4011,17 +4083,17 @@ TEST_CASE("site: rejects left out of the profile list do not apply (multiple_msh
   CHECK(all.add(msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + msh("ORU^R01", "2.6")).err == SessionErr::multiple_msh);
 }
 
-// ISS-357: a bed message's patient_to_bed text items read the first PID and PV1 when it repeats them.
+// ISS-357: a bed message's visit_to_bed text items read the first PID and PV1 when it repeats them.
 // ISS-474 (F6): an ADT message's repeats are pairs of their own, each read from its own segments only.
 // frugal: verifies ISS-357
 // frugal: verifies ISS-474
-TEST_CASE("site: a bed message's patient_to_bed reads the first PID and PV1; an ADT message's repeats are pairs", "[bed_rows][iss357][iss474]") {
+TEST_CASE("site: a bed message's visit_to_bed reads the first PID and PV1; an ADT message's repeats are pairs", "[bed_rows][iss357][iss474]") {
   const string pid2 = "PID|1||MRN9^^^^MR||ROE^JOHN^^^^^L||19800101|F||||||||||V99\r";
   const string pv1a = "PV1|1|I|EUH-4TN-T434|||EUH-4TN-T435|||||||||||||VPV1\r";
   const string pv1b = "PV1|1|O|EUH-5TN-T500|||EUH-5TN-T501|||||||||||||VPV2\r";
   Session bed(emory());
   REQUIRE(bed.add(msh("ORU^R01", "2.6") + kPid + pid2 + pv1a + pv1b + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r").err == SessionErr::ok);
-  const RecordBatch& p = bed.outputs().patient_to_bed;
+  const RecordBatch& p = bed.outputs().visit_to_bed;
   REQUIRE(p.rows() == 1);
   CHECK(str(p, "patient_id_raw", 0) == "MRN7^^^^MR");
   CHECK(str(p, "patient_name", 0) == "DOE^JANE^Q^^^^L");
@@ -4048,7 +4120,7 @@ TEST_CASE("site: a bed message's patient_to_bed reads the first PID and PV1; an 
   for (std::size_t r = 0; r < 3; ++r) CHECK(i64(a, "event_time_ns", r) == i64(a, "event_time_ns", 0));
   CHECK(err(rb, SessionErr::missing_segment) == 1);
   CHECK(err(rb, SessionErr::duplicate_segment) == 0);
-  const RecordBatch& q = rb.outputs().patient_to_bed;
+  const RecordBatch& q = rb.outputs().visit_to_bed;
   REQUIRE(q.rows() >= 2);
   CHECK(str(q, "patient_name", q.rows() - 1) == "ROE^JOHN^^^^^L");
 }
@@ -4064,7 +4136,7 @@ TEST_CASE("site: a field empty in the first PV1/PID is taken from a later one (r
   const string pv1b = "PV1|1|O|EUH-5TN-T500|||EUH-5TN-T501|||||||||||||VPV2\r";
   Session rb(emory());
   REQUIRE(rb.add(msh("ORU^R01", "2.6") + pid0 + pid2 + kPv1 + pv1b + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r").err == SessionErr::ok);
-  const RecordBatch& p = rb.outputs().patient_to_bed;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
   REQUIRE(p.rows() == 1);
   CHECK(str(p, "patient_name", 0) == "ROE^JOHN^^^^^L");    // the first PID has no PID-5
   CHECK(str(p, "family_name", 0) == std::nullopt);          // recipe input: the first PID's PID-5
@@ -4074,7 +4146,7 @@ TEST_CASE("site: a field empty in the first PV1/PID is taken from a later one (r
   const RecordBatch& a = adt.outputs().adt_events;
   REQUIRE(a.rows() == 2);
   CHECK(str(a, "prior_bed_raw", 0) == std::nullopt);   // its own PV1 has no PV1-6
-  CHECK(str(adt.outputs().patient_to_bed, "patient_name", 0) == std::nullopt);   // its own PID has no PID-5
+  CHECK(str(adt.outputs().visit_to_bed, "patient_name", 0) == std::nullopt);   // its own PID has no PID-5
 }
 
 // ISS-357: an empty message is a parse reject whose message_error text is "" (a non-nullable column), not null.
@@ -4102,7 +4174,7 @@ TEST_CASE("site: a repeated MSH-10 counts errors.shape once", "[bed_rows][iss357
           SessionErr::ok);
   CHECK(err(rb, SessionErr::shape) == 1);
   CHECK(str(rb.outputs().adt_events, "control_id", 0) == "A");
-  CHECK(str(rb.outputs().patient_to_bed, "control_id", 0) == "A");
+  CHECK(str(rb.outputs().visit_to_bed, "control_id", 0) == "A");
   REQUIRE(rb.add(msh("ORM^O01", "2.6", "20240102030405-0500", "U~V") + kPid + kPv1).err == SessionErr::ok);
   CHECK(err(rb, SessionErr::shape) == 1);   // an unrouted message reads no header
   CHECK(str(rb.outputs().message_unrouted, "control_id", 0) == "U");
@@ -4351,4 +4423,342 @@ TEST_CASE("bed rows: a message that throws leaves no row and no count of it; the
     CHECK(counters(rb) == want_counts);
   }
   CHECK(thrown > 0);
+}
+
+namespace {
+// ISS-507: a site with options.visit_id_sources set (empty value: the shipped site)
+std::shared_ptr<const Site> emory_sources(const string& value) {
+  if (value.empty()) return emory();
+  string j = emory_json();
+  const string key = "\"visit_id_sources\":" + value;
+  const std::size_t at = j.find("\"options\":{");
+  if (at != string::npos) j.insert(at + 11, key + ",");
+  else j.insert(1, "\"options\":{" + key + "},");
+  return load(j);
+}
+}  // namespace
+
+// ISS-507 (plan X3 option a): every record's visit_id follows the visit ID rule (options.visit_id_sources): adt_event and visit_to_bed
+// of an ADT message, visit_to_bed of a bed message; the candidates visit_id_pid18 / visit_id_pv119 stay as sent. The bed records
+// (numeric_sample, alarm, waveform_segment) have no visit_id column.
+// frugal: verifies ISS-507
+TEST_CASE("visit_id: every record follows options.visit_id_sources", "[bed_rows][iss507]") {
+  struct Case {
+    const char *pid18, *pv119;
+  };
+  const Case cases[] = {{"ACC1", "V1"}, {"", "V1"}, {"ACC1", ""}, {"", ""}};
+  // the expected visit_id per (sources, case): the first source the message sends
+  const std::pair<const char*, std::array<const char*, 4>> sources[] = {
+      {"", {"V1", "V1", "ACC1", nullptr}},
+      {"[\"PID-18\",\"PV1-19\"]", {"ACC1", "V1", "ACC1", nullptr}},
+      {"[\"PV1-19\"]", {"V1", "V1", nullptr, nullptr}},
+      {"[\"PID-18\"]", {"ACC1", nullptr, "ACC1", nullptr}},
+  };
+  const auto opt = [](const char* s) { return s ? std::optional<string>(s) : std::nullopt; };
+  const auto sent = [](const char* s) { return *s ? std::optional<string>(s) : std::nullopt; };
+  for (const auto& [src, want] : sources) {
+    const auto site = emory_sources(src);
+    for (std::size_t i = 0; i < 4; ++i) {
+      INFO("sources " << src << " case " << i);
+      const Case& k = cases[i];
+      Session adt(site);
+      REQUIRE(v2b_rows(adt, adt_mrg("A01", "P1", k.pid18, "", kBedX, k.pv119, "03")) == 1);
+      const RecordBatch& e = adt.outputs().adt_events;
+      const RecordBatch& p = adt.outputs().visit_to_bed;
+      CHECK(str(e, "visit_id", 0) == opt(want[i]));
+      CHECK(str(p, "visit_id", 0) == opt(want[i]));
+      CHECK(str(e, "visit_id_pid18", 0) == sent(k.pid18));
+      CHECK(str(e, "visit_id_pv119", 0) == sent(k.pv119));
+      CHECK(str(p, "visit_id_pid18", 0) == sent(k.pid18));
+      CHECK(str(p, "visit_id_pv119", 0) == sent(k.pv119));
+      Session bed(site);
+      const string oru = msh("ORU^R01", "2.6") + "PID|1||P1^^^^MR||DOE^JANE||19800101|F" + string(10, '|') + k.pid18 + "\rPV1|1|I|" +
+                         kBedX + string(16, '|') + k.pv119 + "\r" + vitals_obr() + "OBX|1|NM|1^HR^MDC||72\r";
+      REQUIRE(v2b_rows(bed, oru) == 1);
+      CHECK(str(bed.outputs().visit_to_bed, "visit_id", 0) == opt(want[i]));
+      CHECK(bed_of(bed.outputs(), "vitals")->rows() == 1);
+    }
+  }
+}
+
+// frugal: verifies ISS-508
+TEST_CASE("visit_to_bed: a unit-only bed's displacement counts unit_displaced; start_time_ns follows the last move", "[bed_rows][iss508]") {
+  Session rb(emory());
+  const string unit = "EUH-ANES-CART^^^EUH";   // the recipe gives a hospital and a unit, no bed: bed "0" of the unit
+  rb.add(adt_msg("A01", "P1", unit, "03"));
+  CHECK(v2b_rows(rb, adt_msg("A01", "P2", unit, "04")) == 2);
+  CHECK(str(rb.outputs().visit_to_bed, "bed_id", 0) == std::nullopt);
+  CHECK(str(rb.outputs().visit_to_bed, "bed_unit", 0) != std::nullopt);
+  CHECK(rb.report().visit_to_bed.unit_displaced == 1);
+  CHECK(rb.report().visit_to_bed.displaced == 1);
+  CHECK(v2b_rows(rb, adt_msg("A02", "P2", kBedX, "05")) == 1);   // a move
+  CHECK(v2b_rows(rb, adt_msg("A03", "P2", kBedX, "06")) == 1);
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  REQUIRE(p.rows() == 5);
+  CHECK(u8(p, "change", 3) == 1);
+  CHECK(i64(p, "start_time_ns", 3) == std::nullopt);   // a move row is no closing row
+  CHECK(u8(p, "change", 4) == 2);                      // A03: a stated end
+  CHECK(i64(p, "start_time_ns", 4) == i64(p, "time_ns", 3));   // the last move row's time
+  CHECK(rb.report().visit_to_bed.unit_displaced == 1);
+}
+
+// frugal: verifies ISS-511
+TEST_CASE("visit_to_bed: a displacing message older than the occupant's placement, from the same source, is stale", "[bed_rows][iss511]") {
+  SECTION("same source: no row, stale, the occupant stays") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "09")) == 0);
+    CHECK(rb.report().visit_to_bed.stale == 1);
+    CHECK(rb.report().visit_to_bed.displaced == 0);
+    CHECK(rb.outputs().adt_events.rows() == 2);   // adt_event still logs it (REQ-078)
+    CHECK(v2b_rows(rb, adt_msg("A08", "MRN7", kBedX, "11")) == 0);   // MRN7 is still in the bed
+    CHECK(rb.report().adt_patients == 1);
+  }
+  SECTION("another source: no time test, it displaces") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    const string oru = msh("ORU^R01", "2.6", "20240102090000-0500") + "PID|1||MRN8^^^^MR\rPV1|1|I|" + kBedX + "\r" + vitals_obr() +
+                       "OBX|1|NM|1^HR^MDC||72\r";
+    CHECK(v2b_rows(rb, oru) == 2);
+    CHECK(rb.report().visit_to_bed.stale == 0);
+    CHECK(rb.report().visit_to_bed.displaced == 1);
+  }
+  SECTION("an older message naming the occupant's own visit under another patient is no displacement: the visit changes patient") {
+    Session rb(emory());
+    rb.add(adt_mrg("A01", "P1", "", "", kBedX, "V1", "10"));
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V1", "09")) == 2);   // the visit seen under another patient (change 4)
+    CHECK(rb.report().visit_to_bed.stale == 0);
+  }
+  SECTION("a replayed stream (older times, other patients) stays stale message after message") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    for (const char* p : {"MRN8", "MRN9", "MRN8"}) CHECK(v2b_rows(rb, adt_msg("A01", p, kBedX, "05")) == 0);
+    CHECK(rb.report().visit_to_bed.stale == 3);
+    CHECK(rb.report().adt_patients == 1);
+  }
+  SECTION("a null time: arrival order, it displaces") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    const string late = msh("ADT^A01", "2.6", "") + "EVN|A01\rPID|1||MRN8^^^^MR\rPV1|1|I|" + kBedX + "\r";
+    CHECK(v2b_rows(rb, late) == 2);
+    CHECK(rb.report().visit_to_bed.stale == 0);
+  }
+}
+
+// frugal: verifies ISS-512
+TEST_CASE("visit_to_bed: an A03 for a visit with no placement ends the patient's placement in the PV1-3 bed", "[bed_rows][iss512]") {
+  SECTION("another visit ID, the same bed: an end row with the placement's visit ID") {
+    Session rb(emory());
+    rb.add(adt_mrg("A01", "P1", "", "", kBedX, "V1", "03"));
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedX, "V2", "04")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 1) == 2);
+    CHECK(str(p, "visit_id", 1) == "V1");
+    CHECK(i64(p, "start_time_ns", 1) == i64(p, "time_ns", 0));
+    CHECK(rb.report().visit_to_bed.end_by_bed == 1);
+    CHECK(rb.report().adt_patients == 0);
+  }
+  SECTION("another bed, or an unknown patient: no row, unchanged") {
+    Session rb(emory());
+    rb.add(adt_mrg("A01", "P1", "", "", kBedX, "V1", "03"));
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedY, "V2", "04")) == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P9", "", "", kBedX, "V2", "05")) == 0);
+    CHECK(rb.report().visit_to_bed.unchanged == 2);
+    CHECK(rb.report().visit_to_bed.end_by_bed == 0);
+    CHECK(rb.report().adt_patients == 1);
+  }
+  SECTION("a placeholder stay ended by an A03 with a visit ID") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "P1", kBedX, "03"));
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedX, "V2", "04")) == 1);
+    const RecordBatch& p = rb.outputs().visit_to_bed;
+    CHECK(u8(p, "change", 1) == 2);
+    CHECK(str(p, "visit_id", 1) == std::nullopt);   // the start row's (none)
+    CHECK(rb.report().visit_to_bed.end_by_bed == 1);
+    CHECK(rb.report().adt_patients == 0);
+  }
+}
+
+// frugal: verifies ISS-513
+TEST_CASE("visit_to_bed: a PID ID and an OBX ID of one bed message are one placement", "[bed_rows][iss513]") {
+  Session rb(emory());
+  const auto oru = [](const string& pid, const string& obx, const string& ts) {
+    string m = msh("ORU^R01", "2.6", ts) + (pid.empty() ? string() : "PID|1||" + pid + "^^^^MR\r") + "PV1|1|I|" + kBedX + "\r" +
+               vitals_obr();
+    if (!obx.empty()) m += "OBX|1|ST|3426^MRN^CAPSULE||" + obx + "\r";
+    return m + "OBX|2|NM|1^HR^MDC||72\r";
+  };
+  CHECK(v2b_rows(rb, oru("P1", "OBX1", "20240102030000-0500")) == 1);   // one start row
+  CHECK(rb.report().visit_to_bed.pid_conflict == 1);
+  CHECK(rb.report().adt_patients == 1);
+  CHECK(v2b_rows(rb, oru("P3", "", "20240102040000-0500")) == 2);       // a third patient: one end row, one start row
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  CHECK(u8(p, "change", 1) == 4);
+  CHECK(str(p, "patient_id", 1) == "P1");
+  CHECK(u8(p, "change", 2) == 0);
+  CHECK(rb.report().adt_patients == 1);   // one open placement in the bed
+  CHECK(v2b_rows(rb, oru("P1", "", "20240102050000-0500")) == 2);       // the first patient back: a start row
+  CHECK(u8(p, "change", 4) == 0);
+  CHECK(str(p, "patient_id", 4) == "P1");
+  CHECK(rb.report().adt_patients == 1);
+}
+
+namespace {
+// ISS-514: one visit_to_bed row as the replay reads it
+struct V2bRow {
+  int change = 0, source = 0;
+  string patient, visit, prior_visit, prior_patient;
+  std::optional<std::int64_t> time, start;
+};
+std::vector<V2bRow> v2b_of(const RecordBatch& b) {
+  std::vector<V2bRow> v;
+  for (std::size_t i = 0; i < static_cast<std::size_t>(b.rows()); ++i)
+    v.push_back({u8(b, "change", i), u8(b, "source", i), str(b, "patient_id", i).value_or(""), str(b, "visit_id", i).value_or(""),
+                 str(b, "prior_visit_id", i).value_or(""), str(b, "prior_patient_id", i).value_or(""), i64(b, "time_ns", i),
+                 i64(b, "start_time_ns", i)});
+  return v;
+}
+// The replay of visit_to_bed rows (the row rule): a start opens a stay keyed by its visit_id ("ph:<patient>" with none), a move moves
+// it, a closing row (2, 4) closes it, a merge row renames it (prior_visit_id; a placeholder: the patient's or the prior patient's
+// "ph:" key) or names its new patient. No fallback: no implicit re-key, no rename without a row, no match by bed or patient + bed.
+struct Replay {
+  struct Stay {
+    string patient;
+    std::optional<std::int64_t> t;   // time_ns of the row that opened or last moved it
+    int source = 0;
+  };
+  std::map<string, Stay> open;
+  std::array<std::uint64_t, 5> by_change{};
+  std::uint64_t bad = 0, bad_start_time = 0, backwards = 0, null_start = 0;
+  string first_bad;
+  void fail(std::uint64_t& n, const string& what) {
+    ++n;
+    if (first_bad.empty()) first_bad = what;
+  }
+  void rename(const string& from, const string& key, const string& patient) {
+    Stay s = open[from];
+    open.erase(from);
+    if (open.count(key)) fail(bad, "merge onto an open stay " + key);
+    s.patient = patient;
+    open[key] = s;
+  }
+  void merge(const V2bRow& r, const string& key) {
+    if (!r.prior_visit.empty()) {
+      if (r.prior_visit != key && open.count(r.prior_visit)) rename(r.prior_visit, key, r.patient);
+      else if (open.count(key)) open[key].patient = r.patient;   // a conflict: the merged visit's stay closed first
+      else fail(bad, "merge row names no open stay " + key);
+    } else if (open.count(key)) {
+      open[key].patient = r.patient;
+    } else if (!r.visit.empty() && r.prior_patient.empty() && open.count("ph:" + r.patient)) {
+      rename("ph:" + r.patient, key, r.patient);   // a placeholder named by its real visit (G11)
+    } else if (r.visit.empty() && !r.prior_patient.empty() && open.count("ph:" + r.prior_patient)) {
+      rename("ph:" + r.prior_patient, key, r.patient);   // the prior patient's placeholder stay
+    } else {
+      fail(bad, "merge row names no open stay " + key);
+    }
+  }
+  void row(const V2bRow& r) {
+    const string key = r.visit.empty() ? "ph:" + r.patient : r.visit;
+    if (r.change >= 0 && r.change <= 4) ++by_change[static_cast<std::size_t>(r.change)];
+    if (r.change == 0) {
+      if (open.count(key)) fail(bad, "start of an open stay " + key);
+      open[key] = {r.patient, r.time, r.source};
+    } else if (r.change == 1) {
+      const auto it = open.find(key);
+      if (it == open.end()) fail(bad, "move of a stay not open " + key);
+      else it->second = {r.patient, r.time, r.source};
+    } else if (r.change == 2 || r.change == 4) {
+      const auto it = open.find(key);
+      if (it == open.end()) {
+        fail(bad, "closing row of a stay not open " + key);
+        return;
+      }
+      if (!r.start) ++null_start;
+      if (r.start != it->second.t) fail(bad_start_time, "start_time_ns is not the opening row's time_ns " + key);
+      if (r.source == it->second.source && r.time && it->second.t && *r.time < *it->second.t) fail(backwards, "ends before it starts " + key);
+      open.erase(it);
+    } else if (r.change == 3) {
+      merge(r, key);
+    } else {
+      fail(bad, "change " + std::to_string(r.change));
+    }
+  }
+  std::vector<string> left() const {
+    std::vector<string> l;
+    for (const auto& [k, s] : open) l.push_back(k + "|" + s.patient);
+    std::sort(l.begin(), l.end());
+    return l;
+  }
+};
+}  // namespace
+
+// ISS-514 (the row rule): every stay that ends gets exactly one closing row carrying its start row's visit_id. Replaying the emitted
+// rows of each corpus file leaves open exactly the state's open placements; each closing row's start_time_ns is the time_ns of the
+// row that opened or last moved the stay; no closing row of the same source ends before it starts. Slow: hidden, ctest core:adt_replay
+// (label slow); an absent corpus is skipped. It prints the rows by change code and the counters per file.
+// frugal: verifies ISS-514
+// frugal: verifies REQ-079
+TEST_CASE("visit_to_bed: replaying the rows gives the state's open placements on the 9 corpus files", "[.][adt_replay]") {
+  const auto site = emory();
+  std::size_t files = 0;
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* c : {"vitals", "adt", "mixed"}) {
+      const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + c + ".hl7";
+      if (!std::ifstream(file).good()) continue;
+      ++files;
+      INFO(file);
+      const string text = golden::slurp(file);
+      Session rb(site);
+      Replay rp;
+      const auto take = [&] {
+        for (const V2bRow& r : v2b_of(rb.take().visit_to_bed)) rp.row(r);
+      };
+      RecordSplitter sp(text);
+      std::string_view r;
+      for (std::size_t k = 1; sp.next(r); ++k) {
+        rb.add(r, static_cast<std::int64_t>(r.data() - text.data()));
+        if (k % 20000 == 0) take();
+      }
+      take();
+      const auto& q = rb.report().visit_to_bed;
+      const auto& b = rp.by_change;
+      WARN(set << " " << c << ": rows " << q.rows << " by change " << b[0] << " " << b[1] << " " << b[2] << " " << b[3] << " " << b[4]
+               << " | displaced " << q.displaced << " unit_displaced " << q.unit_displaced << " merge_conflict " << q.merge_conflict
+               << " stale " << q.stale << " end_by_bed " << q.end_by_bed << " pid_conflict " << q.pid_conflict << " null_time "
+               << q.null_time << " | closing rows with null start " << rp.null_start << " | open " << rp.open.size() << " | "
+               << rp.first_bad);
+      CHECK(rp.bad == 0);
+      CHECK(rp.bad_start_time == 0);
+      CHECK(rp.backwards == 0);
+      CHECK(rp.null_start == 0);
+      CHECK(rp.left() == AdtStateTest::open_keys(detail::adt_state_of(rb)));
+    }
+  if (files == 0) SKIP("no corpus present");
+}
+
+// ISS-514: the replay is a real check: a stream with one closing row removed leaves a stay open that the state has closed
+// frugal: verifies ISS-514
+TEST_CASE("visit_to_bed: the replay reports a stay whose closing row is missing", "[bed_rows][iss514]") {
+  Session rb(emory());
+  rb.add(adt_msg("A01", "P1", kBedX, "03"));
+  rb.add(adt_msg("A01", "P2", kBedX, "04"));   // ends P1's stay (change 4)
+  rb.add(adt_mrg("A01", "P3", "", "", kBedY, "V3", "05"));
+  rb.add(adt_mrg("A03", "P3", "", "", kBedY, "V3", "06"));
+  std::vector<V2bRow> rows = v2b_of(rb.outputs().visit_to_bed);
+  const std::vector<string> want = AdtStateTest::open_keys(detail::adt_state_of(rb));
+  CHECK(want == std::vector<string>{"ph:P2|P2"});
+  Replay full;
+  for (const V2bRow& r : rows) full.row(r);
+  CHECK(full.bad + full.bad_start_time + full.backwards == 0);
+  CHECK(full.left() == want);
+  for (const int drop : {4, 2}) {
+    INFO("without the change " << drop << " row");
+    std::vector<V2bRow> cut;
+    for (const V2bRow& r : rows)
+      if (r.change != drop) cut.push_back(r);
+    REQUIRE(cut.size() + 1 == rows.size());
+    Replay part;
+    for (const V2bRow& r : cut) part.row(r);
+    CHECK(part.left() != want);
+  }
 }

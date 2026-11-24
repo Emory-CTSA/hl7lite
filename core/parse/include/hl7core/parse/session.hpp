@@ -5,12 +5,12 @@
 //    bed_common columns, no patient columns; one row per OBX (numeric, alarm) or per sample OBX (waveform, period from
 //    the same OBR);
 //  - adt_event rows (record adt_event), one per ADT message;
-//  - patient_to_bed observations: source 0 (ADT message, MSH-7), 1 (PID of a bed-centric message, MSH-7), 2 (vendor OBX
+//  - visit_to_bed observations: source 0 (ADT message, MSH-7), 1 (PID of a bed-centric message, MSH-7), 2 (vendor OBX
 //    patient codes of the first `obx_codes` OBR, OBR-7). Nothing is merged; a null time is kept and counted.
 //    No-pid policy (ISS-145, DV-12/DV-36, O-5): an observation whose OWN source gives no patient id (no PID segment, PID-3
 //    empty, `""` or not resolved by recipe pid_3; an OBX code set without a non-empty mrn) is not stored and is counted
-//    patient_to_bed.dropped_no_pid; the bed rows and the adt_event row of the message are kept. A PID id and an OBX mrn that
-//    are both non-empty and differ count patient_to_bed.pid_conflict (both observations kept, DV-11).
+//    visit_to_bed.dropped_no_pid; the bed rows and the adt_event row of the message are kept. A PID id and an OBX mrn that
+//    are both non-empty and differ count visit_to_bed.pid_conflict (both observations kept, DV-11).
 //  - patient-centric kinds (family patient) are counted `delayed_kind`; the patient_to_segment slot has no rows.
 //  - message_unrouted (ISS-146, DV-22): one row per message with an OBR (or an OBR-less message) whose dispatch names no
 //    kind (`unknown_kind`); the routed OBRs of the message still give their rows. message_error: one row per rejected
@@ -26,7 +26,7 @@
 //    column without a source a `fill` item the site layer writes (time rules, recipes, ordinals, offsets);
 //  - scopes: MSH/PV1 columns once per message, OBR columns once per OBR, OBX columns per row (an explicit row list: the routed
 //    OBX of the OBR group; waveform: the sample OBX only, the period OBX decoded here through plan() and the f32 engine);
-//  - dispatch, OBR grouping, rejects, recipe memos (OBX-3, PV1-3, PID-3/5/18), patient_to_bed, the ADT row and the
+//  - dispatch, OBR grouping, rejects, recipe memos (OBX-3, PV1-3, PID-3/5/18), visit_to_bed, the ADT row and the
 //    message_unrouted / message_error rows are site-written.
 //
 // Field rules (ISS-144): a field not parsed to a native type is stored whole (all repetitions, one string): MSH-3/4/21,
@@ -58,6 +58,12 @@
 
 namespace hl7core {
 
+class Session;
+namespace detail {
+class AdtState;
+const AdtState& adt_state_of(const Session& s);   // frugal: ISS-514  test access (core/parse/adt_state.hpp)
+}  // namespace detail
+
 // frugal: ISS-234
 // frugal: REQ-068
 class Session {
@@ -76,7 +82,7 @@ class Session {
   // to keep it. frugal: ISS-415
   const Outcome& add(std::string_view msg, std::int64_t source_offset = 0);
   void reset_stream();     // a new fold-resolution stream (a new file); the session starts with none. frugal: REQ-020
-  // frugal: ISS-476  a new ADT state (patient_to_bed change detection, merges): the current patient-to-bed map and the alias maps are
+  // frugal: ISS-476  a new ADT state (visit_to_bed change detection, merges): the current visit-to-bed map and the alias maps are
   // cleared, so each patient's next observation is a start row. take(), reset_stream() and reset_report() keep the state: it
   // belongs to one ordered stream of messages (one Session per stream; plan adt-mrg 3.4, 3.5)
   void reset_adt_state();
@@ -94,6 +100,7 @@ class Session {
   struct State;  // session.cpp
 
  private:
+  friend const detail::AdtState& detail::adt_state_of(const Session& s);   // frugal: ISS-514  test access
   std::unique_ptr<State> s_;
 };
 

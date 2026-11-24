@@ -1,1 +1,1 @@
-ctest --test-dir build -R '^core:adt_corpus_rows$' --output-on-failure
+ctest --test-dir build -R '^core:adt_(corpus_rows|replay)$' --output-on-failure

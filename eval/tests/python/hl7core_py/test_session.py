@@ -12,12 +12,12 @@ from ._msgs import EMORY, adt, fixture_bytes, oru
 # frugal: verifies ISS-132
 # frugal: verifies REQ-069
 # frugal: verifies ISS-208
-def test_abi_version_is_8_legacy_rows_and_records_are_gone():
-    assert hc.ABI_VERSION == 8
-    assert hc._core.abi_version() == 8
+def test_abi_version_is_9_legacy_rows_and_records_are_gone():
+    assert hc.ABI_VERSION == 9   # 9: patient_to_bed -> visit_to_bed (ISS-506)
+    assert hc._core.abi_version() == 9
     assert not hasattr(hc, "Rows") and not hasattr(hc._core, "Rows")  # R3: removed with LegacyRowBuilder
     assert not hasattr(hc, "kind_names") and not hasattr(hc._core, "kind_names")  # R22: record_names
-    assert hc.record_names() == ["adt_event", "alarm", "numeric_sample", "waveform_segment", "patient_to_bed",
+    assert hc.record_names() == ["adt_event", "alarm", "numeric_sample", "waveform_segment", "visit_to_bed",
                                  "message_error", "message_unrouted"]  # R18: the five legacy records are gone
     assert not hasattr(hc, "KindBatch")  # R22 alias removed (ISS-243)
 
@@ -92,10 +92,10 @@ def test_fixtures_give_one_batch_per_profile_kind_with_typed_columns(prof):
     assert isinstance(row["value"], float) and isinstance(row["msg_time_ns"], int)
     a = out.adt_events.to_row_dicts()[0]
     assert (a["event_code"], a["patient_id"]) == ("A01", "MRN0000001")
-    p2b = out.patient_to_bed.to_row_dicts()
+    v2b = out.visit_to_bed.to_row_dicts()
     # frugal: verifies ISS-476  one patient in one bed: the first observation starts the stay, the other three are unchanged
-    assert [(r["source"], r["change"], r["prior_bed_raw"]) for r in p2b] == [(1, 0, None)]
-    p = s.report().patient_to_bed
+    assert [(r["source"], r["change"], r["prior_bed_raw"]) for r in v2b] == [(1, 0, None)]
+    p = s.report().visit_to_bed
     assert (p["obs"], p["rows"], p["unchanged"]) == (4, 1, 3)
 
 
@@ -111,10 +111,10 @@ def test_null_time_is_int64_min_with_validity_and_counted(prof):
     assert v.raw.data(v.columns.index("msg_time_ns"))[0] == 0  # the ABI keeps no sentinel; the binding maps nulls
     assert v.to_row_dicts()[0]["msg_time_ns"] is None
     assert v.column("obr_start_ns")[0] != hc.INT64_MIN
-    p = out.patient_to_bed
+    p = out.visit_to_bed
     assert p.rows == 1 and p.column("time_ns")[0] == hc.INT64_MIN
     r = s.report()
-    assert r.patient_to_bed["null_time"] == 1 and r.patient_to_bed["obs"] == 1
+    assert r.visit_to_bed["null_time"] == 1 and r.visit_to_bed["obs"] == 1
     assert sum(r.time.values()) >= 1
     assert np.isnat(v.to_columns(time="datetime64")["msg_time_ns"][0])
 
@@ -127,27 +127,29 @@ def test_empty_pid_drops_the_observation_keeps_bed_rows_counts_and_warns(prof):
     with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
         s.add(oru(mrn='""', cid="C3"))
     out = s.take()
-    assert out.patient_to_bed.rows == 0
+    assert out.visit_to_bed.rows == 0
     assert out.bed["vitals"].rows == 2  # bed observations are kept, the messages are never skipped
-    p = s.report().patient_to_bed
+    p = s.report().visit_to_bed
     assert (p["dropped_no_pid"], p["null_pid"], p["obs"], p["pid_conflict"]) == (2, 0, 0, 0)
 
 
 # frugal: verifies ISS-145
-def test_pid_conflict_counts_and_warns_both_observations_kept(prof):
+# frugal: verifies ISS-513
+def test_pid_conflict_counts_and_warns_one_placement(prof):
     s = hc.Session(prof)
     codes = ("3426^MRN^CAPSULE||OBXMRN|", "147842^MDC_ECG_HEART_RATE^MDC||72|bpm")
     with pytest.warns(hc.Hl7CoreWarning, match=r"pid_conflict=1"):
         s.add(oru(obx=codes))
     out = s.take()
-    p = out.patient_to_bed.to_row_dicts()
-    assert [(r["source"], r["patient_id"]) for r in p] == [(1, "MRN7"), (2, "OBXMRN")]
+    p = out.visit_to_bed.to_row_dicts()
+    # ISS-513: one placement, the PID observation's row carries both ids
+    assert [(r["source"], r["patient_id"], r["patient_id_obx"]) for r in p] == [(1, "MRN7", "OBXMRN")]
     # no PID segment: the OBX-code observation stands on its own id (a new session: in this one it is unchanged, ISS-476)
     s = hc.Session(prof)
     with pytest.warns(hc.Hl7CoreWarning, match=r"^hl7core add: dropped_no_pid=1$"):
         s.add(oru(obx=codes, pid=False))
     out = s.take()
-    assert [(r["source"], r["patient_id"]) for r in out.patient_to_bed.to_row_dicts()] == [(2, "OBXMRN")]
+    assert [(r["source"], r["patient_id"]) for r in out.visit_to_bed.to_row_dicts()] == [(2, "OBXMRN")]
 
 
 # frugal: verifies ISS-294
@@ -252,10 +254,10 @@ def test_missing_pid_adt_rejected_bed_message_adds_no_observation(prof):
     assert o.error is None and o.rows == 1
     out = s.take()
     assert out.bed["vitals"].rows == 1
-    assert out.patient_to_bed.rows == 0 and out.adt_events.rows == 0
+    assert out.visit_to_bed.rows == 0 and out.adt_events.rows == 0
     assert out.message_error.rows == 1  # ISS-146: the rejected ADT is kept whole
     assert s.report().errors["missing_pid"] == 1
-    assert s.report().patient_to_bed["dropped_no_pid"] == 1  # ISS-145 (F14)
+    assert s.report().visit_to_bed["dropped_no_pid"] == 1  # ISS-145 (F14)
 
 
 # frugal: verifies ISS-439
@@ -266,7 +268,7 @@ def test_adt_a17_swap_rows_per_pair_and_ignored_segments_counted(prof):
     assert o.error is None and o.rows == 2
     out = s.take()
     assert [r["patient_id"] for r in out.adt_events.to_row_dicts()] == ["MRN7", "MRN8"]
-    assert [r["bed_id"] for r in out.patient_to_bed.to_row_dicts()] == ["T434-01", "T435-01"]
+    assert [r["bed_id"] for r in out.visit_to_bed.to_row_dicts()] == ["T434-01", "T435-01"]
     o = s.add("\r".join([adt("A01"), *second]))   # frugal: verifies ISS-478  not an A17: the repeat is a pair of its own (REQ-082)
     assert o.rows == 2
     s.add(adt("A40") + "\rMRG|OLD9")   # frugal: verifies ISS-477  a merge event: the MRG is applied, not counted
@@ -278,13 +280,13 @@ def test_adt_a17_swap_rows_per_pair_and_ignored_segments_counted(prof):
 # frugal: verifies ISS-476
 # frugal: verifies ISS-477
 # frugal: verifies ISS-479
-def test_patient_to_bed_changes_merges_and_reset_adt_state(prof):
+def test_visit_to_bed_changes_merges_and_reset_adt_state(prof):
     s = hc.Session(prof)
 
-    def rows(m):   # the patient_to_bed rows the message stores
-        before = s.report().patient_to_bed["rows"]
+    def rows(m):   # the visit_to_bed rows the message stores
+        before = s.report().visit_to_bed["rows"]
         assert s.add(m).error is None
-        return s.report().patient_to_bed["rows"] - before
+        return s.report().visit_to_bed["rows"] - before
 
     assert rows(adt("A01")) == 1   # start
     assert rows(adt("A08")) == 0   # the same bed: no row
@@ -292,18 +294,46 @@ def test_patient_to_bed_changes_merges_and_reset_adt_state(prof):
     merge = adt("A40", mrn="MRN9", ts="20240102050405-0500").replace("PV1|1|I|EUH-4TN-T434", "MRG|MRN7")
     assert rows(merge) == 1   # MRN7's stay is MRN9's now
     out = s.take()
-    p = out.patient_to_bed.to_row_dicts()
+    p = out.visit_to_bed.to_row_dicts()
     assert [(r["change"], r["patient_id"], r["prior_patient_id"], r["prior_bed_raw"]) for r in p] == [
         (0, "MRN7", None, None), (1, "MRN7", None, "EUH-4TN-T434"), (3, "MRN9", "MRN7", None)]
     a = out.adt_events.to_row_dicts()
     assert (a[-1]["mrg_patient_id"], a[-1]["mrg_patient_id_raw"], a[-1]["evn_seq"]) == ("MRN7", "MRN7", 0)
     r = s.report()
-    assert (r.patient_to_bed["rows"], r.patient_to_bed["unchanged"]) == (3, 2)   # the A40's own PV1-less pair: no bed
+    assert (r.visit_to_bed["rows"], r.visit_to_bed["unchanged"]) == (3, 2)   # the A40's own PV1-less pair: no bed
     assert (r["adt_state"]["patients"], r["adt_state"]["aliases"]) == (1, 1)
     assert rows(adt("A08", mrn="MRN7", bed="EUH-4TN-T435", ts="20240102060405-0500")) == 0   # MRN7 is MRN9: unchanged
     s.reset_adt_state()
     assert s.report()["adt_state"]["patients"] == 0
     assert rows(adt("A08", mrn="MRN7", bed="EUH-4TN-T435", ts="20240102070405-0500")) == 1
+
+
+# frugal: verifies ISS-508
+# frugal: verifies ISS-512
+def test_visit_to_bed_inferred_end_start_time_and_counters_by_name(prof):
+    s = hc.Session(prof)
+    s.add(adt("A01", mrn="MRN7", ts="20240102030405-0500"))
+    s.add(adt("A01", mrn="MRN8", ts="20240102040405-0500"))   # MRN7 displaced: an inferred end (change 4)
+    p = s.take().visit_to_bed.to_row_dicts("ns")
+    assert [(r["change"], r["patient_id"]) for r in p] == [(0, "MRN7"), (4, "MRN7"), (0, "MRN8")]
+    assert p[1]["start_time_ns"] == p[0]["time_ns"] and p[0]["start_time_ns"] is None and p[2]["start_time_ns"] is None
+    assert all(r["prior_visit_id"] is None for r in p)
+    c = s.report().visit_to_bed
+    assert (c["displaced"], c["unit_displaced"], c["end_by_bed"]) == (1, 0, 0)
+
+
+# frugal: verifies ISS-507
+@pytest.mark.parametrize("sources,want", [(None, "V1"), (["PID-18", "PV1-19"], "ACC1"), (["PV1-19"], "V1"), (["PID-18"], "ACC1")])
+def test_visit_id_follows_visit_id_sources_on_a_bed_message(emory_json, sources, want):
+    d = json.loads(emory_json)
+    if sources is not None:
+        d.setdefault("options", {})["visit_id_sources"] = sources
+    s = hc.Session(hc.load_site(json.dumps(d)))
+    m = oru().replace("PID|1||MRN7||DOE^JANE^Q||19800101|F", "PID|1||MRN7||DOE^JANE^Q||19800101|F" + "|" * 10 + "ACC1")
+    m = m.replace("PV1|1|I|EUH-4TN-T434", "PV1|1|I|EUH-4TN-T434" + "|" * 16 + "V1")
+    s.add(m)
+    r = s.take().visit_to_bed.to_row_dicts()
+    assert [(x["visit_id"], x["visit_id_pid18"], x["visit_id_pv119"]) for x in r] == [(want, "ACC1", "V1")]
 
 
 # frugal: verifies ISS-453
@@ -417,14 +447,14 @@ def test_kinds_come_from_the_profile_any_oru_service_type(neuro_prof, prof):
 
 # frugal: verifies ISS-132
 def test_session_options_filter_kinds_and_outputs(prof):
-    s = hc.Session(prof, kinds=["vitals"], patient_to_bed=False, adt=False)
+    s = hc.Session(prof, kinds=["vitals"], visit_to_bed=False, adt=False)
     assert s.bed_kinds == ["vitals"]
     s.add(oru())
     s.add(adt())
     s.add(fixture_bytes("alarm.hl7"))
     out = s.take()
     assert list(out.bed) == ["vitals"] and out.bed["vitals"].rows == 1
-    assert out.adt_events.rows == 0 and out.patient_to_bed.rows == 0
+    assert out.adt_events.rows == 0 and out.visit_to_bed.rows == 0
     with pytest.raises(hc.Error, match="adt"):
         hc.Session(prof, kinds=["adt"])
     with pytest.raises(TypeError):
@@ -456,7 +486,7 @@ def test_parse_message_and_to_row_dicts(prof):
     assert [r["kind"] for r in rows] == ["vitals", "vitals"]
     iso = rec.to_row_dicts(time="iso")[0]
     assert iso["msg_time_ns"] == "2000-01-01T17:00:00Z"
-    assert rec.patient_to_bed()[0]["patient_id"] == "MRN0000001"
+    assert rec.visit_to_bed()[0]["patient_id"] == "MRN0000001"
     assert hc.parse_message(prof, "garbage").error == "parse"
     with pytest.raises(hc.MessageError) as e:
         hc.parse_message(prof, "garbage", strict=True)
@@ -564,7 +594,7 @@ def test_arrow_copy_casts_to_string_binary_same_values_every_kind(prof):
         s.add(m)
     out = s.take()
     zc, cp = out.to_arrow(), out.to_arrow(copy=True)
-    assert set(zc) == set(cp) and "vitals" in zc and "patient_to_bed" in zc
+    assert set(zc) == set(cp) and "vitals" in zc and "visit_to_bed" in zc
     nulls = 0
     for k in zc:
         assert zc[k].cast(cp[k].schema).equals(cp[k]), k
@@ -590,7 +620,7 @@ def test_to_columns_and_to_row_dicts_share_one_decoder(prof):
     for m in _mixed_msgs():
         s.add(m)
     out = s.take()
-    for k, b in (*out.bed.items(), ("adt", out.adt_events), ("p2b", out.patient_to_bed)):
+    for k, b in (*out.bed.items(), ("adt", out.adt_events), ("v2b", out.visit_to_bed)):
         for time in ("ns", "iso"):
             cols, rows = b.to_columns(time), b.to_row_dicts(time)
             assert list(cols) == b.columns and len(rows) == b.rows
@@ -638,7 +668,7 @@ def _mixed_msgs():
 
 
 def _all_rows(out, **kw):
-    return {k: b.to_row_dicts(**kw) for k, b in (*out.bed.items(), ("adt", out.adt_events), ("p2b", out.patient_to_bed))}
+    return {k: b.to_row_dicts(**kw) for k, b in (*out.bed.items(), ("adt", out.adt_events), ("v2b", out.visit_to_bed))}
 
 
 # frugal: verifies ISS-138
@@ -647,7 +677,7 @@ def test_to_row_dicts_agrees_with_to_columns_and_validity(prof):
     s = hc.Session(prof)
     s.add_list(_mixed_msgs())
     out = s.take()
-    for kb in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+    for kb in (*out.bed.values(), out.adt_events, out.visit_to_bed):
         cols = kb.to_columns()
         for t in ("ns", "iso", "datetime64"):
             tc = kb.to_columns(t)
@@ -679,7 +709,7 @@ def test_to_row_dicts_agrees_with_to_columns_and_validity(prof):
 
 # frugal: verifies ISS-138
 def test_add_list_matches_per_message_add(prof):
-    """add_list = add per message (outcomes, rows); its patient_to_bed counts and source offsets split a take by message."""
+    """add_list = add per message (outcomes, rows); its visit_to_bed counts and source offsets split a take by message."""
     msgs = _mixed_msgs()
     one = hc.Session(prof)
     per = [hc.parse_message(prof, m, one) for m in msgs]
@@ -687,13 +717,13 @@ def test_add_list_matches_per_message_add(prof):
     oc = s.add_list(msgs, base=100)
     assert [oc.outcome(i) for i in range(len(msgs))] == [r.outcome for r in per]
     assert oc.errors[6] == "parse" and oc.errors[0] is None
-    assert oc.patient_to_bed == [len(r.patient_to_bed()) for r in per]
+    assert oc.visit_to_bed == [len(r.visit_to_bed()) for r in per]
     rows = _all_rows(s.take())
     for i, r in enumerate(per):
         mine = [x for k in [*r.batches.bed, "adt"] for x in rows[k] if x["source_offset"] == 100 + i]
         theirs = [x for b in [*r.batches.bed.values(), r.batches.adt_events] for x in b.to_row_dicts()]
         assert [{**x, "source_offset": 0} for x in mine] == theirs
-    assert len(rows["p2b"]) == sum(oc.patient_to_bed)
+    assert len(rows["v2b"]) == sum(oc.visit_to_bed)
     with pytest.raises(ValueError):
         s.add_list(msgs, [0])
     assert s.add_list(iter([oru()]), [7]).kinds == ["vitals"] and s.take().bed["vitals"].column("source_offset").tolist() == [7]
@@ -733,7 +763,7 @@ def test_pid_recipes_are_total_and_pid5_selects_the_legal_name(prof):
               base.replace("DOE^JANE", "ALIAS^A^^^^^A~LEE^ANN")):                            # no L: the first
         s = hc.Session(prof)   # a session each: in one, the same patient and bed again is no change (ISS-476)
         s.add(m)
-        r += s.take().patient_to_bed.to_row_dicts()
+        r += s.take().visit_to_bed.to_row_dicts()
         assert s.report().errors.get("recipe", 0) == 0
     assert [(x["patient_id"], x["family_name"], x["given_name"], x["middle_initial"]) for x in r] == [
         ("123", "DOE", "JANE", "Q"), ("MRN7", "LEE", "ANN", "Z"), ("MRN7", "ALIAS", "A", None)]
@@ -829,13 +859,13 @@ def test_site_extractor_equals_session(prof):
     ref = s.take()
     x = hc.ParsePlanExtractor.open(prof)
     names = x.outputs()
-    assert names == s.bed_kinds + ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
+    assert names == s.bed_kinds + ["adt_event", "visit_to_bed", "message_unrouted", "message_error"]
     batches = [hc.new_batch(prof._records().get(n, n)) for n in names]
     for i, m in enumerate(msgs):
         o = x.store_outputs(m, batches, 100 * i)
         assert o == ref_outcomes[i]
     got = {n: _records_of(prof, x, n, b) for n, b in zip(names, batches)}
-    want = {**ref.bed, "adt_event": ref.adt_events, "patient_to_bed": ref.patient_to_bed,
+    want = {**ref.bed, "adt_event": ref.adt_events, "visit_to_bed": ref.visit_to_bed,
             "message_unrouted": ref.message_unrouted, "message_error": ref.message_error}
     for n in names:
         assert got[n].to_row_dicts() == want[n].to_row_dicts(), n
@@ -847,9 +877,9 @@ def test_site_extractor_equals_session(prof):
 
 # frugal: verifies ISS-358
 def test_site_extractor_some_outputs_and_errors(prof):
-    x = hc.ParsePlanExtractor.open(prof, ["patient_to_bed", "vitals"])
-    assert x.outputs() == ["patient_to_bed", "vitals"]
-    b = [hc.new_batch("patient_to_bed"), hc.new_batch("numeric_sample")]
+    x = hc.ParsePlanExtractor.open(prof, ["visit_to_bed", "vitals"])
+    assert x.outputs() == ["visit_to_bed", "vitals"]
+    b = [hc.new_batch("visit_to_bed"), hc.new_batch("numeric_sample")]
     o = x.store_outputs(oru(), b)
     assert o[1] == 0 and o[2] == 1 and b[0].rows == 1 and b[1].rows == 1
     with pytest.raises(ValueError, match="unknown or repeated output: nope"):

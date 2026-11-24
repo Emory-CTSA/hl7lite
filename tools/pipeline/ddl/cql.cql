@@ -157,7 +157,7 @@ CREATE TABLE waveform_segment (
   PRIMARY KEY (control_id, seq)
 );
 
-CREATE TABLE patient_to_bed (
+CREATE TABLE visit_to_bed (
   patient_id text,
   patient_id_raw text,
   visit_id text,
@@ -183,6 +183,8 @@ CREATE TABLE patient_to_bed (
   change smallint,
   prior_patient_id text,
   prior_bed_raw text,
+  start_time_ns bigint,
+  prior_visit_id text,
   PRIMARY KEY (control_id, seq)
 );
 

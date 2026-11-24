@@ -2,13 +2,13 @@ adt_event 1 811f5fcf05bee26e
 alarm 1 fca670b3411d5856
 numeric_sample 1 a78b7340f2e3ee59
 waveform_segment 1 16ba0ae95c02f7d6
-patient_to_bed 1 e529f5a1162d77bf
+visit_to_bed 1 c88827593d3d9fa2
 message_error 1 dc3725b4a7030ae6
 message_unrouted 1 c73a392466ef08c2
 adt_event 42 2e39820eed9e9c65
 alarm 42 e4cfbaa2c9fb293a
 numeric_sample 42 145637f81b189a04
 waveform_segment 42 1051b0a28703d082
-patient_to_bed 42 a6b7f406e46b2fe0
+visit_to_bed 42 8acdb57d05c36bc9
 message_error 42 d7bfedab5936b799
 message_unrouted 42 eecea90a18602b3c

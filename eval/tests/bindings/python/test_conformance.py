@@ -43,7 +43,7 @@ def run_session(fx):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", hl7core.Hl7CoreWarning)
         t = s.take()
-    taken = list(t.bed.items()) + [("adt_event", t.adt_events), ("patient_to_bed", t.patient_to_bed),
+    taken = list(t.bed.items()) + [("adt_event", t.adt_events), ("visit_to_bed", t.visit_to_bed),
                                    ("message_unrouted", t.message_unrouted), ("message_error", t.message_error)]
     for label, kb in taken:
         out.append(f"# take {label} rows={kb.rows}\n")
@@ -53,7 +53,7 @@ def run_session(fx):
     out.append(f"# report messages={r['messages']} rounded={n['rounded']} too_wide={n['too_wide']} bad={n['bad']} "
                f"empty={n['empty']} first_too_wide_index={n.get('first_too_wide_index', -1)} "
                f"first_too_wide_pos={n.get('first_too_wide_pos', -1)}\n")  # absent in Python when none (ISS-223), -1 in the canon
-    for g in ("rows", "errors", "time", "patient_to_bed"):
+    for g in ("rows", "errors", "time", "visit_to_bed"):
         out.append(_group(g, r[g]))
     return "".join(out)
 

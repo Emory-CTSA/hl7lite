@@ -1,5 +1,5 @@
 // Session (step 5e, ISS-234, REQ-068; semantics: core/parse/include/hl7core/parse/session.hpp): a facade over a site ParsePlanExtractor, whose site
-// layer (rejects, dispatch memo, OBR grouping, waveform walk, recipe memos, patient_to_bed, ADT and message rows) is
+// layer (rejects, dispatch memo, OBR grouping, waveform walk, recipe memos, visit_to_bed, ADT and message rows) is
 // core/parse/extract_site.cpp (ISS-356).
 #include "hl7core/parse/session.hpp"
 
@@ -124,6 +124,8 @@ const Session::Outcome& Session::add(std::string_view msg, std::int64_t source_o
 }
 void Session::reset_stream() { s_->ex.reset_stream(); }
 void Session::reset_adt_state() { s_->ex.reset_adt_state(); }   // frugal: ISS-476  a forwarder (Session is a thin wrapper)
+// frugal: ISS-514  test access: the session's ADT state
+const detail::AdtState& detail::adt_state_of(const Session& s) { return adt_state_of(s.s_->ex); }
 // frugal: ISS-269
 void Session::set_debug_log(void (*fn)(void* user, const char* line), void* user) { s_->ex.site_debug_log(fn, user); }
 SessionOutputs Session::take() { return s_->take(); }

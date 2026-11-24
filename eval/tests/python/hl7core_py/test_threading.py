@@ -23,7 +23,7 @@ def _messages():
 
 def _digest(out: hc.Outputs):
     parts = [(k, repr(b.to_row_dicts())) for k, b in out.bed.items()]
-    return parts + [("adt", repr(out.adt_events.to_row_dicts())), ("p2b", repr(out.patient_to_bed.to_row_dicts()))]
+    return parts + [("adt", repr(out.adt_events.to_row_dicts())), ("v2b", repr(out.visit_to_bed.to_row_dicts()))]
 
 
 def _run(prof, msgs):
@@ -80,7 +80,7 @@ def test_outputs_dropped_on_another_thread_while_the_session_takes(prof):
 
     def add_all():
         s.reset_stream()
-        s.reset_adt_state()   # ISS-476: each pass from no state, so each gives the same patient_to_bed rows
+        s.reset_adt_state()   # ISS-476: each pass from no state, so each gives the same visit_to_bed rows
         for m in msgs:
             s.add(m)
 

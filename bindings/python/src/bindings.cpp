@@ -226,13 +226,13 @@ struct Session {
   }
 };
 
-// The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, patient_to_bed{}}: "group.key"
+// The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, visit_to_bed{}}: "group.key"
 // goes to d[group][key], a name without a group to d[name]. frugal: ISS-208
 // frugal: ISS-358  counter(i, &name, &value) is hl7c_session_counter or, of a site extractor, hl7c_parse_plan_extractor_counter
 template <class Counter>
 nb::dict report_of(Counter&& counter) {
   nb::dict d;
-  for (const char* g : {"numbers", "rows", "errors", "time", "patient_to_bed"}) d[g] = nb::dict();
+  for (const char* g : {"numbers", "rows", "errors", "time", "visit_to_bed"}) d[g] = nb::dict();
   for (int32_t i = 0;; ++i) {
     const char* n = nullptr;
     int64_t v = 0;
@@ -430,7 +430,7 @@ NB_MODULE(_core, m) {
 
   // frugal: REQ-067
   // columns: list of (name, type[, nullable[, elem_type]]); type/elem_type are names ("float32", "list", "extras", ...) or hl7c_type ints.
-  // frugal: ISS-358  a record name ("numeric_sample", "patient_to_bed", ...) instead: an empty batch of that record, an output batch of
+  // frugal: ISS-358  a record name ("numeric_sample", "visit_to_bed", ...) instead: an empty batch of that record, an output batch of
   // ParsePlanExtractor.store_outputs
   m.def("new_batch", [](nb::handle columns) {
     if (nb::isinstance<nb::str>(columns)) {
@@ -659,11 +659,11 @@ NB_MODULE(_core, m) {
   // frugal: ISS-132
   // frugal: REQ-033
   nb::class_<Session>(m, "Session")
-      .def("__init__", [](Session* x, const Site& p, nb::handle kinds, bool patient_to_bed, bool adt, uint64_t max_message_bytes) {
+      .def("__init__", [](Session* x, const Site& p, nb::handle kinds, bool visit_to_bed, bool adt, uint64_t max_message_bytes) {
         const std::vector<std::string> nms = str_list(kinds);
         std::vector<const char*> ptrs;
         for (const auto& n : nms) ptrs.push_back(n.c_str());
-        const int32_t flags = (patient_to_bed ? 0 : HL7C_SESSION_NO_PATIENT_TO_BED) | (adt ? 0 : HL7C_SESSION_NO_ADT);
+        const int32_t flags = (visit_to_bed ? 0 : HL7C_SESSION_NO_VISIT_TO_BED) | (adt ? 0 : HL7C_SESSION_NO_ADT);
         new (x) Session();
         try {
           const hl7c_status st = hl7c_session_create_limited(p.p, ptrs.empty() ? nullptr : ptrs.data(),   // frugal: ISS-450
@@ -677,7 +677,7 @@ NB_MODULE(_core, m) {
           x->~Session();   // nanobind does not run the destructor of a failed __init__
           throw;
         }
-      }, nb::arg("site"), nb::arg("kinds") = nb::none(), nb::arg("patient_to_bed") = true, nb::arg("adt") = true,
+      }, nb::arg("site"), nb::arg("kinds") = nb::none(), nb::arg("visit_to_bed") = true, nb::arg("adt") = true,
          nb::arg("max_message_bytes") = 0)
       .def("bed_kinds", [](const Session& s) {
         nb::list l;
@@ -698,8 +698,8 @@ NB_MODULE(_core, m) {
       }, nb::arg("message"), nb::arg("source_offset") = 0)
       // frugal: ISS-138
       // Batch add: messages (sequence of str/bytes/buffers), source_offsets (sequence of int, or None = message index + base) ->
-      // (kinds [str], errors [int], rows [int], patient_to_bed rows [int], control_ids [str], warn counts int64 (n, 5)); one C++ loop, no per-message
-      // Python call; the patient_to_bed count comes from each hl7c_outcome (ABI 6), so a caller can split taken rows by message.
+      // (kinds [str], errors [int], rows [int], visit_to_bed rows [int], control_ids [str], warn counts int64 (n, 5)); one C++ loop, no per-message
+      // Python call; the visit_to_bed count comes from each hl7c_outcome (ABI 6), so a caller can split taken rows by message.
       .def("add_list", [](Session& s, nb::sequence msgs, nb::handle offsets, int64_t base) {
         const Session::Busy busy(s);   // frugal: ISS-463
         const size_t n = nb::len(msgs);
@@ -721,7 +721,7 @@ NB_MODULE(_core, m) {
         }
         std::vector<hl7c_outcome> oc(n);
         check(hl7c_session_add_many(s.s, ptrs.data(), lens.data(), sos.data(), n, oc.data()), "add_list");
-        nb::list kinds, errors, rows, p2b, cids;
+        nb::list kinds, errors, rows, v2b, cids;
         std::vector<int64_t> warn(n * HL7C_WARN_COUNT);  // frugal: ISS-242
         for (size_t i = 0; i < n; ++i) {
           const hl7c_outcome& o = oc[i];
@@ -729,15 +729,15 @@ NB_MODULE(_core, m) {
           kinds.append(nb::str(o.kind, static_cast<size_t>(o.kind_len)));
           errors.append(o.error);
           rows.append(o.rows);
-          p2b.append(o.patient_to_bed);
+          v2b.append(o.visit_to_bed);
           cids.append(nb::str(o.control_id, static_cast<size_t>(o.control_id_len)));
         }
-        return nb::make_tuple(kinds, errors, rows, p2b, cids,
+        return nb::make_tuple(kinds, errors, rows, v2b, cids,
                               hl7py::owned_array<int64_t>(std::move(warn), {n, static_cast<size_t>(HL7C_WARN_COUNT)}));
       }, nb::arg("messages"), nb::arg("source_offsets") = nb::none(), nb::arg("base") = 0)
       .def("reset_stream", [](Session& s) { s.check_idle(); hl7c_session_reset_stream(s.s); })
       .def("reset_adt_state", [](Session& s) { s.check_idle(); hl7c_session_reset_adt_state(s.s); })   // frugal: ISS-479
-      // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, patient_to_bed, message_unrouted, message_error
+      // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, visit_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
         s.check_idle();   // frugal: ISS-463
         const int32_t n = hl7c_session_bed_count(s.s) + HL7C_SESSION_TAKE_FIXED;  // frugal: ISS-208
@@ -755,7 +755,7 @@ NB_MODULE(_core, m) {
         }
         return l;
       })
-      // frugal: ISS-145: patient_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}
+      // frugal: ISS-145: visit_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}
       .def("report", [](const Session& s) { s.check_idle(); return report(s.s); })
       .def("reset_report", [](Session& s) { s.check_idle(); hl7c_session_reset_report(s.s); });
 

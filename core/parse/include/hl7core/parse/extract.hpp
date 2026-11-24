@@ -46,6 +46,12 @@
 
 namespace hl7core {
 
+class ParsePlanExtractor;
+namespace detail {
+class AdtState;
+const AdtState& adt_state_of(const ParsePlanExtractor& x);   // frugal: ISS-514  test access (core/parse/adt_state.hpp)
+}  // namespace detail
+
 // frugal: REQ-055
 // frugal: REQ-064
 // frugal: REQ-066
@@ -457,7 +463,7 @@ class ParsePlanExtractor {
                               std::uint32_t parent_tag = 0, std::uint32_t child_tag = 0, bool row_children = true);
   void write_meta(RecordBatch& b, const StoreBinding& sb, std::span<const RowRef> rows, std::size_t nrows, const RowMeta& meta);
   // frugal: ISS-357  the lean store_message: a kNoExtras binding of text items (when = always) and row metadata only (Session's
-  // adt_event / patient_to_bed / message_* rows). Same cells as the general path (each text item: the first non-empty occurrence of
+  // adt_event / visit_to_bed / message_* rows). Same cells as the general path (each text item: the first non-empty occurrence of
   // its field, else null / ""), without begin(), plans, scopes or runs. lean() caches the check per binding object and version.
   struct LeanItem {
     std::uint32_t tag = 0;
@@ -813,15 +819,16 @@ class ParsePlanExtractor {
   };
   std::unique_ptr<SiteNamed, SiteNamedDelete> named_;
   friend class Session;
+  friend const detail::AdtState& detail::adt_state_of(const ParsePlanExtractor& x);
 
  public:
   // frugal: ISS-356, ISS-358  the site facade (extract_site.cpp): Session's calls and the C hl7c_parse_plan_extractor_open /
   // _store_outputs / _reset_stream; open_site makes this a site extractor; the others need one
   void open_site(std::shared_ptr<const Site> profile, SessionOptions opt);
   // A site extractor for the named outputs (ISS-358): a bed kind of the site or one of SessionOutputs::fixed() (adt_event,
-  // patient_to_bed, message_unrouted, message_error); empty = every output in take() order. site_outputs() lists them in the
+  // visit_to_bed, message_unrouted, message_error); empty = every output in take() order. site_outputs() lists them in the
   // caller's order. SiteOutputError (the index of the name) for an unknown or repeated name. What no output names is not made: a bed
-  // kind, adt_event and patient_to_bed are not derived (so no row of them and none that needs them), message_unrouted / message_error
+  // kind, adt_event and visit_to_bed are not derived (so no row of them and none that needs them), message_unrouted / message_error
   // rows are counted as ever but not kept.
   struct SiteOutput {
     std::string name;
@@ -846,7 +853,7 @@ class ParsePlanExtractor {
   void reset_site_report();
   const Site& site() const;
   void reset_stream();
-  void reset_adt_state();       // frugal: ISS-476  clear the ADT state (patient-to-bed map, aliases)
+  void reset_adt_state();       // frugal: ISS-476  clear the ADT state (visit-to-bed map, aliases)
   void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)
   void site_debug_log(void (*fn)(void* user, const char* line), void* user);
 };

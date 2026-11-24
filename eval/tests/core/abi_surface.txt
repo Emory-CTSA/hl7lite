@@ -1,7 +1,7 @@
 # hl7core_c.h ABI surface (ISS-185). Generated; do not edit by hand.
 # Differences fail ctest `abi_surface`. Additive items: regenerate (cmake --build <dir> --target abi_surface_update)
 # and record them in docs/ABI_CHANGES.md. Removals / layout changes need an HL7C_ABI_VERSION bump.
-abi_version = 8
+abi_version = 9
 define HL7C_FAMILY_ADT = 1
 define HL7C_FAMILY_BED = 0
 define HL7C_FAMILY_PATIENT = 2
@@ -19,7 +19,7 @@ define HL7C_NO_EXTRAS = (-1)
 define HL7C_SESSION_MISSING_PID = 11
 define HL7C_SESSION_MULTIPLE_MSH = 3
 define HL7C_SESSION_NO_ADT = 2
-define HL7C_SESSION_NO_PATIENT_TO_BED = 1
+define HL7C_SESSION_NO_VISIT_TO_BED = 1
 define HL7C_SESSION_OK = 0
 define HL7C_SESSION_PARSE = 2
 define HL7C_SESSION_TAKE_FIXED = 4
@@ -51,7 +51,7 @@ enumerator hl7c_record.HL7C_RECORD_COUNT = 7
 enumerator hl7c_record.HL7C_RECORD_MESSAGE_ERROR = 5
 enumerator hl7c_record.HL7C_RECORD_MESSAGE_UNROUTED = 6
 enumerator hl7c_record.HL7C_RECORD_NUMERIC_SAMPLE = 2
-enumerator hl7c_record.HL7C_RECORD_PATIENT_TO_BED = 4
+enumerator hl7c_record.HL7C_RECORD_VISIT_TO_BED = 4
 enumerator hl7c_record.HL7C_RECORD_WAVEFORM_SEGMENT = 3
 enumerator hl7c_result.HL7C_E_ARG = 1
 enumerator hl7c_result.HL7C_E_BINDING = 7
@@ -96,8 +96,8 @@ field hl7c_outcome.control_id_len = int64_t
 field hl7c_outcome.error = int32_t
 field hl7c_outcome.kind = const char*
 field hl7c_outcome.kind_len = int64_t
-field hl7c_outcome.patient_to_bed = int64_t
 field hl7c_outcome.rows = int64_t
+field hl7c_outcome.visit_to_bed = int64_t
 field hl7c_outcome.warn = int64_t[HL7C_WARN_COUNT]
 field hl7c_site_error.code = int32_t
 field hl7c_site_error.name = const char*
@@ -204,8 +204,8 @@ offset hl7c_outcome.control_id_len = 24
 offset hl7c_outcome.error = 32
 offset hl7c_outcome.kind = 0
 offset hl7c_outcome.kind_len = 8
-offset hl7c_outcome.patient_to_bed = 48
 offset hl7c_outcome.rows = 40
+offset hl7c_outcome.visit_to_bed = 48
 offset hl7c_outcome.warn = 56
 offset hl7c_site_error.code = 0
 offset hl7c_site_error.name = 8

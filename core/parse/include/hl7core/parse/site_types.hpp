@@ -1,5 +1,5 @@
 // The types the site-written rows share between the extractor (extract.hpp, extract_site.cpp) and Session (session.hpp): SessionErr
-// and its list, WarnKind, P2bSource, SessionOptions, SessionReport, WarnSnap, SessionFixedOutput, SessionOutputs and SessionOutcome
+// and its list, WarnKind, V2bSource, SessionOptions, SessionReport, WarnSnap, SessionFixedOutput, SessionOutputs and SessionOutcome
 // (Session::Outcome is an alias). Declarations and inline code only: the definitions of session_err_name,
 // SessionOutputs::fixed and record_id_for_name are in session_cold.cpp, clamp_source_length (per message) stays in session.cpp. Layer: extract (it sits below session, so the extractor never
 // includes session.hpp). Moved out of session.hpp unchanged, except Outcome -> SessionOutcome at namespace scope.
@@ -70,13 +70,13 @@ enum class WarnKind : int { dropped_no_pid, pid_conflict, no_period, unknown, er
 inline constexpr int kWarnCount = 5;
 inline constexpr const char* kWarnNames[kWarnCount] = {"dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"};
 
-// patient_to_bed `source` values.
-enum class P2bSource : std::uint8_t { adt = 0, pid = 1, obx = 2 };
+// visit_to_bed `source` values.
+enum class V2bSource : std::uint8_t { adt = 0, pid = 1, obx = 2 };
 
 // frugal: REQ-068
 struct SessionOptions {
   std::vector<std::string> kinds;  // bed kind names to emit; empty: every bed kind of the site
-  bool patient_to_bed = true;
+  bool visit_to_bed = true;
   bool adt = true;
   bool no_bed = false;             // frugal: ISS-358  emit no bed kind (kinds must be empty): only fixed outputs are named
   std::size_t memo_entries = 0;    // frugal: ISS-410  entries per memo (recipe sets, OBX-3, dispatch); 0: the site's options.memo_entries, else derived from the site (derived_memo_entries); else at least 2
@@ -106,7 +106,7 @@ struct SessionReport {
     rows[kind] += n;
     rows_touched[kind] = 1;
   }
-  struct P2b {
+  struct V2b {
     // null_pid: 0 since ISS-145 (an observation without a pid is dropped, counted dropped_no_pid); kept for ABI 5
     std::uint64_t obs = 0, null_pid = 0, null_time = 0;
     std::uint64_t dropped_no_pid = 0, pid_conflict = 0;  // frugal: ISS-145
@@ -114,28 +114,31 @@ struct SessionReport {
     // the current mapping (or has no bed, or ends no stay); stale: older than the entry of the same source; displaced: an occupant
     // ended by another patient in its bed; merge_conflict (ISS-477): a merge whose survivor has a bed of its own
     std::uint64_t rows = 0, unchanged = 0, stale = 0, displaced = 0, merge_conflict = 0;
-  } patient_to_bed;
+    // frugal: ISS-508  unit_displaced: displacements in a unit-only bed (bed "0"); frugal: ISS-512  end_by_bed: an A03 / A11 whose
+    // visit has no placement ended the patient's placement in the PV1-3 bed
+    std::uint64_t unit_displaced = 0, end_by_bed = 0;
+  } visit_to_bed;
   // frugal: ISS-476  gauges of the ADT state after the last message (3.3): patients in a bed, alias entries
   std::uint64_t adt_patients = 0, adt_aliases = 0;
 };
 
 // frugal: ISS-242  the counters a SessionOutcome reports, read before and after one message: WarnSnap::of(r) before add(), then
-// diff(r, o.err, o.warn, o.patient_to_bed) after it.
+// diff(r, o.err, o.warn, o.visit_to_bed) after it.
 // frugal: ISS-294  four counters only: a reject raises its own counter by exactly 1 and sets o.err, so `errors` comes from the outcome
 struct WarnSnap {
-  // ISS-476: patient_to_bed = the rows stored (patient_to_bed.rows; the batch's rows), no longer the observations (obs)
-  static constexpr std::size_t kN = 5;  // dropped_no_pid, pid_conflict, no_period, unknown, patient_to_bed.rows
+  // ISS-476: visit_to_bed = the rows stored (visit_to_bed.rows; the batch's rows), no longer the observations (obs)
+  static constexpr std::size_t kN = 5;  // dropped_no_pid, pid_conflict, no_period, unknown, visit_to_bed.rows
   std::array<std::uint64_t, kN> v{};
   static WarnSnap of(const SessionReport& r) {
-    return {{r.patient_to_bed.dropped_no_pid, r.patient_to_bed.pid_conflict, r.errors[static_cast<std::size_t>(SessionErr::no_period)],
-             r.errors[static_cast<std::size_t>(SessionErr::unknown_kind)], r.patient_to_bed.rows}};
+    return {{r.visit_to_bed.dropped_no_pid, r.visit_to_bed.pid_conflict, r.errors[static_cast<std::size_t>(SessionErr::no_period)],
+             r.errors[static_cast<std::size_t>(SessionErr::unknown_kind)], r.visit_to_bed.rows}};
   }
-  // The deltas since *this, into warn[kWarnCount] and p2b; a reject (err) counts 1 in errors.
-  void diff(const SessionReport& r, SessionErr err, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& p2b) const {
+  // The deltas since *this, into warn[kWarnCount] and v2b; a reject (err) counts 1 in errors.
+  void diff(const SessionReport& r, SessionErr err, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& v2b) const {
     const WarnSnap now = of(r);
     for (std::size_t i = 0; i < 4; ++i) warn[i] = static_cast<std::int64_t>(now.v[i] - v[i]);
     warn[static_cast<std::size_t>(WarnKind::errors)] = session_err_is_reject(err) ? 1 : 0;
-    p2b = static_cast<std::int64_t>(now.v[4] - v[4]);
+    v2b = static_cast<std::int64_t>(now.v[4] - v[4]);
   }
 };
 
@@ -144,7 +147,7 @@ struct WarnSnap {
 std::int32_t clamp_source_length(std::size_t n, SessionReport& rep, std::size_t msg_index);
 
 // The one counter enumeration of a Session report (ABI 6, R9; frugal: ISS-222): fn(group, key, int64) for messages (group ""),
-// numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted within a group. Sparse: rows only for touched kinds,
+// numbers.*, rows.*, errors.*, time.*, visit_to_bed.*; keys sorted within a group. Sparse: rows only for touched kinds,
 // errors and time only when counted (so the output equals the string-map report it replaces). Kind names come from `prof`.
 template <class F>
 void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
@@ -166,23 +169,25 @@ void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
   for (int i = 0; i < kTimeCounterCount; ++i)
     if (r.time[static_cast<std::size_t>(i)]) t.emplace_back(time_counter_name(i), v(r.time[static_cast<std::size_t>(i)]));
   flush("time");
-  const auto& p = r.patient_to_bed;
-  fn("patient_to_bed", std::string_view("displaced"), v(p.displaced));   // frugal: ISS-476  displaced, merge_conflict, rows, stale, unchanged
-  fn("patient_to_bed", std::string_view("dropped_no_pid"), v(p.dropped_no_pid));
-  fn("patient_to_bed", std::string_view("merge_conflict"), v(p.merge_conflict));
-  fn("patient_to_bed", std::string_view("null_pid"), v(p.null_pid));
-  fn("patient_to_bed", std::string_view("null_time"), v(p.null_time));
-  fn("patient_to_bed", std::string_view("obs"), v(p.obs));
-  fn("patient_to_bed", std::string_view("pid_conflict"), v(p.pid_conflict));
-  fn("patient_to_bed", std::string_view("rows"), v(p.rows));
-  fn("patient_to_bed", std::string_view("stale"), v(p.stale));
-  fn("patient_to_bed", std::string_view("unchanged"), v(p.unchanged));
+  const auto& p = r.visit_to_bed;
+  fn("visit_to_bed", std::string_view("displaced"), v(p.displaced));   // frugal: ISS-476  displaced, merge_conflict, rows, stale, unchanged
+  fn("visit_to_bed", std::string_view("dropped_no_pid"), v(p.dropped_no_pid));
+  fn("visit_to_bed", std::string_view("end_by_bed"), v(p.end_by_bed));   // frugal: ISS-512
+  fn("visit_to_bed", std::string_view("merge_conflict"), v(p.merge_conflict));
+  fn("visit_to_bed", std::string_view("null_pid"), v(p.null_pid));
+  fn("visit_to_bed", std::string_view("null_time"), v(p.null_time));
+  fn("visit_to_bed", std::string_view("obs"), v(p.obs));
+  fn("visit_to_bed", std::string_view("pid_conflict"), v(p.pid_conflict));
+  fn("visit_to_bed", std::string_view("rows"), v(p.rows));
+  fn("visit_to_bed", std::string_view("stale"), v(p.stale));
+  fn("visit_to_bed", std::string_view("unchanged"), v(p.unchanged));
+  fn("visit_to_bed", std::string_view("unit_displaced"), v(p.unit_displaced));   // frugal: ISS-508
   fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321
   fn("adt_state", std::string_view("aliases"), v(r.adt_aliases));   // frugal: ISS-476  gauges, a group of its own, last
   fn("adt_state", std::string_view("patients"), v(r.adt_patients));
 }
 
-// The batches of take(): bed kinds in site `kinds` order, adt_event, patient_to_bed, message_unrouted, message_error.
+// The batches of take(): bed kinds in site `kinds` order, adt_event, visit_to_bed, message_unrouted, message_error.
 // frugal: REQ-068
 struct SessionOutputs;
 // frugal: ISS-225  one fixed (non-bed-kind) output of take(): its name and member
@@ -192,13 +197,13 @@ struct SessionFixedOutput {
 };
 inline constexpr std::size_t kSessionFixedOutputs = 4;
 struct SessionOutputs {
-  // The fixed outputs in take() order, after the bed kinds: adt_event, patient_to_bed, message_unrouted, message_error
+  // The fixed outputs in take() order, after the bed kinds: adt_event, visit_to_bed, message_unrouted, message_error
   // (names = HL7C_ENUM_TAKE; count = HL7C_SESSION_TAKE_FIXED).
   static const std::array<SessionFixedOutput, kSessionFixedOutputs>& fixed();
   std::vector<std::string> bed_kinds;  // site kind names
   std::vector<RecordBatch> bed;        // bed[i]: rows of bed_kinds[i] (its generated record)
   RecordBatch adt_events{static_cast<int>(HL7C_RECORD_ADT_EVENT)};
-  RecordBatch patient_to_bed{static_cast<int>(HL7C_RECORD_PATIENT_TO_BED)};
+  RecordBatch visit_to_bed{static_cast<int>(HL7C_RECORD_VISIT_TO_BED)};
   RecordBatch message_unrouted{static_cast<int>(HL7C_RECORD_MESSAGE_UNROUTED)};  // frugal: ISS-146
   RecordBatch message_error{static_cast<int>(HL7C_RECORD_MESSAGE_ERROR)};
 };
@@ -210,10 +215,10 @@ int record_id_for_name(std::string_view record);
 struct SessionOutcome {
   std::string kind;      // the message's kind (the ADT kind, else the first emitted OBR's kind, else the dispatch answer)
   SessionErr err = SessionErr::ok;  // a reject code, else ok
-  std::size_t rows = 0;  // bed and adt_event rows stored (patient_to_bed rows not included)
+  std::size_t rows = 0;  // bed and adt_event rows stored (visit_to_bed rows not included)
   std::string control_id;
   // frugal: ISS-242  this message's counts (deltas of the report counters around add(); a reject counts 1 in errors)
-  std::int64_t patient_to_bed = 0;                    // patient_to_bed rows stored (ISS-476: one per change; report patient_to_bed.rows)
+  std::int64_t visit_to_bed = 0;                    // visit_to_bed rows stored (ISS-476: one per change; report visit_to_bed.rows)
   std::array<std::int64_t, kWarnCount> warn{};        // by WarnKind
 };
 

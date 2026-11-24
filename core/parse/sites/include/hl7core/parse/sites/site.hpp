@@ -224,7 +224,7 @@ struct KindSpec {
   std::string record;             // adt_event, numeric_sample, alarm, waveform_segment, lab_result
   Family family = Family::bed;    // default from `record`: adt_event -> adt, lab_result -> patient, else bed
   Rows rows = Rows::per_obx;      // default from `record`: waveform_segment -> per_sample_obx, adt_event -> per_message
-  bool map_header = false;        // `map` has `header`: a patient_to_bed observation from PID/PV1 at MSH-7
+  bool map_header = false;        // `map` has `header`: a visit_to_bed observation from PID/PV1 at MSH-7
   bool map_obx_codes = false;     // `map` has `obx_codes`: one from the vendor OBX patient codes at OBR-7
   std::uint32_t channel_type_table = kNone;  // `channel_type.table` (channel name -> [type]); kNone: none
   std::string channel_type_default;          // `channel_type.default`, used when the table has no row
@@ -339,9 +339,9 @@ struct Site {
   // options.max_message_bytes (ISS-450): a longer message is rejected as errors.too_large (SessionOptions::max_message_bytes, which
   // overrides it when set); 0 (absent): no limit. frugal: ISS-450
   std::int64_t max_message_bytes = 0;
-  // options.visit_id_sources (owner 2026-11-23): the ordered sources of the visit ID of the ADT state (patient_to_bed): 0 "PV1-19"
-  // (the visit number), 1 "PID-18" (the account); the first one a message sends names its visit. Empty (absent): PV1-19, then
-  // PID-18. frugal: ISS-502
+  // options.visit_id_sources (owner 2026-11-23): the ordered sources of the visit ID rule: 0 "PV1-19" (the visit number), 1 "PID-18"
+  // (the account); the first one a message sends names its visit. Empty (absent): PV1-19, then PID-18. frugal: ISS-502
+  // frugal: ISS-507  every record's visit_id follows it (adt_event, visit_to_bed; the ADT state's visit keys)
   std::vector<std::uint8_t> visit_id_sources;
   unsigned default_version_index() const;   // the table index of default_version (the latest generated one when empty)
   std::array<HeaderSlot, kHeaderSlots> header = default_header();  // frugal: DES-056  `header` block

@@ -225,7 +225,7 @@ struct AdtStateTest;   // test access (session_test.cpp)
 // frugal: ISS-501
 class AdtState {
  public:
-  using Counts = SessionReport::P2b;
+  using Counts = SessionReport::V2b;
   struct Name;
   struct Link {
     AdtId key{};             // the entity id (none for a raw location text)
@@ -254,17 +254,21 @@ class AdtState {
     std::uint8_t source = 0;
     bool placeholder = false;
   };
-  enum class Change : std::uint8_t { start = 0, move = 1, end = 2, merge = 3 };
+  // frugal: ISS-508  end_inferred: an end no message states (displacement, a visit seen under another patient, a merge conflict)
+  enum class Change : std::uint8_t { start = 0, move = 1, end = 2, merge = 3, end_inferred = 4 };
   struct BedOut {
     std::string_view hospital, unit, id;
     const std::string* raw = nullptr;
   };
-  // One patient_to_bed row to store (views valid until the next call). own_bed: its bed columns come from `bed` (the state), not the
+  // One visit_to_bed row to store (views valid until the next call). own_bed: its bed columns come from `bed` (the state), not the
   // message; no_pid: no PID / PV1 text of the message (a displaced occupant). visit_id: the placement's surviving visit ID.
+  // start_time (ISS-508): a closing row's placement time (the row that opened or last moved the stay). prior_visit_id (ISS-510): a
+  // merge row that renames a visit: the visit ID the stay's earlier rows carried (empty: a placeholder visit).
   struct Row {
     Change change = Change::start;
-    std::string_view patient, prior_patient, prior_bed_raw, visit_id;
+    std::string_view patient, prior_patient, prior_bed_raw, visit_id, prior_visit_id;
     bool has_prior_patient = false, has_prior_bed = false, own_bed = false, no_pid = false;
+    std::optional<std::int64_t> start_time;
     BedOut bed;
   };
   // A location: PV1-3 as sent (raw), the recipe's hospital / unit / bed, and the recipe's input text with the message's separators
@@ -288,7 +292,7 @@ class AdtState {
 
   // frugal: ISS-503  merges (REQ-080): prior -> survivor
   std::span<const Row> merge_patient(std::string_view prior, std::string_view survivor, Counts& c);
-  void merge_account(std::string_view prior, std::string_view survivor);
+  std::span<const Row> merge_account(std::string_view prior, std::string_view survivor);
   std::span<const Row> merge_visit(std::string_view prior, std::string_view survivor, Counts& c);
   std::span<const Row> move_account(std::string_view prior_patient, std::string_view account, std::string_view survivor,
                                     std::string_view new_account, Counts& c);
@@ -302,6 +306,14 @@ class AdtState {
 
   // the surviving identifier of a patient id (the id itself when unknown)
   std::string_view patient(std::string_view id) const;
+
+  // frugal: ISS-502  the visit ID rule: the first source of the site's `options.visit_id_sources` the message sends (owner
+  // 2026-11-23; default PV1-19, then PID-18, the account). frugal: ISS-507  the one selection every record's visit_id uses
+  std::string_view visit_id(std::string_view pv119, std::string_view pid18) const {
+    for (std::size_t i = 0; i < nvsrc_; ++i)
+      if (const std::string_view t = vsrc_[i] == 0 ? pv119 : pid18; !t.empty()) return t;
+    return {};
+  }
 
   // frugal: ISS-465  mark() at a message's start; commit() as the last step of a message that succeeds; roll_back() when it throws
   // frugal: ISS-504
@@ -317,7 +329,7 @@ class AdtState {
   friend struct AdtStateTest;
   struct Stats {   // test access (AdtStateTest)
     std::uint64_t placeholders = 0, rekeys = 0, merges = 0, visit_merges = 0, repatient = 0, aliases = 0, shortcut = 0;
-    std::uint64_t account_merges = 0, account_moves = 0, unit_displaced = 0;   // unit_displaced: displacements in a unit-only bed
+    std::uint64_t account_merges = 0, account_moves = 0;
   };
   struct BedMemo {
     std::string input;
@@ -363,17 +375,13 @@ class AdtState {
   AdtId placeholder_of(AdtId pk);
   const Bed3* bed_lookup(const BedView& v);
   std::string_view vid(AdtId vk, const Entry& e) const { return visit_text(vk, e); }   // emitted visit_id: the visit's surviving id
-  // frugal: ISS-502  the visit ID of a message: the first source of the site's `options.visit_id_sources` the message sends (owner
-  // 2026-11-23; default PV1-19, then PID-18, the account)
-  std::string_view visit_id(const Obs& o) const {
-    for (std::size_t i = 0; i < nvsrc_; ++i)
-      if (const std::string_view t = vsrc_[i] == 0 ? o.visit : o.account; !t.empty()) return t;
-    return {};
-  }
+  std::string_view visit_id(const Obs& o) const { return visit_id(o.visit, o.account); }
   std::array<std::uint8_t, 2> vsrc_{0, 1};
   std::size_t nvsrc_ = 2;
   AdtId repoint(AdtId vk, Entry e, AdtId to);
-  void merge_row(AdtId vk, const Entry& e, std::string_view patient, std::string_view prior);
+  Row& merge_row(AdtId vk, const Entry& e, std::string_view patient, std::string_view prior);
+  void rename_row(AdtId vk, const Entry& e, std::string_view prior_visit);
+  void merge_account_rows(std::string_view prior, std::string_view survivor);
   AdtId visit_less(AdtId pk, AdtId bk);
   void open(AdtId pk, AdtId vk);
   void close(AdtId vk, const Entry& e);
@@ -385,4 +393,15 @@ class AdtState {
   void visits_of(AdtId pk);
 };
 
+}  // namespace hl7core::detail
+
+namespace hl7core {
+class ParsePlanExtractor;
+class Session;
+}  // namespace hl7core
+
+namespace hl7core::detail {
+// frugal: ISS-514  test access ([adt_replay]): the ADT state of a site extractor (extract_site.cpp) and of a Session (session.cpp)
+const AdtState& adt_state_of(const ParsePlanExtractor& x);
+const AdtState& adt_state_of(const Session& s);
 }  // namespace hl7core::detail

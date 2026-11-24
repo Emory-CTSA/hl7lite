@@ -1,5 +1,5 @@
 // The site layer of ParsePlanExtractor (ISS-238, ISS-356, REQ-068; step 5e, ISS-234): rejects, dispatch memo, OBR grouping, waveform
-// walk, recipe memos, patient_to_bed, ADT and message rows. The bed-kind rows are stored by ParsePlanExtractor::store_rows through one
+// walk, recipe memos, visit_to_bed, ADT and message rows. The bed-kind rows are stored by ParsePlanExtractor::store_rows through one
 // StoreBinding per bed record. Session (session.cpp; semantics: core/parse/include/hl7core/parse/session.hpp) is a facade over it.
 #include "hl7core/parse/extract.hpp"
 
@@ -141,12 +141,13 @@ Source parse_source(std::string_view s) {
 enum class Fill : std::uint8_t {
   none, channel, channel_type, period, notes,   // row (notes: frugal ISS-442)
   msg_time, msg_tz, hospital, bed_unit, bed_id,  // message
-  // frugal: ISS-357  the derived cells of adt_event, patient_to_bed and message_* rows (FixedVals; one row per store call)
+  // frugal: ISS-357  the derived cells of adt_event, visit_to_bed and message_* rows (FixedVals; one row per store call)
   event_code, event_time, event_tz, patient_id, visit_id, visit18, given, family, middle, prior_hospital, prior_unit, prior_bed,
   time, source, pid_pid, pid_obx, code, text, truncated, err_time,
   kind,   // frugal: ISS-445  adt_event: the site message kind of the row
   mrg_pid, evn_seq,   // frugal: ISS-475  adt_event: MRG-1 through recipe pid_3, the EVN ordinal
-  change, prior_pid, prior_bed_raw   // frugal: ISS-476  patient_to_bed: the change row (AdtState::Row)
+  change, prior_pid, prior_bed_raw,   // frugal: ISS-476  visit_to_bed: the change row (AdtState::Row)
+  start_time, prior_visit   // frugal: ISS-508 a closing row's placement time; frugal: ISS-510 a merge row's prior visit ID
 };
 
 // frugal: REQ-079
@@ -256,13 +257,15 @@ struct ObxPat {
   std::optional<std::string_view> mrn, visit, first, last, middle;
   Tm obr_time;
 };
-// frugal: ISS-357  the derived values of the adt_event / patient_to_bed / message_* row in hand (read by fill())
+// frugal: ISS-357  the derived values of the adt_event / visit_to_bed / message_* row in hand (read by fill())
 struct FixedVals {
   Tm event, time;
   std::optional<std::int64_t> err_time;
   std::string_view event_code, patient_id, visit_id, visit18, given, family, middle, pid_pid, pid_obx, code, text, kind;
   std::string_view mrg_pid;   // frugal: ISS-475
   std::string_view prior_pid, prior_bed_raw;   // frugal: ISS-476
+  std::string_view prior_visit;                // frugal: ISS-510
+  std::optional<std::int64_t> start_time;      // frugal: ISS-508
   std::uint8_t change = 0;
   std::array<std::string_view, 3> prior;
   bool pat_slice = false;   // patient_id .. middle are message slices (the OBX codes), not derived text
@@ -285,8 +288,8 @@ struct ParsePlanExtractor::SiteLayer {
     SB sb;
     std::vector<Fill> what;
     std::unique_ptr<ParsePlanExtractor> ex;
-    std::size_t obr7 = kNoCol;   // the OBR-7 column (patient_to_bed's OBX-code time)
-    // frugal: ISS-357  a site-written record (adt_event, patient_to_bed, message_*): its derived columns, written by fixed_cell
+    std::size_t obr7 = kNoCol;   // the OBR-7 column (visit_to_bed's OBX-code time)
+    // frugal: ISS-357  a site-written record (adt_event, visit_to_bed, message_*): its derived columns, written by fixed_cell
     // into the row store_message leaves open (not fill items: one switch per column, no ScopeFill call)
     std::vector<std::pair<std::size_t, Fill>> direct;
     // frugal: ISS-357  its text items' (tag, field), binding order: the fields store_fixed hands to store_message (header segments)
@@ -325,7 +328,7 @@ struct ParsePlanExtractor::SiteLayer {
   std::vector<Obr> obrs_;
   std::vector<Pair> pairs_;   // frugal: ISS-474  the ADT message's pair list (adt_pairs; reused)
   detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
-  std::int32_t p2b_seq_ = 0;  // frugal: ISS-476  the next patient_to_bed row ordinal of the message in hand
+  std::int32_t v2b_seq_ = 0;  // frugal: ISS-476  the next visit_to_bed row ordinal of the message in hand
   std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
   std::vector<std::size_t> obr_rows_;
   std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX)
@@ -336,7 +339,7 @@ struct ParsePlanExtractor::SiteLayer {
   const Header* curh_ = nullptr;
   const Message* curm_ = nullptr;   // frugal: ISS-442  the message of the group in hand (notes)
   std::string notes_;               // frugal: ISS-442  a notes cell of several NTE (reused)
-  FixedVals fx_;          // frugal: ISS-357  the adt_event / patient_to_bed / message_* row in hand (store_fixed)
+  FixedVals fx_;          // frugal: ISS-357  the adt_event / visit_to_bed / message_* row in hand (store_fixed)
   std::string err_text_;  // frugal: ISS-401  backs fx_.text of a reject row (reused; the row is stored before the next put_message)
   std::array<std::string_view, schema::kMaxColumns> given_{};   // frugal: ISS-357  store_fixed's field texts
   const Header hnone_{};  // curh_ of a message_* row (no header)
@@ -380,13 +383,13 @@ struct ParsePlanExtractor::SiteLayer {
     std::array<std::uint64_t, kSessionErrCount> errors{};
     NumberCounts numbers;
     FirstTooWide first_too_wide;
-    SessionReport::P2b patient_to_bed;
+    SessionReport::V2b visit_to_bed;
     std::array<std::uint64_t, kFoldN> fold{};   // frugal: ISS-499  the fold counters take_counts adds (a throwing debug sink)
   } rmark_;
   std::int32_t len32_ = 0;   // frugal: ISS-284  source_length of the message in hand (set_length)
   std::vector<std::string> bed_names_;
   std::vector<const KindSpec*> bed_specs_;
-  enum : std::size_t { kOutAdt = 0, kOutP2b = 1, kOutUnrouted = 2, kOutError = 3 };   // SessionOutputs::fixed() order
+  enum : std::size_t { kOutAdt = 0, kOutV2b = 1, kOutUnrouted = 2, kOutError = 3 };   // SessionOutputs::fixed() order
   RecordBatch& fixed_out(std::size_t k) { return *outs_[bed_specs_.size() + k]; }
 
   // frugal: ISS-410
@@ -424,7 +427,7 @@ struct ParsePlanExtractor::SiteLayer {
       if (!bind_[static_cast<std::size_t>(rec)].ex) make_bind(rec);
     }
     // frugal: ISS-357  the site-written records: one binding and child extractor each
-    for (const int rec : {HL7C_RECORD_ADT_EVENT, HL7C_RECORD_PATIENT_TO_BED, HL7C_RECORD_MESSAGE_UNROUTED, HL7C_RECORD_MESSAGE_ERROR}) make_bind(rec, true);
+    for (const int rec : {HL7C_RECORD_ADT_EVENT, HL7C_RECORD_VISIT_TO_BED, HL7C_RECORD_MESSAGE_UNROUTED, HL7C_RECORD_MESSAGE_ERROR}) make_bind(rec, true);
     obx3_set_ = res_.find("obx_3");
     for (int s = 0; s < 4; ++s) {   // frugal: DES-056  the site's `header` slots
       const HeaderSlot& hs = prof_->header[static_cast<std::size_t>(s)];
@@ -510,7 +513,7 @@ struct ParsePlanExtractor::SiteLayer {
           case f_hospital: w = Fill::hospital; break;
           case f_bed_unit: w = Fill::bed_unit; break;
           case f_bed_id: w = Fill::bed_id; break;
-          // frugal: ISS-357  adt_event, patient_to_bed, message_*: derived values (FixedVals)
+          // frugal: ISS-357  adt_event, visit_to_bed, message_*: derived values (FixedVals)
           case f_event_code: w = Fill::event_code; break;
           case f_event_time_ns: w = Fill::event_time; break;
           case f_event_tz_offset_min: w = Fill::event_tz; break;
@@ -535,9 +538,11 @@ struct ParsePlanExtractor::SiteLayer {
           case f_notes: w = Fill::notes; break;   // frugal: ISS-442
           case f_mrg_patient_id: w = Fill::mrg_pid; break;   // frugal: ISS-475
           case f_evn_seq: w = Fill::evn_seq; break;
-          case f_change: w = Fill::change; break;   // frugal: ISS-476  patient_to_bed
+          case f_change: w = Fill::change; break;   // frugal: ISS-476  visit_to_bed
           case f_prior_patient_id: w = Fill::prior_pid; break;
-          case f_prior_bed_raw: w = Fill::prior_bed_raw; break;   // patient_to_bed (adt_event's is the PV1-6 text item)
+          case f_prior_bed_raw: w = Fill::prior_bed_raw; break;   // visit_to_bed (adt_event's is the PV1-6 text item)
+          case f_start_time_ns: w = Fill::start_time; break;      // frugal: ISS-508
+          case f_prior_visit_id: w = Fill::prior_visit; break;    // frugal: ISS-510
           default: throw std::logic_error(std::string("session: no rule for column ") + d.name);
         }
         it.scope = w <= Fill::notes ? SB::row : SB::message;
@@ -833,7 +838,7 @@ struct ParsePlanExtractor::SiteLayer {
     return hfield_[s] == def ? raw : msg_.field(seg, hfield_[s]);
   }
 
-  // frugal: ISS-357  one adt_event / patient_to_bed / message_* row through its binding (make_bind): text items for the raw slices
+  // frugal: ISS-357  one adt_event / visit_to_bed / message_* row through its binding (make_bind): text items for the raw slices
   // (the first non-empty occurrence in the message, no unescape) and row metadata from meta by store_message; the derived values
   // (fx_, the header) by fixed_cell into the open row, then the row is ended. Text-only: nothing to add to numbers.
   // supply: h holds the message's header segments (header()) and no tag repeats (!h.dup): the first segment's field is the first
@@ -874,11 +879,10 @@ struct ParsePlanExtractor::SiteLayer {
   }
 
   // frugal: REQ-079
-  // frugal: ISS-476  one patient_to_bed observation (the patient is not empty: the callers drop the others) through the ADT state:
+  // frugal: ISS-476  one visit_to_bed observation (the patient is not empty: the callers drop the others) through the ADT state:
   // the change rows it gives (none when the mapping is unchanged)
-  void put_p2b(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, AdtAction act = AdtAction::observe,
-               bool displace = true) {
-    SessionReport::P2b& c = rep_.patient_to_bed;
+  void put_v2b(const Header& h, V2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, AdtAction act = AdtAction::observe) {
+    SessionReport::V2b& c = rep_.visit_to_bed;
     ++c.obs;
     if (!t.ns) ++c.null_time;
     detail::AdtState::Obs o;
@@ -888,10 +892,10 @@ struct ParsePlanExtractor::SiteLayer {
     o.visit = pat ? pat->visit.value_or(std::string_view()) : h.pv119;
     o.time = t.ns;
     o.source = static_cast<std::uint8_t>(src);
-    const auto rows = act == AdtAction::end ? state_.end(o, c) : state_.observe(o, c, displace && act != AdtAction::swap);
-    for (const detail::AdtState::Row& r : rows) p2b_row(h, src, pat, cand, t, r);
+    const auto rows = act == AdtAction::end ? state_.end(o, c) : state_.observe(o, c, act != AdtAction::swap);
+    for (const detail::AdtState::Row& r : rows) v2b_row(h, src, pat, cand, t, r);
   }
-  void p2b_row(const Header& h, P2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, const detail::AdtState::Row& r) {
+  void v2b_row(const Header& h, V2bSource src, const ObxPat* pat, const ObxPat& cand, const Tm& t, const detail::AdtState::Row& r) {
     Header hs = h;   // the message's segments, unless the row's bed or patient comes from the state
     if (r.no_pid) hs.pid = hs.pv1 = kNoCol;
     if (r.own_bed) hs.hospital = r.bed.hospital, hs.unit = r.bed.unit, hs.bed = r.bed.id, hs.bed_over = r.bed.raw;
@@ -917,15 +921,17 @@ struct ParsePlanExtractor::SiteLayer {
     fx_.change = static_cast<std::uint8_t>(r.change);
     if (r.has_prior_patient) fx_.prior_pid = r.prior_patient;
     if (r.has_prior_bed) fx_.prior_bed_raw = r.prior_bed_raw;
-    store_fixed(fixed_out(kOutP2b), msg_, hs, p2b_seq_++, h.offset, true, true);
-    ++rep_.patient_to_bed.rows;
+    fx_.start_time = r.start_time;       // frugal: ISS-508
+    fx_.prior_visit = r.prior_visit_id;  // frugal: ISS-510  empty (a placeholder, or no rename): null
+    store_fixed(fixed_out(kOutV2b), msg_, hs, v2b_seq_++, h.offset, true, true);
+    ++rep_.visit_to_bed.rows;
   }
 
-  // frugal: ISS-439  the adt_event row and patient_to_bed observation of one PID/PV1 pair (header h);
-  // frugal: ISS-474  p2b false: an EVN with no pair (its adt_event row only)
+  // frugal: ISS-439  the adt_event row and visit_to_bed observation of one PID/PV1 pair (header h);
+  // frugal: ISS-474  v2b false: an EVN with no pair (its adt_event row only)
   // frugal: ISS-475  the adt_event row's seq is its ordinal in the message (`row`), evn_seq its EVN's ordinal; MRG cells from h.mrg
   // frugal: ISS-476  the observation goes through the ADT state by the event's action (planned events: none)
-  void adt_rows(const Header& h, const Tm& et, const KindSpec* mspec, int row, AdtAction act, std::int32_t evn_seq, bool p2b) {
+  void adt_rows(const Header& h, const Tm& et, const KindSpec* mspec, int row, AdtAction act, std::int32_t evn_seq, bool v2b) {
     const Message& m = msg_;
     if (opt_.adt) {   // frugal: ISS-357  through the adt_event binding (store_fixed)
       fx_ = {};
@@ -933,7 +939,7 @@ struct ParsePlanExtractor::SiteLayer {
       fx_.event = et;
       fx_.kind = mspec->name;   // frugal: ISS-445  per row: a site with several adt kinds labels each row with its own
       fx_.patient_id = h.mrn;
-      fx_.visit_id = !h.visit18.empty() ? h.visit18 : h.pv119;
+      fx_.visit_id = state_.visit_id(h.pv119, h.visit18);   // frugal: ISS-507  the visit ID rule (as sent; REQ-078)
       fx_.visit18 = h.visit18;
       fx_.mrg_pid = h.mrg_mrn;
       fx_.evn_seq = evn_seq;
@@ -944,9 +950,9 @@ struct ParsePlanExtractor::SiteLayer {
       ++out_.rows;
       add_rows(*mspec, 1);
     }
-    if (p2b && act != AdtAction::planned && opt_.patient_to_bed && mspec->map_header) {
-      if (!nul(h.mrn).empty()) put_p2b(h, P2bSource::adt, nullptr, ObxPat{}, h.msh_time, act);
-      else ++rep_.patient_to_bed.dropped_no_pid;
+    if (v2b && act != AdtAction::planned && opt_.visit_to_bed && mspec->map_header) {
+      if (!nul(h.mrn).empty()) put_v2b(h, V2bSource::adt, nullptr, ObxPat{}, h.msh_time, act);
+      else ++rep_.visit_to_bed.dropped_no_pid;
     }
   }
 
@@ -960,12 +966,15 @@ struct ParsePlanExtractor::SiteLayer {
     if (act == AdtAction::merge_both || act == AdtAction::merge_account || act == AdtAction::move_account)
       if (const std::string_view in = nul(first_rep(rep, m.field(h.mrg, 3))); !in.empty())
         if (std::array<std::string_view, 3> o; hrecipe(kHdrPid18, in, o)) acc = nul(o[0]);
-    SessionReport::P2b& c = rep_.patient_to_bed;
+    SessionReport::V2b& c = rep_.visit_to_bed;
     std::span<const detail::AdtState::Row> rows;
-    switch (act) {
-      case AdtAction::merge_both: state_.merge_account(acc, h.visit18); [[fallthrough]];
+    const auto put = [&](std::span<const detail::AdtState::Row> rs) {
+      for (const detail::AdtState::Row& r : rs) v2b_row(h, V2bSource::adt, nullptr, ObxPat{}, h.msh_time, r);
+    };
+    switch (act) {   // frugal: ISS-510  an account merge's rows (D15 renames) first
+      case AdtAction::merge_both: put(state_.merge_account(acc, h.visit18)); [[fallthrough]];
       case AdtAction::merge_patient: rows = state_.merge_patient(h.mrg_mrn, h.mrn, c); break;
-      case AdtAction::merge_account: state_.merge_account(acc, h.visit18); break;
+      case AdtAction::merge_account: rows = state_.merge_account(acc, h.visit18); break;
       case AdtAction::merge_visit:
         rows = state_.merge_visit(nul(comp(first_rep(rep, m.field(h.mrg, 5)), 1, m.separators().comp)), h.pv119, c);
         break;
@@ -974,7 +983,7 @@ struct ParsePlanExtractor::SiteLayer {
         break;
       default: break;
     }
-    for (const detail::AdtState::Row& r : rows) p2b_row(h, P2bSource::adt, nullptr, ObxPat{}, h.msh_time, r);
+    put(rows);
   }
 
   // frugal: REQ-081
@@ -1026,7 +1035,7 @@ struct ParsePlanExtractor::SiteLayer {
 
   // frugal: REQ-078
   // frugal: REQ-081
-  // frugal: ISS-474  an ADT message: one adt_event row (and patient_to_bed observation) per pair, each read from its own segments only
+  // frugal: ISS-474  an ADT message: one adt_event row (and visit_to_bed observation) per pair, each read from its own segments only
   // (F6: dup off, no value from another pair); EVN-2 and the EVN-1 event code per EVN block.
   // frugal: ISS-478  duplicate_segment: a repeated MSH (where the site does not reject it) and a pair's second MRG; each pair without a
   // PV1 counts missing_segment
@@ -1065,7 +1074,7 @@ struct ParsePlanExtractor::SiteLayer {
         if (std::array<std::string_view, 3> o; !in.empty() && hrecipe(kHdrPid3, in, o)) hp.mrg_mrn = o[0];
         // frugal: ISS-477  an MRG no merge applies is logged only (adt_event cells), counted
         if (act < AdtAction::merge_patient) count(SessionErr::mrg_ignored);
-        else if (opt_.patient_to_bed && mspec->map_header) merge(hp, act);
+        else if (opt_.visit_to_bed && mspec->map_header) merge(hp, act);
       }
       adt_rows(hp, et, mspec, static_cast<int>(k), act, evn_seq, !p.evn_only);
       if (act == AdtAction::swap && !p.evn_only && !nul(hp.mrn).empty()) swapped_.emplace_back(hp.mrn);
@@ -1238,7 +1247,7 @@ struct ParsePlanExtractor::SiteLayer {
     meta.length = len32_;   // frugal: ISS-284  clamped by set_length
     ex.set_trusted_text(true);   // frugal: ISS-413
     refs_.clear();
-    bool pat_row = false;   // patient_to_bed's OBR-7 is the obr_start of pat_oi's first stored row
+    bool pat_row = false;   // visit_to_bed's OBR-7 is the obr_start of pat_oi's first stored row
     std::size_t pat_ref = 0;   // frugal: ISS-444  that row's index in refs_
     // frugal: ISS-234  the rows so far in one store_rows call (its OBR-7 / OBR-8 / OBX-14 through the dt engine, in segment order)
     const auto flush = [&] {
@@ -1404,7 +1413,7 @@ struct ParsePlanExtractor::SiteLayer {
     b.append_null_repeat(c, n);
   }
 
-  // frugal: ISS-357  one derived cell of an adt_event / patient_to_bed / message_* row (FixedVals; h: the message header)
+  // frugal: ISS-357  one derived cell of an adt_event / visit_to_bed / message_* row (FixedVals; h: the message header)
   static void int1(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v) {   // one cell: no repeat machinery
     if (v) b.append_int(c, *v);
     else b.append_null(c);
@@ -1419,7 +1428,7 @@ struct ParsePlanExtractor::SiteLayer {
       case Fill::event_code: return slice(b, c, fx_.event_code);
       case Fill::event_time: return int1(b, c, fx_.event.ns);
       case Fill::event_tz: return int1(b, c, tz(fx_.event));
-      case Fill::patient_id: return derived(b, c, fx_.patient_id);   // frugal: ISS-476  patient_to_bed: the surviving id (ADT state)
+      case Fill::patient_id: return derived(b, c, fx_.patient_id);   // frugal: ISS-476  visit_to_bed: the surviving id (ADT state)
       case Fill::visit_id: return derived(b, c, fx_.visit_id);
       case Fill::given: return pat_text(b, c, fx_.given);
       case Fill::family: return pat_text(b, c, fx_.family);
@@ -1442,6 +1451,8 @@ struct ParsePlanExtractor::SiteLayer {
       case Fill::change: return b.append_u8(c, fx_.change);   // frugal: ISS-476
       case Fill::prior_pid: return derived(b, c, fx_.prior_pid);
       case Fill::prior_bed_raw: return derived(b, c, fx_.prior_bed_raw);
+      case Fill::start_time: return int1(b, c, fx_.start_time);   // frugal: ISS-508
+      case Fill::prior_visit: return derived(b, c, fx_.prior_visit);   // frugal: ISS-510
       default: return b.append_null(c);
     }
   }
@@ -1453,10 +1464,10 @@ struct ParsePlanExtractor::SiteLayer {
   void mark() {
     bmarks_.clear(), log_.clear();
     state_.mark();   // frugal: ISS-476  the ADT state's undo log
-    p2b_seq_ = 0;
+    v2b_seq_ = 0;
     RepMark& m = rmark_;
     m.messages = rep_.messages, m.bad_utf8 = rep_.bad_utf8, m.errors = rep_.errors, m.numbers = rep_.numbers;
-    m.first_too_wide = rep_.first_too_wide, m.patient_to_bed = rep_.patient_to_bed;
+    m.first_too_wide = rep_.first_too_wide, m.visit_to_bed = rep_.visit_to_bed;
     for (std::size_t i = 0; i < kFoldN; ++i) m.fold[i] = rep_.time[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i];   // frugal: ISS-499
   }
   // frugal: ISS-465  back to the marks: every output written cut to its row count at the start (open runs dropped), the counters restored
@@ -1471,7 +1482,7 @@ struct ParsePlanExtractor::SiteLayer {
     state_.roll_back();   // frugal: ISS-476
     const RepMark& m = rmark_;
     rep_.messages = m.messages, rep_.bad_utf8 = m.bad_utf8, rep_.errors = m.errors, rep_.numbers = m.numbers;
-    rep_.first_too_wide = m.first_too_wide, rep_.patient_to_bed = m.patient_to_bed;
+    rep_.first_too_wide = m.first_too_wide, rep_.visit_to_bed = m.visit_to_bed;
     for (std::size_t i = 0; i < kFoldN; ++i) rep_.time[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i] = m.fold[i];   // frugal: ISS-499
   }
   // frugal: ISS-465  ... and the rows and counters the message added (closed rows of any output, report counters) as at its start;
@@ -1481,7 +1492,7 @@ struct ParsePlanExtractor::SiteLayer {
     const WarnSnap snap = WarnSnap::of(rep_);  // frugal: ISS-242
     mark();
     Outcome& o = out_;
-    o.kind.clear(), o.control_id.clear(), o.err = SessionErr::ok, o.rows = 0, o.patient_to_bed = 0, o.warn = {};
+    o.kind.clear(), o.control_id.clear(), o.err = SessionErr::ok, o.rows = 0, o.visit_to_bed = 0, o.warn = {};
     try {
       add_impl(msg, source_offset);
       // frugal: ISS-269  the message's end (a reject: nothing); frugal: ISS-499  inside the try: a throwing debug sink rolls the message back
@@ -1493,7 +1504,7 @@ struct ParsePlanExtractor::SiteLayer {
       throw;
     }
     gauges();
-    snap.diff(rep_, o.err, o.warn, o.patient_to_bed);  // frugal: ISS-242 ISS-294
+    snap.diff(rep_, o.err, o.warn, o.visit_to_bed);  // frugal: ISS-242 ISS-294
     return o;
   }
   void gauges() {   // frugal: ISS-476  the ADT state gauges of the report
@@ -1597,7 +1608,7 @@ struct ParsePlanExtractor::SiteLayer {
     }
     o.kind.assign(adt || obrs.empty() ? mkind : std::string_view(obrs[0].spec->name));
     if (unrouted) put_message(fixed_out(kOutUnrouted), msg, source_offset, SessionErr::unknown_kind, true);
-    const bool want_adt = adt && (opt_.adt || (opt_.patient_to_bed && mspec->map_header));
+    const bool want_adt = adt && (opt_.adt || (opt_.visit_to_bed && mspec->map_header));
     tres_.begin_message(m);   // frugal: ISS-267  after the last reject: every accepted message advances its sender
     if (!want_adt && obrs.empty()) return o;
     if (obx_early) count(SessionErr::obx_before_obr);
@@ -1621,25 +1632,35 @@ struct ParsePlanExtractor::SiteLayer {
       add_rows(spec, n);
       g = e;
     }
-    if (opt_.patient_to_bed) {
+    if (opt_.visit_to_bed) {
       const std::string_view pid_id = h.pid != kNoCol ? nul(h.mrn) : std::string_view();
       const std::string_view obx_id = pat.mrn ? nul(*pat.mrn) : std::string_view();
       const bool by_pid = header_obs && !pid_id.empty();
       if (header_obs) {
-        if (by_pid) put_p2b(h, P2bSource::pid, nullptr, pat, h.msh_time);
-        else ++rep_.patient_to_bed.dropped_no_pid;
+        if (by_pid) put_v2b(h, V2bSource::pid, nullptr, pat, h.msh_time);
+        else ++rep_.visit_to_bed.dropped_no_pid;
       }
-      if (pat.found) {   // frugal: ISS-476  next to a PID observation: no displacement (two ids of one patient, pid_conflict)
-        if (!obx_id.empty()) put_p2b(h, P2bSource::obx, &pat, pat, pat.obr_time, AdtAction::observe, !by_pid);
-        else ++rep_.patient_to_bed.dropped_no_pid;
+      if (pat.found) {
+        if (obx_id.empty()) {
+          ++rep_.visit_to_bed.dropped_no_pid;
+        } else if (by_pid) {   // frugal: ISS-513  G9: the OBX id names the PID observation's patient (its row's patient_id_obx): one
+          SessionReport::V2b& c = rep_.visit_to_bed;   // placement, not a second one in the same bed
+          ++c.obs, ++c.unchanged;
+          if (!pat.obr_time.ns) ++c.null_time;
+        } else {
+          put_v2b(h, V2bSource::obx, &pat, pat, pat.obr_time);
+        }
       }
-      if (!pid_id.empty() && !obx_id.empty() && pid_id != obx_id) ++rep_.patient_to_bed.pid_conflict;
+      if (!pid_id.empty() && !obx_id.empty() && pid_id != obx_id) ++rep_.visit_to_bed.pid_conflict;
     }
     return o;
   }
 };
 
 void ParsePlanExtractor::SiteLayerDelete::operator()(SiteLayer* s) const noexcept { delete s; }
+
+// frugal: ISS-514  test access: a site extractor's ADT state
+const detail::AdtState& detail::adt_state_of(const ParsePlanExtractor& x) { return x.site_->state_; }
 
 // frugal: ISS-356  the site facade (Session's calls)
 void ParsePlanExtractor::open_site(std::shared_ptr<const Site> profile, SessionOptions opt) {

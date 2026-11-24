@@ -231,7 +231,7 @@ std::vector<Probe> probes() {
        {F(hl7c_kind_info, name), F(hl7c_kind_info, record), F(hl7c_kind_info, family), F(hl7c_kind_info, record_id)}},
       {"hl7c_outcome", sizeof(hl7c_outcome), alignof(hl7c_outcome),
        {F(hl7c_outcome, kind), F(hl7c_outcome, kind_len), F(hl7c_outcome, control_id), F(hl7c_outcome, control_id_len),
-        F(hl7c_outcome, error), F(hl7c_outcome, rows), F(hl7c_outcome, patient_to_bed), F(hl7c_outcome, warn)}},
+        F(hl7c_outcome, error), F(hl7c_outcome, rows), F(hl7c_outcome, visit_to_bed), F(hl7c_outcome, warn)}},
       {"hl7c_validate_issue", sizeof(hl7c_validate_issue), alignof(hl7c_validate_issue),   // ABI 8 (REQ-076)
        {F(hl7c_validate_issue, segment), F(hl7c_validate_issue, offset), F(hl7c_validate_issue, field), F(hl7c_validate_issue, code),
         F(hl7c_validate_issue, reserved)}},

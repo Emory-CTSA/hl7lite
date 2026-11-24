@@ -31,7 +31,7 @@ int record_id_for_name(std::string_view record) {
 // frugal: ISS-225
 const std::array<SessionFixedOutput, kSessionFixedOutputs>& SessionOutputs::fixed() {
   static const std::array<SessionFixedOutput, kSessionFixedOutputs> t{{{"adt_event", &SessionOutputs::adt_events},
-                                                                        {"patient_to_bed", &SessionOutputs::patient_to_bed},
+                                                                        {"visit_to_bed", &SessionOutputs::visit_to_bed},
                                                                         {"message_unrouted", &SessionOutputs::message_unrouted},
                                                                         {"message_error", &SessionOutputs::message_error}}};
   return t;

@@ -50,7 +50,30 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 8 (current; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432, REQ-076, DES-058; plan `.frugal/plans/abi8-nanobind.md`)
+## ABI 9 (current; `HL7C_ABI_VERSION` 9; ISS-506, ISS-507; plan `.frugal/plans/adt-state-redesign.md` stage 2, X2)
+One ABI step for the visit-to-bed rows (owner 2026-11-24, `adt-end-row.md` Q9). Snapshot `eval/tests/core/abi_surface.txt`
+regenerated once with `--allow-breaking` (5 lines: the version, the flag, the record enumerator, the outcome field and its offset);
+SOVERSION 9 follows the header; compat baseline `eval/tests/core/compat/abi9/` pinned (ctest `abi_compat_abi9`, `_surface`,
+`_detects_break`, `abi_compat_older_library_detection` refusing an ABI 8 stand-in); `compat/abi8/` stays as written and is skipped
+from ABI 9 on.
+- Renamed (ISS-506, X2: everywhere, the C API included): record `patient_to_bed` -> `visit_to_bed` (`HL7C_RECORD_VISIT_TO_BED`, id
+  4 unchanged), its take output and counter group (`visit_to_bed.*`), `HL7C_SESSION_NO_PATIENT_TO_BED` -> `HL7C_SESSION_NO_VISIT_TO_BED`
+  (value 1), `hl7c_outcome.patient_to_bed` -> `hl7c_outcome.visit_to_bed` (same offset and type); Python `Outputs.visit_to_bed`,
+  `MessageRecords.visit_to_bed()`, `Outcomes.visit_to_bed`, `Session(..., visit_to_bed=True)`; DDL table `visit_to_bed`.
+- `visit_to_bed` record_version 3 -> 4 (27 columns): appended `start_time_ns` (timestamp_ns, nullable: a closing row's stay start,
+  ISS-508) and `prior_visit_id` (string, nullable: a merge row's renamed visit, ISS-510); `change` gains 4 = end, inferred
+  (displacement, a visit seen under another patient, a merge conflict; ISS-508, ISS-509).
+- Counters (additive keys in the renamed group): `visit_to_bed.end_by_bed` (ISS-512) and `visit_to_bed.unit_displaced` (ISS-508),
+  sorted into the group, so `bad_utf8` moves 2 positions (it stays after the group).
+- `visit_id` follows the site's `options.visit_id_sources` in every record that has it (ISS-507, plan X3 a): `adt_event`
+  record_version 4 -> 5 (layout unchanged: PV1-19 now comes first by default, where PID-18 did), `visit_to_bed` (already so since
+  ISS-502). The bed records (`numeric_sample`, `alarm`, `waveform_segment`) have no `visit_id` column: no change, no bump.
+- Behaviour changes in the same step (rows, not layout): a merge conflict writes an end row then the merge row with
+  `prior_bed_raw` null (ISS-509); a placeholder re-keyed or a D15 rename writes a merge row (ISS-510); a displacing observation older
+  than the occupant's placement from the same source is stale (ISS-511); an A03/A11 for a visit with no placement ends the
+  patient's placement in the PV1-3 bed (ISS-512); a PID id and an OBX id of one bed message are one placement (ISS-513).
+
+## ABI 8 (frozen; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432, REQ-076, DES-058; plan `.frugal/plans/abi8-nanobind.md`)
 The C ABI breaks once, here. Snapshot `eval/tests/core/abi_surface.txt` regenerated once with `--allow-breaking`; SOVERSION 8 follows
 the header; compat baseline `eval/tests/core/compat/abi8/` pinned after validation (ctest `abi_compat_abi8`, `_surface`,
 `_detects_break`, `abi_compat_older_library_detection` refusing an ABI 7 stand-in); `compat/abi7/` stays as written and is

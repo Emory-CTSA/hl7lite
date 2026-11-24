@@ -815,7 +815,7 @@ def _make_hl7core_py(task):
     _make_hl7core_py_message (Message / Validator). tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++. extract-scan (ISS-157) = the C++
     runner's extract task: messages gathered, every _TAKE_EVERY one hl7core_bench.scan() (C++ parse and walk, no rows; extract also
     decodes the NM/NA OBX-5 numbers), counts and errors aggregated per group (_EXTRA_COUNTS, _EXTRA_ERRS); full-rows =
-    Session.add, and every _TAKE_EVERY messages take() with every batch materialized as row dicts (patient_to_bed included;
+    Session.add, and every _TAKE_EVERY messages take() with every batch materialized as row dicts (visit_to_bed included;
     waveform samples as per-row numpy views; ISS-138); full (ISS-156, columnar) = messages gathered, every _TAKE_EVERY one
     Session.add_list + one take(), and every column buffer of every batch taken as a numpy view, its size and last data
     byte summed into a sink as the C++ runner's column_bytes: no rows built. A message the session rejects raises
@@ -874,7 +874,7 @@ def _make_hl7core_py(task):
         msgs, pend[:] = list(pend), []
         o = sess.add_list(msgs)
         out = sess.take()
-        for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+        for b in (*out.bed.values(), out.adt_events, out.visit_to_bed):
             touch(b)
         return sum(1 for e in o.errors if e)
 
@@ -888,7 +888,7 @@ def _make_hl7core_py(task):
 
     def take_touch():
         out = sess.take()
-        for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+        for b in (*out.bed.values(), out.adt_events, out.visit_to_bed):
             touch(b)
 
     def make_full_take():  # frugal: ISS-183, ISS-296
@@ -896,7 +896,7 @@ def _make_hl7core_py(task):
 
     def materialize():
         out = sess.take()
-        for b in (*out.bed.values(), out.adt_events, out.patient_to_bed):
+        for b in (*out.bed.values(), out.adt_events, out.visit_to_bed):
             b.to_row_dicts(lists="numpy")
 
     def make_full_rows():  # frugal: ISS-138, ISS-296  as the C++ runner: add per message, take + materialize every `every` messages

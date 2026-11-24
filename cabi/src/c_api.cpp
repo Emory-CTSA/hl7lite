@@ -233,7 +233,7 @@ static_assert(HL7C_SESSION_MULTIPLE_MSH == static_cast<int>(hl7core::SessionErr:
 static_assert(HL7C_SESSION_UNKNOWN_KIND == static_cast<int>(hl7core::SessionErr::unknown_kind));
 static_assert(HL7C_SESSION_MISSING_PID == static_cast<int>(hl7core::SessionErr::missing_pid));
 
-// The one counter enumeration (ABI 6, R9): messages, numbers.*, rows.*, errors.*, time.*, patient_to_bed.*; keys sorted
+// The one counter enumeration (ABI 6, R9): messages, numbers.*, rows.*, errors.*, time.*, visit_to_bed.*; keys sorted
 // within a group. frugal: ISS-208, ISS-145
 void build_counters(const hl7c_session* s) {
   auto& c = s->counters;
@@ -252,7 +252,7 @@ void fill_outcome(const hl7core::Session::Outcome& o, hl7c_outcome* out) {
   out->control_id_len = static_cast<int64_t>(o.control_id.size());
   out->error = static_cast<int32_t>(o.err);
   out->rows = static_cast<int64_t>(o.rows);
-  out->patient_to_bed = o.patient_to_bed;
+  out->visit_to_bed = o.visit_to_bed;
   static_assert(HL7C_WARN_COUNT == hl7core::kWarnCount);
   for (int i = 0; i < HL7C_WARN_COUNT; ++i) out->warn[i] = o.warn[static_cast<std::size_t>(i)];
 }
@@ -670,7 +670,7 @@ hl7c_status hl7c_session_create_limited(const hl7c_site* p, const char* const* k
       if (!k || k->family != hl7core::KindSpec::Family::bed) return err(HL7C_E_RANGE, i);
       o.kinds.emplace_back(kinds[i]);
     }
-    o.patient_to_bed = (flags & HL7C_SESSION_NO_PATIENT_TO_BED) == 0;
+    o.visit_to_bed = (flags & HL7C_SESSION_NO_VISIT_TO_BED) == 0;
     o.adt = (flags & HL7C_SESSION_NO_ADT) == 0;
     o.max_message_bytes = max_message_bytes;
     *out = new hl7c_session(p->p, std::move(o));

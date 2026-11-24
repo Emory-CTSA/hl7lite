@@ -4,7 +4,7 @@ import pytest
 
 # frugal: verifies REQ-069
 def test_abi_version_matches_headers():
-    assert hl7core.ABI_VERSION == 8  # 8: split removed, message handle, no-extras (ISS-409, ISS-432, ISS-405); 7: site names, site extractor (ISS-358); 6: legacy rows/records removed (ISS-208)
+    assert hl7core.ABI_VERSION == 9  # 9: patient_to_bed -> visit_to_bed (ISS-506); 8: split removed, message handle, no-extras (ISS-409, ISS-432, ISS-405); 7: site names, site extractor (ISS-358); 6: legacy rows/records removed (ISS-208)
     assert hl7core._core.abi_version() == hl7core.ABI_VERSION
 
 
@@ -12,7 +12,7 @@ def test_abi_version_matches_headers():
 # frugal: verifies ISS-242
 def test_enum_name_groups_are_exposed():
     c = hl7core._core
-    assert c.take_names() == ["adt_event", "patient_to_bed", "message_unrouted", "message_error"]
+    assert c.take_names() == ["adt_event", "visit_to_bed", "message_unrouted", "message_error"]
     assert c.item_kind_names()[0] == "none" and "partition_key" in c.item_kind_names()
     assert not any(hasattr(c, n) for n in ("split_names", "split_buffer"))  # ISS-409: hl7core_testing.split_buffer
     assert not hasattr(c.Session, "add_buffer") and not hasattr(hl7core.Session, "add_buffer")

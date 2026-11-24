@@ -1,6 +1,6 @@
 /* ISS-219 (R23): pure-C reference for glue_bench.py. Same messages (hl7io_split_buffer BLANK, first N), same per-message
  * work as the glues: "single" = hl7c_session_add with an outcome; "group" = one hl7c_session_add_many call with outcomes
- * (ABI 6; the outcome carries the per-message patient_to_bed count add_list reads); "take" = hl7c_session_take of all
+ * (ABI 6; the outcome carries the per-message visit_to_bed count add_list reads); "take" = hl7c_session_take of all
  * batches (free untimed). Fresh session per repeat.
  * usage: c_ref PROFILE CORPUS N REPEATS  ->  one line: single_us=.. group_us=.. take_us=.. messages=..  (us per message) */
 #include <stdio.h>

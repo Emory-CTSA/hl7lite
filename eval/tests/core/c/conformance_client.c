@@ -173,7 +173,7 @@ static void run_session(const char* profile_path, int nfx, char** fx, char** msg
     put_kv(out, strchr(rep[k], '.') ? strchr(rep[k], '.') + 1 : rep[k], v);
   }
   cw_putc(out, '\n');
-  static const char* const groups[] = {"rows", "errors", "time", "patient_to_bed"};
+  static const char* const groups[] = {"rows", "errors", "time", "visit_to_bed"};
   for (int g = 0; g < 4; ++g) {
     const size_t gl = strlen(groups[g]);
     cw_puts(out, "# "); cw_puts(out, groups[g]);
