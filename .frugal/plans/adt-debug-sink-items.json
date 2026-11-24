@@ -1,0 +1,10 @@
+[
+ {
+  "ref": "$sink",
+  "type": "issue",
+  "title": "A throwing time debug sink leaves a message applied but reported as failed",
+  "tags": ["bug"],
+  "body": "Found 2026-11-23 by the ISS-489 prototype. In SiteLayer::add (core/parse/extract_site.cpp:1483-1499) tres_.take_counts runs after the try that rolls a failed message back; when it throws (the time debug sink is a user callback), the exception reaches the caller while the message's rows, counters and ADT state stay applied. Fix: call take_counts inside the try, and add rep_.time (the counts it writes) to the rollback marks so a throw restores it. Regression test: a debug sink that throws on the Nth message -> add() throws, and rows, report counters (incl. time counts) and ADT state equal those before that message. Owner 2026-11-23: fix it (separate branch, owner accepts before merge).",
+  "links": {"part_of": ["ISS-465"]}
+ }
+]

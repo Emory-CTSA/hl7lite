@@ -1472,6 +1472,57 @@ TEST_CASE("patient_to_bed: the ADT state across resets and a throwing message", 
   CHECK(thrown > 0);
 }
 
+// ISS-499: the time debug sink is a user callback run at the message's end (take_counts); a throw there rolls the message back too
+// frugal: verifies ISS-499
+TEST_CASE("a throwing time debug sink leaves rows, counters (time counts) and ADT state as before the message", "[bed_rows][iss499][iss465]") {
+  struct Sink {
+    int lines = 0;
+    bool fail = false;
+  };
+  static const auto sink = [](void* u, const char*) {
+    auto& s = *static_cast<Sink*>(u);
+    ++s.lines;
+    if (s.fail) throw std::runtime_error("sink");
+  };
+  const auto counters = [](const Session& rb) {
+    std::map<string, std::int64_t> c;
+    for_each_counter(rb.report(), rb.site(), [&c](const char* g, std::string_view k, std::int64_t v) { c[string(g) + "." + string(k)] = v; });
+    return c;
+  };
+  // no MSH-7, OBR-7 and OBX-14 at 2020-11-01 01:03 (inside the New York fold), first seen from this sender: counted fold anomalies
+  const string m0 = adt_msg("A01", "MRN8", kBedY);
+  const string fold = string("MSH|^~\\&|Y|FAC|R|R|||ORU^R01|C9|P|2.6\r") + kPid + kPv1 +
+                      "OBR|1||X|182777000^monitoring of patient^SCT|||202011010103|" + string(13, '|') + "DEV_1\r" +
+                      "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||202011010103\r";
+  Sink ref_sink;
+  Session ref(emory());
+  ref.set_debug_log(+sink, &ref_sink);
+  ref.add(m0);
+  const auto before_ref = counters(ref);
+  ref.add(fold);
+  REQUIRE(ref_sink.lines > 0);   // the message does reach the sink
+  REQUIRE(counters(ref) != before_ref);
+
+  Sink sk;
+  Session s(emory());
+  s.set_debug_log(+sink, &sk);
+  s.add(m0);
+  const string before = canon_of(s.outputs());
+  const auto before_counts = counters(s);
+  const std::uint64_t patients = s.report().adt_patients;
+  const auto before_time = s.report().time;
+  sk.fail = true;
+  CHECK_THROWS_AS(s.add(fold), std::runtime_error);
+  sk.fail = false;
+  CHECK(canon_of(s.outputs()) == before);
+  CHECK(counters(s) == before_counts);
+  CHECK(s.report().time == before_time);
+  CHECK(s.report().adt_patients == patients);
+  CHECK(s.add(fold).err == SessionErr::ok);   // the next message works: the rows and counts of a session that never failed
+  CHECK(canon_of(s.outputs()) == canon_of(ref.outputs()));
+  CHECK(counters(s) == counters(ref));
+}
+
 // Q10, Q21, Q34: a null patient or time is an observation, kept and counted.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-144

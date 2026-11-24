@@ -374,12 +374,14 @@ struct ParsePlanExtractor::SiteLayer {
     std::uint8_t was;
   };
   Log<Undo> log_;
+  static constexpr std::size_t kFoldN = static_cast<std::size_t>(TimeCounter::fold_unresolved) - static_cast<std::size_t>(TimeCounter::fold_out_of_order) + 1;   // frugal: ISS-499
   struct RepMark {
     std::uint64_t messages = 0, bad_utf8 = 0;
     std::array<std::uint64_t, kSessionErrCount> errors{};
     NumberCounts numbers;
     FirstTooWide first_too_wide;
     SessionReport::P2b patient_to_bed;
+    std::array<std::uint64_t, kFoldN> fold{};   // frugal: ISS-499  the fold counters take_counts adds (a throwing debug sink)
   } rmark_;
   std::int32_t len32_ = 0;   // frugal: ISS-284  source_length of the message in hand (set_length)
   std::vector<std::string> bed_names_;
@@ -1463,6 +1465,7 @@ struct ParsePlanExtractor::SiteLayer {
     RepMark& m = rmark_;
     m.messages = rep_.messages, m.bad_utf8 = rep_.bad_utf8, m.errors = rep_.errors, m.numbers = rep_.numbers;
     m.first_too_wide = rep_.first_too_wide, m.patient_to_bed = rep_.patient_to_bed;
+    for (std::size_t i = 0; i < kFoldN; ++i) m.fold[i] = rep_.time[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i];   // frugal: ISS-499
   }
   // frugal: ISS-465  back to the marks: every output written cut to its row count at the start (open runs dropped), the counters restored
   [[gnu::cold, gnu::noinline]] void roll_back() noexcept {
@@ -1477,6 +1480,7 @@ struct ParsePlanExtractor::SiteLayer {
     const RepMark& m = rmark_;
     rep_.messages = m.messages, rep_.bad_utf8 = m.bad_utf8, rep_.errors = m.errors, rep_.numbers = m.numbers;
     rep_.first_too_wide = m.first_too_wide, rep_.patient_to_bed = m.patient_to_bed;
+    for (std::size_t i = 0; i < kFoldN; ++i) rep_.time[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i] = m.fold[i];   // frugal: ISS-499
   }
   // frugal: ISS-465  ... and the rows and counters the message added (closed rows of any output, report counters) as at its start;
   // the exception then goes to the caller as before
@@ -1488,12 +1492,13 @@ struct ParsePlanExtractor::SiteLayer {
     o.kind.clear(), o.control_id.clear(), o.err = SessionErr::ok, o.rows = 0, o.patient_to_bed = 0, o.warn = {};
     try {
       add_impl(msg, source_offset);
+      // frugal: ISS-269  the message's end (a reject: nothing); frugal: ISS-499  inside the try: a throwing debug sink rolls the message back
+      tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));
     } catch (...) {
       tres_.rollback(mk);
       roll_back();
       throw;
     }
-    tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));   // frugal: ISS-269  the message's end (a reject: nothing)
     gauges();
     snap.diff(rep_, o.err, o.warn, o.patient_to_bed);  // frugal: ISS-242 ISS-294
     return o;
