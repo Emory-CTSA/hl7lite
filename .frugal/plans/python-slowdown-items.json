@@ -1,0 +1,5 @@
+[
+ {"ref": "$p", "type": "issue", "tags": ["bug"], "links": {"part_of": ["ISS-391"]},
+  "title": "Python full-take/full-rows 6-16% slower than f1e5bcf (nanobind gate, phase-E timing)",
+  "body": "gate_ab --python --base-sha f1e5bcf on synth_churn (2026-11-25): full-take g1 0.905-0.937x, g100 0.926-0.936x, full-rows 0.843-0.867x msgs/s; round 2 showed the same direction. 131 commits since f1e5bcf (ADT redesign, ABI 8, Message/Validator, nanobind).\n\nPlan: bisect f1e5bcf..HEAD with the same gate (exclusive, quiet machine), profile the culprit commit(s), then propose a fix or an owner acceptance.\n\nAcceptance: the commit(s) causing each row's drop are named with measurements; fix or acceptance decided by the owner."}
+]
