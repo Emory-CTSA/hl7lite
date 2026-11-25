@@ -31,3 +31,11 @@ now; F-I8 option (b) (docs only). Items: `.frugal/plans/phase-e-final-review-fix
 
 ## Trace map
 OBJ-001 > CAP-003 > REQ-079 / REQ-080; ISS-489 (benchmark items). Items below, each with one `part_of`.
+
+## Owner decisions, second round (2026-11-24)
+- F-I1 / ISS-521: the host-clock rule is dropped (every corpus is dated 2029-2030; a host clock adds a third time-synchronization
+  variable). Rule: stale test only against a confirmed start time (another message from the same source has reached it); no
+  constant, no clock, no option. See ISS-521.
+- `core/parse/include/hl7core/parse/site_types.hpp` joins the edit scope (ISS-523 counted error as an appended `SessionErr`,
+  ISS-524 gauge `adt_state.beds`, ISS-531 rename of `adt_state.patients`).
+- Scope correction: the C ABI lives in `cabi/include/hl7core/cabi/hl7core_c.h` and `cabi/src/c_api.cpp` (not `core/cabi/`).
