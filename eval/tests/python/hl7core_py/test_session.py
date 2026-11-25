@@ -875,6 +875,21 @@ def test_site_extractor_equals_session(prof):
     x.reset_stream()
 
 
+# frugal: verifies ISS-532
+def test_site_extractor_reset_adt_state(prof):
+    """reset_adt_state clears a site extractor's ADT state (reset_stream keeps it): another patient in the bed is a start row only."""
+    x = hc.ParsePlanExtractor.open(prof, ["visit_to_bed", "vitals"])   # a bed message's observation needs its bed kind
+    b = [hc.new_batch("visit_to_bed"), hc.new_batch("numeric_sample")]
+    x.store_outputs(oru(mrn="P1"), b)
+    assert b[0].rows == 1
+    x.reset_stream()
+    x.store_outputs(oru(mrn="P2", ts="20240102040405-0500"), b)
+    assert b[0].rows == 3   # P1's end, P2's start
+    x.reset_adt_state()
+    x.store_outputs(oru(mrn="P3", ts="20240102050405-0500"), b)
+    assert b[0].rows == 4   # a start row only
+
+
 # frugal: verifies ISS-358
 def test_site_extractor_some_outputs_and_errors(prof):
     x = hc.ParsePlanExtractor.open(prof, ["visit_to_bed", "vitals"])

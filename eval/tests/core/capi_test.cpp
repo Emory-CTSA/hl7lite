@@ -1747,11 +1747,68 @@ TEST_CASE("c abi 7: site extractor errors and the two modes refuse each other's 
   CHECK(hl7c_parse_plan_extractor_store_outputs(pe, v.data(), vl, 0, &pb, nullptr).code == HL7C_E_ARG);
   CHECK(hl7c_parse_plan_extractor_reset_stream(pe).code == HL7C_E_ARG);
   CHECK(hl7c_parse_plan_extractor_reset_stream(nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_reset_adt_state(pe).code == HL7C_E_ARG);   // frugal: verifies ISS-532  a plan extractor: no site
+  CHECK(hl7c_parse_plan_extractor_reset_adt_state(nullptr).code == HL7C_E_ARG);
   hl7c_batch_free(pb);
   hl7c_parse_plan_extractor_free(pe);
   // the renamed error code and enum group (ISS-368)
   CHECK(hl7c_parse_plan_extractor_create("{", -1, &pe).code == HL7C_E_SITE);
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 0)) == "ok");
+  hl7c_site_free(p);
+}
+
+namespace {
+// an ADT^A01 of patient `mrn` into bed T434 at 2024-01-02 <hh>:00 -05:00
+std::string capi_a01(const std::string& mrn, const std::string& hh) {
+  return "MSH|^~\\&|A|F|R|R|20240102" + hh + "0000-0500||ADT^A01|C" + hh + "|P|2.6\rEVN|A01|20240102" + hh + "0000-0500\rPID|1||" + mrn +
+         "^^^^MR\rPV1|1|I|EUH-4TN-T434\r";
+}
+}  // namespace
+
+// ISS-532 (review F-I11): a site extractor writes visit_to_bed from its ADT state; reset_adt_state clears it, reset_stream keeps it
+// frugal: verifies ISS-532
+TEST_CASE("c abi 9: a site extractor's reset_adt_state clears its ADT state; reset_stream keeps it", "[capi][bed][iss532]") {
+  hl7c_site* p = load_emory();
+  const char* want[] = {"visit_to_bed"};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_open(p, want, 1, &e).code == HL7C_OK);
+  hl7c_batch* b = nullptr;
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_VISIT_TO_BED, &b).code == HL7C_OK);
+  const auto rows = [&](const std::string& m) {
+    hl7c_outcome oc;
+    REQUIRE(hl7c_parse_plan_extractor_store_outputs(e, m.data(), static_cast<int64_t>(m.size()), 0, &b, &oc).code == HL7C_OK);
+    return oc.visit_to_bed;
+  };
+  CHECK(rows(capi_a01("P1", "03")) == 1);
+  CHECK(hl7c_parse_plan_extractor_reset_stream(e).code == HL7C_OK);
+  CHECK(rows(capi_a01("P2", "04")) == 2);   // P1 displaced (kept across reset_stream), P2's start
+  CHECK(hl7c_parse_plan_extractor_reset_adt_state(e).code == HL7C_OK);
+  CHECK(rows(capi_a01("P3", "05")) == 1);   // no state: a start row only
+  CHECK(hl7c_batch_row_count(b) == 4);
+  hl7c_batch_free(b);
+  hl7c_parse_plan_extractor_free(e);
+  hl7c_site_free(p);
+}
+
+// ISS-531 (review F-I10): adt_state.aliases is the number of alias names (names that are not their patient's surviving one), not the
+// number of name relinks
+// frugal: verifies ISS-531
+TEST_CASE("c abi: adt_state.aliases counts alias names after chained merges", "[capi][bed][iss531]") {
+  hl7c_site* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  const auto a40 = [](const std::string& prior, const std::string& survivor, const std::string& hh) {
+    return "MSH|^~\\&|A|F|R|R|20240102" + hh + "0000-0500||ADT^A40|M" + hh + "|P|2.6\rEVN|A40|20240102" + hh + "0000-0500\rPID|1||" +
+           survivor + "^^^^MR\rMRG|" + prior + "^^^^MR\r";
+  };
+  for (const std::string& m : {a40("A0", "A1", "04"), a40("A1", "A2", "05"), a40("A2", "A3", "06")})
+    REQUIRE(hl7c_session_add(s, m.data(), static_cast<int64_t>(m.size()), 0, nullptr).code == HL7C_OK);
+  CHECK(counter(s, "adt_state.aliases") == 3);   // A0, A1, A2 (the relinks of the group moved each time were 1 + 2 + 3)
+  const std::string m = capi_a01("A0", "07");
+  REQUIRE(hl7c_session_add(s, m.data(), static_cast<int64_t>(m.size()), 0, nullptr).code == HL7C_OK);
+  CHECK(counter(s, "adt_state.aliases") == 3);
+  CHECK(counter(s, "adt_state.patients") == 1);   // the open placements
+  hl7c_session_free(s);
   hl7c_site_free(p);
 }
 

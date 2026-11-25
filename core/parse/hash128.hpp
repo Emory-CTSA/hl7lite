@@ -41,8 +41,8 @@ inline std::uint64_t le64(const unsigned char* p) {
 }
 }  // namespace murmur
 
-// frugal: ISS-501
-inline K128 murmur3_128(const void* data, std::size_t len, std::uint64_t seed) {
+// frugal: ISS-501  always inlined (ISS-522 screen: the grown callers in adt_state.cpp stopped inlining it)
+[[gnu::always_inline]] inline K128 murmur3_128(const void* data, std::size_t len, std::uint64_t seed) {
   using namespace murmur;
   const auto* p = static_cast<const unsigned char*>(data);
   const std::size_t nblocks = len / 16;
@@ -85,7 +85,7 @@ inline K128 murmur3_128(const void* data, std::size_t len, std::uint64_t seed) {
 // The identity of an ID text of one kind (the rule above): the kind namespaces the hash through the seed.
 enum class KeyKind : std::uint8_t { patient = 1, visit = 2, account = 3, bed = 4, raw = 5, placeholder = 6 };
 // frugal: ISS-501
-inline K128 key_of(KeyKind kind, std::string_view s) {
+[[gnu::always_inline]] inline K128 key_of(KeyKind kind, std::string_view s) {
   constexpr std::uint64_t kSeed = 0x686c37636f726531ULL;   // "hl7core1"
   return murmur3_128(s.data(), s.size(), kSeed + static_cast<std::uint64_t>(kind));
 }

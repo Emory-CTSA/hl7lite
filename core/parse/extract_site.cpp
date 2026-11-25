@@ -330,6 +330,7 @@ struct ParsePlanExtractor::SiteLayer {
   detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
   std::int32_t v2b_seq_ = 0;  // frugal: ISS-476  the next visit_to_bed row ordinal of the message in hand
   std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
+  Header swap_h_;                      // frugal: ISS-529  the last A17 pair's header (swap_end's rows)
   std::vector<std::size_t> obr_rows_;
   std::vector<std::uint32_t> at_;                 // per segment: its row index (row OBX)
   std::vector<ParsePlanExtractor::RowRef> refs_;       // the group's row list
@@ -1077,10 +1078,18 @@ struct ParsePlanExtractor::SiteLayer {
         else if (opt_.visit_to_bed && mspec->map_header) merge(hp, act);
       }
       adt_rows(hp, et, mspec, static_cast<int>(k), act, evn_seq, !p.evn_only);
-      if (act == AdtAction::swap && !p.evn_only && !nul(hp.mrn).empty()) swapped_.emplace_back(hp.mrn);
+      if (act == AdtAction::swap && !p.evn_only && !nul(hp.mrn).empty()) swapped_.emplace_back(hp.mrn), swap_h_ = hp;
     }
-    for (const std::string& s : swapped_) state_.reindex(s);   // frugal: ISS-476  A17: after both pairs
+    if (!swapped_.empty()) swap_end(mspec->map_header);
     return out_;
+  }
+  // frugal: ISS-476  A17: the swapped patients reindexed after both pairs. frugal: ISS-529  then an occupant the swap left out of its
+  // bed ends (rows with the last pair's header); a cold path of its own
+  [[gnu::noinline]] void swap_end(bool map_header) {
+    for (const std::string& s : swapped_) state_.reindex(s);
+    if (!opt_.visit_to_bed || !map_header) return;
+    for (const detail::AdtState::Row& r : state_.swap_end(swapped_, rep_.visit_to_bed))
+      v2b_row(swap_h_, V2bSource::adt, nullptr, ObxPat{}, swap_h_.msh_time, r);
   }
 
   // One message_unrouted / message_error row. frugal: ISS-351  MSH-7 through the dt engine (decode_time), as an accepted row's msg_time:

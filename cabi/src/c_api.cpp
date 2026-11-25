@@ -906,6 +906,15 @@ hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extractor* e)
   });
 }
 
+// frugal: ISS-532
+hl7c_status hl7c_parse_plan_extractor_reset_adt_state(hl7c_parse_plan_extractor* e) {
+  return guard([&]() -> hl7c_status {
+  if (!e || !e->site) return err(HL7C_E_ARG, 0);
+  e->ex->reset_adt_state();
+  return ok();
+  });
+}
+
 // ---- Message (ABI 8): the core Message and field_part over the caller's buffer ----
 
 // frugal: REQ-077, ISS-432

@@ -361,6 +361,9 @@ HL7C_API hl7c_status hl7c_parse_plan_extractor_store_outputs(hl7c_parse_plan_ext
                                                              int64_t source_offset, hl7c_batch* const* batches, hl7c_outcome* out);
 /* A new DST fold-resolution stream, as hl7c_session_reset_stream. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extractor* e);
+/* frugal: ISS-532  Clears the site extractor's ADT state, as hl7c_session_reset_adt_state (ABI 9 addition): the next observation of
+ * each patient is a visit_to_bed start row. reset_stream keeps the state. HL7C_E_ARG: NULL e or no site. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_adt_state(hl7c_parse_plan_extractor* e);
 
 /* ---- Message (ABI 8; REQ-077, ISS-432) ----
  * A parsed index over the CALLER'S buffer: keep buf alive and unchanged until the next parse on this handle or its free; every

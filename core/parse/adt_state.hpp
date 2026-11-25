@@ -12,10 +12,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -43,15 +45,31 @@ inline bool adt_shortcut_default = true;
 enum class SweepMode : std::uint8_t { off, doubled, always };
 inline SweepMode adt_sweep_default = SweepMode::doubled;
 
+// frugal: ISS-522  a message's stamp (epoch): a key whose stamp is the current one has its record already (no scan of the records);
+// the stamp moves on when a message's records are dropped. 0 is never current; on wrap every stamp is reset.
+// One epoch per AdtState, moved on once per commit / roll_back and handed to every table (no per-table test).
+struct Epoch {
+  std::uint32_t cur = 1;
+  bool next() noexcept {   // true: wrapped (the caller resets every stamp)
+    if (++cur != 0) [[likely]] return false;
+    cur = 1;
+    return true;
+  }
+};
+
 // frugal: ISS-504  the undo copy over a hash map: one record per touched key per message (its value at the start, or absent).
 // revert() allocates nothing and cannot throw: an erased node is kept (spare_), room for every node revert takes out is reserved
 // before the edit that needs it, and the bucket count always fits the size plus the records, so reinsertion never rehashes.
-template <class V, class K = K128, class H = K128Hash>
+// The key is an entity id: its slot (k & kSeqMask) indexes the stamps (ISS-522).
+template <class V, class K = AdtId, class H = std::hash<AdtId>>
 class UndoTab {
   using Map = std::unordered_map<K, V, H>;
 
  public:
-  const V* get(K k) const {
+  explicit UndoTab(const std::uint32_t* ep) : ep_(ep) {}   // ep: the owner's message epoch (ISS-522)
+
+ public:
+  [[gnu::always_inline]] const V* get(K k) const {
     const auto it = m_.find(k);
     return it == m_.end() ? nullptr : &it->second;
   }
@@ -83,7 +101,9 @@ class UndoTab {
     fit(0);
     spare_.push_back(m_.extract(it));
   }
+  // frugal: ISS-522  the owner moves its epoch on with every commit / revert: every stamp is then old
   void commit() noexcept { n_ = 0, nohad_ = 0; }
+  void reset_stamps() noexcept { std::fill(stamp_.begin(), stamp_.end(), 0u); }
   void revert() noexcept {
     for (std::size_t i = 0; i < n_; ++i)   // keys absent at the start: out (nodes kept)
       if (!rec_[i].had)
@@ -103,12 +123,13 @@ class UndoTab {
     }
     commit();
   }
-  void clear() { m_.clear(), spare_.clear(), rec_.clear(), commit(); }
+  void clear() { m_.clear(), spare_.clear(), rec_.clear(), stamp_.clear(), n_ = 0, nohad_ = 0; }
   template <class F>
   void each(F&& f) const {
     for (const auto& [k, v] : m_) f(k, v);
   }
   std::size_t size() const { return m_.size(); }
+  std::size_t records() const { return n_; }   // test access: the message's records
 
  private:
   struct Rec {
@@ -120,15 +141,19 @@ class UndoTab {
   std::vector<Rec> rec_;   // [0, n_): the message's records; the rest kept
   std::size_t n_ = 0, nohad_ = 0;
   std::vector<typename Map::node_type> spare_;
+  std::vector<std::uint32_t> stamp_;   // frugal: ISS-522  by key slot: the epoch of its record
+  const std::uint32_t* ep_;            // the owner's current epoch (0 is never current)
   void log(K k, const V* cur) {
-    for (std::size_t i = 0; i < n_; ++i)
-      if (rec_[i].k == k) return;
+    const std::uint32_t s = static_cast<std::uint32_t>(k) & kSeqMask;
+    if (s < stamp_.size() && stamp_[s] == *ep_) return;
+    if (s >= stamp_.size()) stamp_.resize(s + 1, 0u);
     if (n_ == rec_.size()) rec_.emplace_back();
     Rec& r = rec_[n_];
     r.k = k, r.had = cur != nullptr;
     if (cur) r.old = *cur;
     ++n_;
     if (!cur) ++nohad_;
+    stamp_[s] = *ep_;
   }
   void fit(std::size_t extra) {
     const std::size_t n = m_.size() + extra + n_;
@@ -145,15 +170,17 @@ class UndoTab {
 template <class V>
 class UndoVec {
  public:
-  explicit UndoVec(std::uint32_t tag = 0) : tag_(tag) {}
+  // ep: the owner's message epoch (ISS-522)
+  explicit UndoVec(const std::uint32_t* ep, std::uint32_t tag = 0) : ep_(ep), tag_(tag) {}
   const V* get(std::uint32_t k) const {
     const std::uint32_t i = k & kSeqMask;
     return i < has_.size() && has_[i] ? &v_[i] : nullptr;
   }
   void put(std::uint32_t k, const V& v) {
     const std::uint32_t i = k & kSeqMask;
-    if (i >= has_.size()) {   // has_ is the bound: a failed resize of either leaves it as it was
+    if (i >= has_.size()) {   // has_ is the bound: a failed resize of any leaves it as it was
       if (v_.size() < i + 1) v_.resize(i + 1);
+      if (stamp_.size() < i + 1) stamp_.resize(i + 1, 0u);
       has_.resize(i + 1, 0);
     }
     log(i);
@@ -169,6 +196,7 @@ class UndoVec {
   std::uint32_t push(const V& v) {   // a memo slot (a new id): not logged
     const std::size_t i = has_.size();
     if (v_.size() < i + 1) v_.resize(i + 1);
+    if (stamp_.size() < i + 1) stamp_.resize(i + 1, 0u);
     v_[i] = v;
     has_.push_back(1);
     ++live_;
@@ -185,7 +213,9 @@ class UndoVec {
     if (has_[i]) --live_;
     v_[i] = V{}, has_[i] = 0;
   }
+  // frugal: ISS-522  the owner moves its epoch on with every commit / revert: every stamp is then old
   void commit() noexcept { n_ = 0; }
+  void reset_stamps() noexcept { std::fill(stamp_.begin(), stamp_.end(), 0u); }
   void revert() noexcept {
     for (std::size_t j = 0; j < n_; ++j) {
       const Rec& r = rec_[j];
@@ -193,9 +223,10 @@ class UndoVec {
       if (!has_[r.i] && r.had) ++live_;
       v_[r.i] = r.old, has_[r.i] = r.had;
     }
-    n_ = 0;
+    commit();
   }
-  void clear() { v_.clear(), has_.clear(), rec_.clear(), n_ = 0, live_ = 0; }
+  void clear() { v_.clear(), has_.clear(), rec_.clear(), stamp_.clear(), n_ = 0, live_ = 0; }
+  std::size_t records() const { return n_; }   // test access: the message's records
   template <class F>
   void each(F&& f) const {
     for (std::uint32_t i = 0; i < has_.size(); ++i)
@@ -213,14 +244,16 @@ class UndoVec {
   std::vector<V> v_;
   std::vector<std::uint8_t> has_;
   std::vector<Rec> rec_;
+  std::vector<std::uint32_t> stamp_;   // frugal: ISS-522  by slot: the epoch of its record (as long as has_)
+  const std::uint32_t* ep_;            // the owner's current epoch (0 is never current)
   std::size_t n_ = 0, live_ = 0;
   std::uint32_t tag_;
   void log(std::uint32_t i) {
-    for (std::size_t j = 0; j < n_; ++j)
-      if (rec_[j].i == i) return;
+    if (stamp_[i] == *ep_) return;
     if (n_ == rec_.size()) rec_.emplace_back();
     rec_[n_] = {i, has_[i], v_[i]};
     ++n_;
+    stamp_[i] = *ep_;
   }
 };
 
@@ -232,6 +265,9 @@ struct AdtStateTest;   // test access (session_test.cpp)
 // frugal: ISS-501
 class AdtState {
  public:
+  AdtState() = default;
+  AdtState(const AdtState&) = delete;   // its tables point to its epoch
+  AdtState& operator=(const AdtState&) = delete;
   using Counts = SessionReport::V2b;
   struct Name;
   struct Link {
@@ -241,6 +277,7 @@ class AdtState {
   struct Name {
     std::string text;
     Link link;
+    std::uint32_t ep = 0;   // frugal: ISS-522  the epoch of its link record (set_link)
   };
   struct Bed3 {
     std::string key, hospital, unit, id;   // key: the compared text (its hash finds the bed; compared on every lookup)
@@ -252,6 +289,7 @@ class AdtState {
     std::uint32_t n_open = 0;    // a patient: its open placements, and the xor of their visit ids (the one when n_open == 1)
     AdtId xo{};
     K128 ident;   // the identity: the hash of the entity's first ID (none for a placeholder visit)
+    std::uint32_t names = 0;   // frugal: ISS-522  its name count (a merge moves the smaller list where no placement holds the slot)
   };
   struct Entry {   // a placement: one visit, one bed
     AdtId patient{}, account{}, bed{};
@@ -296,6 +334,9 @@ class AdtState {
   std::span<const Row> observe(const Obs& o, Counts& c, bool displace = true);
   std::span<const Row> end(const Obs& o, Counts& c);
   void reindex(std::string_view patient);
+  // frugal: ISS-529  after an A17's pairs (observed without displacement) and their reindex: a placement still in a bed the swap
+  // took, whose patient is not one of `swapped`, ends (change 4, displaced)
+  std::span<const Row> swap_end(std::span<const std::string> swapped, Counts& c);
 
   // frugal: ISS-503  merges (REQ-080): prior -> survivor
   std::span<const Row> merge_patient(std::string_view prior, std::string_view survivor, Counts& c);
@@ -329,7 +370,10 @@ class AdtState {
   void roll_back() noexcept;
   void clear();   // reset_adt_state
   std::size_t patients() const { return place_.size(); }   // open placements
+  // frugal: ISS-531  alias names: names that are not their entity's surviving name (one per merge of two entities; groups are never
+  // swept)
   std::size_t aliases() const { return st_.aliases; }
+  std::size_t beds() const { return beds_.size(); }   // frugal: ISS-524  beds known (the sweep drops the unplaced ones)
   std::size_t bed_cache_size() const { return bmemo_.size(); }
 
  private:
@@ -338,6 +382,7 @@ class AdtState {
     std::uint64_t placeholders = 0, rekeys = 0, merges = 0, visit_merges = 0, repatient = 0, aliases = 0, shortcut = 0;
     std::uint64_t account_merges = 0, account_moves = 0;
     std::uint64_t sweeps = 0, swept = 0, sweep_ns_max = 0;   // frugal: ISS-515  sweeps, entries dropped, the longest sweep
+    std::uint64_t relinks = 0, beds_swept = 0;   // frugal: ISS-522  names a merge relinked; frugal: ISS-524  beds the sweep dropped
   };
   struct BedMemo {
     std::string input;
@@ -347,12 +392,15 @@ class AdtState {
   KMap<Name> names_;      // name hash -> name (patient, visit, account, raw location kinds)
   KMap<Bed3> beds_;       // compared bed text hash -> bed (memo)
   KMap<BedMemo> bmemo_;   // recipe input + separators hash -> bed (memo, F1)
-  std::array<UndoVec<Key>, 4> keys_{UndoVec<Key>(0), UndoVec<Key>(1u << 30), UndoVec<Key>(2u << 30), UndoVec<Key>(3u << 30)};
-  UndoTab<Entry, AdtId, std::hash<AdtId>> place_;   // visit id -> placement (open placements only; X9)
+  Epoch lep_;   // frugal: ISS-522  the message epoch: Name::ep and the tables' stamps (the tables point to it: no copy)
+  std::array<UndoVec<Key>, 4> keys_{UndoVec<Key>(&lep_.cur, 0), UndoVec<Key>(&lep_.cur, 1u << 30), UndoVec<Key>(&lep_.cur, 2u << 30),
+                                    UndoVec<Key>(&lep_.cur, 3u << 30)};
+  UndoTab<Entry, AdtId, std::hash<AdtId>> place_{&lep_.cur};   // visit id -> placement (open placements only; X9)
   std::array<std::vector<std::uint32_t>, 4> free_;  // freed slots per kind, reused by the next new id
-  UndoVec<AdtId> occ_;               // bed id -> visit id
+  UndoVec<AdtId> occ_{&lep_.cur};    // bed id -> visit id
   std::vector<AdtId> ph_;            // patient slot -> its placeholder visit id (memo)
   std::uint32_t nbeds_ = 0;
+  std::vector<AdtId> bfree_;         // frugal: ISS-524  bed ids the sweep freed, reused by the next new bed
   bool shortcut_ = adt_shortcut_default;
   struct LinkRec {   // the first old link of a name a merge edits
     Name* n;
@@ -360,6 +408,20 @@ class AdtState {
   };
   std::vector<LinkRec> lrec_;
   std::size_t nl_ = 0;
+  std::uint32_t next_epoch() noexcept {
+    if (lep_.next()) [[unlikely]] reset_stamps();
+    return lep_.cur;
+  }
+  [[gnu::cold, gnu::noinline]] void reset_stamps() noexcept;
+  [[gnu::noinline]] void hold(AdtId bk, AdtId vk);
+  // frugal: ISS-511  a late message of the same source: older than the placement
+  static bool older(const Obs& o, const Entry& e) { return e.source == o.source && o.time && e.time && *o.time < *e.time; }
+  // frugal: ISS-529  an A17 pair's bed whose occupant was not displaced: (bed, the occupant's visit), checked by swap_end
+  std::vector<std::pair<AdtId, AdtId>> held_;
+  // frugal: ISS-523  probes past a name's (or bed's) hash slot: an honest chain has length 1 (a 128-bit collision); the bound grows
+  // with log2 of the table, so a crafted chain costs O(log n) per lookup. Past it the message fails (AdtChainLimit, rolled back).
+  static std::size_t probe_bound(std::size_t n) { return 1 + static_cast<std::size_t>(std::bit_width(n)); }
+  [[noreturn]] static void chain_limit();
   Stats st_, st_mark_;
   std::uint64_t collisions_ = 0;
   std::vector<Row> rows_;
@@ -370,13 +432,16 @@ class AdtState {
   // open placement holds; the raw names placements point to)
   SweepMode sweep_ = adt_sweep_default;
   std::size_t sweep_at_ = sweep_start();
+  std::size_t bsweep_at_ = sweep_start();   // frugal: ISS-524  the bed table + bed cache size that starts the next sweep
   std::array<std::vector<std::uint8_t>, 4> pin_;
+  std::vector<std::uint8_t> bpin_;   // frugal: ISS-524  by bed id: a placement or the bed index holds it
   std::vector<const Name*> rawpin_;
   std::size_t sweep_start() const {
     return sweep_ == SweepMode::off ? SIZE_MAX : sweep_ == SweepMode::always ? 0 : 1;
   }
-  void sweep();
+  void sweep(bool names = true, bool beds = true);
   void sweep_pass();
+  void sweep_beds();
   void free_slot(AdtId k);
 
   const Key* kget(AdtId k) const { return keys_[k >> 30].get(k); }
@@ -393,6 +458,10 @@ class AdtState {
   std::string_view cur_text(AdtId k) const;
   std::string_view visit_text(AdtId vk, const Entry& e) const { return e.placeholder ? std::string_view() : cur_text(vk); }
   AdtId placeholder_of(AdtId pk);
+  AdtId ph_peek(AdtId pk) const {   // frugal: ISS-533  the placeholder memo, none when not made yet (no allocation)
+    const std::uint32_t i = pk & kSeqMask;
+    return i < ph_.size() ? ph_[i] : AdtId{};
+  }
   const Bed3* bed_lookup(const BedView& v);
   std::string_view vid(AdtId vk, const Entry& e) const { return visit_text(vk, e); }   // emitted visit_id: the visit's surviving id
   std::string_view visit_id(const Obs& o) const { return visit_id(o.visit, o.account); }
@@ -408,9 +477,15 @@ class AdtState {
   void unindex(AdtId bk, AdtId vk);
   void displace(AdtId bk, AdtId vk, Counts& c);
   void end_row(AdtId vk, const Entry& e, Change ch, bool no_pid);
-  void remap(AdtId from, AdtId to, const Name* survivor);
+  AdtId remap(AdtId from, AdtId to, const Name* survivor, bool either = false);
   void set_cur(AdtId k, const Name* n);
   void visits_of(AdtId pk);
+  void renamed_rows(AdtId pk, const Name* old);
+};
+
+// frugal: ISS-523  a name or bed hash chain past AdtState's probe bound (crafted collisions): the message fails and is rolled back
+struct AdtChainLimit : std::length_error {
+  using std::length_error::length_error;
 };
 
 }  // namespace hl7core::detail

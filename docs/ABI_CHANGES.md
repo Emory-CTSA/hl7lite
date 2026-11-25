@@ -72,6 +72,14 @@ from ABI 9 on.
   `prior_bed_raw` null (ISS-509); a placeholder re-keyed or a D15 rename writes a merge row (ISS-510); a displacing observation older
   than the occupant's placement from the same source is stale (ISS-511); an A03/A11 for a visit with no placement ends the
   patient's placement in the PV1-3 bed (ISS-512); a PID id and an OBX id of one bed message are one placement (ISS-513).
+- Added inside ABI 9 (not released; additive, `abi_surface.txt` gains one line; ISS-532, review 2026-11-24 F-I11):
+  `hl7c_parse_plan_extractor_reset_adt_state(e)` clears a site extractor's ADT state as `hl7c_session_reset_adt_state` does
+  (`HL7C_E_ARG`: NULL or a plan extractor); Python `ParsePlanExtractor.reset_adt_state()`.
+- Rows and gauges, same step (phase E final review, ISS-525..531): `adt_state.aliases` is the number of alias names (names that are
+  not their entity's surviving name; was the number of name relinks); an A03/A11 with a visit ID ends that visit whatever its PID-3;
+  an account merge aliases the PID-18 visit names only when PID-18 is a visit ID source; a patient merge that changes the
+  survivor's surviving name writes a merge row per survivor stay; an A17 that leaves a bed's occupant out of the bed index ends it
+  (change 4, `displaced`).
 
 ## ABI 8 (frozen; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432, REQ-076, DES-058; plan `.frugal/plans/abi8-nanobind.md`)
 The C ABI breaks once, here. Snapshot `eval/tests/core/abi_surface.txt` regenerated once with `--allow-breaking`; SOVERSION 8 follows

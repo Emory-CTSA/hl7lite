@@ -322,21 +322,26 @@ null kept, validity mask, Q34); `source uint8` (0 ADT message, 1 PID in a bed-ce
 message on every row, like `visit_id_pid18`/`visit_id_pv119`/`patient_id_raw`/`patient_name`; `patient_id` = this row's source
 value, after merges the surviving id, Q9); `visit_id` the stay's visit (the visit ID rule, section 3.2; after merges the surviving
 ID; null for a stay with no visit ID, a placeholder); `change uint8` (0 start, 1 move, 2 end, 3 merge, 4 end inferred);
-`prior_patient_id str?` (merge rows: the identifier the mapping came from); `prior_bed_raw str?` (move and end rows: the bed left);
+`prior_patient_id str?` (merge rows: the identifier the mapping came from; a stay of the survivor whose surviving ID a merge
+changed: the ID its earlier rows carried, ISS-526); `prior_bed_raw str?` (move and end rows: the bed left);
 `start_time_ns ts?` (closing rows, change 2 and 4: the `time_ns` of the start or move row that opened the stay, ISS-508; null on
 other rows); `prior_visit_id str?` (merge rows that rename a visit: the `visit_id` the stay's earlier rows carried, null for a
 placeholder; visit-merge rows name the merged visit, ISS-510; null on other rows).
 The Session keeps an ADT state across messages (one Session per ordered stream; `take()`, `reset_stream()` and `reset_report()`
 keep it, `reset_adt_state()` clears it): the open placements, one visit in one bed (ISS-502). An observation whose bed equals the
 current one adds no row (`visit_to_bed.unchanged`; also an observation without a bed: unknown is not a change); another bed is a
-`start` or `move` row; A03/A11 end the stay (`end`, the bed of PV1-3, else the stored one); an A03/A11 whose visit has no
-placement ends the patient's placement in its PV1-3 bed (`visit_to_bed.end_by_bed`, ISS-512); planned events (A05, A14-A16 and
-their cancels) change nothing. An end no message states is change 4 (ISS-508): another visit in an occupied bed ends the
-occupant's stay (with the stored bed and no PID text of the message, `visit_to_bed.displaced`; a unit-only bed also counts
-`visit_to_bed.unit_displaced`), and so does a visit seen under another patient. A bed message's OBX-code id next to its PID id is
-one placement under two names (both on the row, `pid_conflict`, ISS-513). An observation older than the stored one from the
-same source changes nothing, and so does a displacing observation older than the occupant's placement from the same source
-(`visit_to_bed.stale`, ISS-511). Merges (ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3
+`start` or `move` row; A03/A11 end the stay (`end`, the bed of PV1-3, else the stored one; with a visit ID, that visit's stay
+whatever PID-3 says, ISS-525); an A03/A11 whose visit has no placement ends the patient's placement in its PV1-3 bed
+(`visit_to_bed.end_by_bed`, ISS-512); planned events (A05, A14-A16 and their cancels) change nothing. An end no message states is
+change 4 (ISS-508): another visit in an occupied bed ends the occupant's stay (with the stored bed and no PID text of the message,
+`visit_to_bed.displaced`; a unit-only bed also counts `visit_to_bed.unit_displaced`), and so does a visit seen under another
+patient, and an A17 that leaves a bed's earlier occupant out of the swap (one pair, or a pair naming another bed; `displaced`,
+ISS-529). A bed message with a PID-3 id makes one placement under that id: its OBX-code patient id is then ignored for the
+placement (it is not made a name of the patient: no ids are merged without an MRG), both ids stay on the row and differing ids
+count `pid_conflict` (ISS-513, ISS-530); a message with only the OBX-code id is an observation of that id. An observation older
+than the stored one from the same source changes nothing, and so does a displacing observation older than the occupant's
+placement, or one naming the occupant's visit under another patient, from the same source (`visit_to_bed.stale`, ISS-511,
+ISS-527). Merges (ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3
 to PID-18, A42/A50 MRG-5 to PV1-19, A44 moves the account's stay from patient MRG-1 to PID-3; a stay of the prior id becomes the
 survivor's (`merge` row), and later rows carry the surviving ids. A survivor with a stay of its own keeps its bed: the prior's
 stay ends first (a change 4 row with the IDs its start row carried, its own bed), then the merge row (`prior_bed_raw` null),
@@ -350,8 +355,10 @@ rule, on `event_code`: a start row with event A13 for a visit whose latest row i
 closing row's end); a move row with event A12 restores the bed of the earlier row. Revisit with real A13 counts. Join key:
 `visit_id` follows `options.visit_id_sources` (null for a stay with no visit ID); after a merge, join a row's earlier IDs
 through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier rows carried). `visit_to_bed.obs` counts the
-observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.patients` and `adt_state.aliases`
-are gauges of the state after the last message.
+observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.patients` (the open placements) and
+`adt_state.aliases` (the alias names: names that are not their patient's, visit's or account's surviving name, one per merge of
+two entities; ISS-531) are gauges of the state after the last message. A `ParsePlanExtractor` opened on a site keeps its own ADT
+state: `reset_adt_state()` clears it, `reset_stream()` keeps it (ISS-532).
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID
 segment, empty or `""` PID-3, unresolved recipe, OBX codes without an mrn) is not stored and is counted

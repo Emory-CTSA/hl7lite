@@ -21,7 +21,7 @@ synth_visits vitals bbb8afae5faf9423 adt_event 0 9463608b19f992c2
 synth_visits vitals bbb8afae5faf9423 counters 52 32456c5a7e7a570b
 synth_visits adt c3a79eeeaef70227 visit_to_bed 209 21167bd99930be19
 synth_visits adt c3a79eeeaef70227 adt_event 10000 a011cf0302af23d0
-synth_visits adt c3a79eeeaef70227 counters 0 65738e675baac7e2
+synth_visits adt c3a79eeeaef70227 counters 0 fb271fa12e99d5fe
 synth_visits mixed 84117f43db83e8ef visit_to_bed 726 6ca4dd1528e58314
 synth_visits mixed 84117f43db83e8ef adt_event 2457 301f49ed6acdf843
 synth_visits mixed 84117f43db83e8ef counters 0 ca588ecbe17926c4

@@ -1492,6 +1492,16 @@ struct hl7core::detail::AdtStateTest {
     AdtState::Name& n = st.names_.emplace(key_of(kind, at), AdtState::Name{string(text), {}}).first->second;
     n.link.key = (static_cast<AdtId>(kind) << 30) | st.new_slot(kind, AdtState::Key{&n, &n, 0, {}, key_of(kind, text)});
   }
+  // frugal: ISS-523  `n` entities ("X0", "X1", ...) in the n table slots from the hash of `at` on (a crafted collision chain)
+  static void plant_chain(AdtState& st, KeyKind kind, std::string_view at, int n) {
+    K128 h = key_of(kind, at);
+    for (int i = 0; i < n; ++i, ++h.lo) {
+      const string text = "X" + std::to_string(i);
+      AdtState::Name& nm = st.names_.emplace(h, AdtState::Name{text, {}}).first->second;
+      nm.link.key = (static_cast<AdtId>(kind) << 30) | st.new_slot(kind, AdtState::Key{&nm, &nm, 0, {}, key_of(kind, text), 1});
+    }
+  }
+  static std::size_t bound(const AdtState& st) { return AdtState::probe_bound(st.names_.size()); }
   static const AdtState::Name* name_at(const AdtState& st, KeyKind kind, std::string_view at) {
     const auto it = st.names_.find(key_of(kind, at));
     return it == st.names_.end() ? nullptr : &it->second;
@@ -1950,6 +1960,19 @@ string v2b_run(const std::shared_ptr<const Site>& site, const std::vector<string
   for (const std::uint64_t v : {p.obs, p.rows, p.unchanged, p.stale, p.displaced, p.merge_conflict}) s += " " + std::to_string(v);
   return s;
 }
+// ISS-525: message lists whose rows depended on sweep timing (review F-I2, F-I3); also run by the [adt_corpus] sweep-mode test
+std::vector<std::vector<string>> sweep_timing_cases() {
+  return {
+      // F-I2: P1 seen and discharged (a single entity the sweep drops), visit V open under P2, an A03 with PID-3 P1 and visit V
+      {adt_mrg("A01", "P1", "", "", kBedX, "V0", "01"), adt_mrg("A03", "P1", "", "", kBedX, "V0", "02"),
+       adt_mrg("A01", "P2", "", "", kBedY, "V", "03"), adt_mrg("A01", "P3", "", "", kBedZ, "V3", "04"),
+       adt_mrg("A03", "P1", "", "", kBedY, "V", "05")},
+      // F-I3: visit ACC1 (from PID-18) discharged and dropped; account merge ACC1 -> ACC2; the patient back as ACC2; a late ACC1
+      {adt_mrg("A01", "P1", "ACC1", "", kBedX, "", "01"), adt_mrg("A03", "P1", "ACC1", "", kBedX, "", "02"),
+       adt_mrg("A01", "P9", "ACC9", "", kBedZ, "", "03"), adt_mrg("A41", "P1", "ACC2", "P1^^^^MR||ACC1", "", "", "04"),
+       adt_mrg("A01", "P1", "ACC2", "", kBedY, "", "05"), adt_mrg("A08", "P1", "ACC1", "", kBedY, "", "06")},
+  };
+}
 }  // namespace
 
 // ISS-505: the rows and counters are the same with and without the shortcut (merges, repeats, visit changes, displacement)
@@ -1992,6 +2015,11 @@ TEST_CASE("adt state: corpus rows are the same with and without the no-change sh
 // frugal: verifies ISS-515
 TEST_CASE("adt state: corpus rows are the same with no sweep, the sweep and a sweep before every message", "[.][adt_corpus][iss515]") {
   const auto site = emory();
+  for (const auto& msgs : sweep_timing_cases()) {   // frugal: verifies ISS-525
+    const string off = v2b_run(site, msgs, true, SweepMode::off);
+    CHECK(v2b_run(site, msgs, true, SweepMode::doubled) == off);
+    CHECK(v2b_run(site, msgs, true, SweepMode::always) == off);
+  }
   std::size_t n = 0;
   for (const char* set : {"synth", "synth_stays", "synth_visits"})
     for (const char* corpus : {"vitals", "adt", "mixed"}) {
@@ -4718,11 +4746,16 @@ TEST_CASE("visit_to_bed: a displacing message older than the occupant's placemen
     CHECK(rb.report().visit_to_bed.stale == 0);
     CHECK(rb.report().visit_to_bed.displaced == 1);
   }
-  SECTION("an older message naming the occupant's own visit under another patient is no displacement: the visit changes patient") {
+  // frugal: verifies ISS-527  F-I5: the end of a visit seen under another patient has the same-source time test: an older message
+  // ends nothing (it would end the stay before it began); a newer one ends it (change 4) and starts the new patient's
+  SECTION("an older message naming the occupant's own visit under another patient is stale; a newer one changes the visit's patient") {
     Session rb(emory());
     rb.add(adt_mrg("A01", "P1", "", "", kBedX, "V1", "10"));
-    CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V1", "09")) == 2);   // the visit seen under another patient (change 4)
-    CHECK(rb.report().visit_to_bed.stale == 0);
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V1", "09")) == 0);
+    CHECK(rb.report().visit_to_bed.stale == 1);
+    CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V1", "11")) == 2);   // the visit seen under another patient (change 4)
+    CHECK(u8(rb.outputs().visit_to_bed, "change", 1) == 4);
+    CHECK(rb.report().visit_to_bed.stale == 1);
   }
   SECTION("a replayed stream (older times, other patients) stays stale message after message") {
     Session rb(emory());
@@ -4825,6 +4858,7 @@ struct Replay {
   std::map<string, Stay> open;
   std::array<std::uint64_t, 5> by_change{};
   std::uint64_t bad = 0, bad_start_time = 0, backwards = 0, null_start = 0;
+  std::uint64_t implicit = 0;   // frugal: ISS-526  a move or closing row whose patient_id is not the stay's (a rename with no merge row)
   string first_bad;
   void fail(std::uint64_t& n, const string& what) {
     ++n;
@@ -4860,14 +4894,19 @@ struct Replay {
       open[key] = {r.patient, r.time, r.source};
     } else if (r.change == 1) {
       const auto it = open.find(key);
-      if (it == open.end()) fail(bad, "move of a stay not open " + key);
-      else it->second = {r.patient, r.time, r.source};
+      if (it == open.end()) {
+        fail(bad, "move of a stay not open " + key);
+      } else {
+        if (it->second.patient != r.patient) fail(implicit, "implicit rename " + it->second.patient + " -> " + r.patient);
+        it->second = {r.patient, r.time, r.source};
+      }
     } else if (r.change == 2 || r.change == 4) {
       const auto it = open.find(key);
       if (it == open.end()) {
         fail(bad, "closing row of a stay not open " + key);
         return;
       }
+      if (it->second.patient != r.patient) fail(implicit, "implicit rename " + it->second.patient + " -> " + r.patient);
       if (!r.start) ++null_start;
       if (r.start != it->second.t) fail(bad_start_time, "start_time_ns is not the opening row's time_ns " + key);
       if (r.source == it->second.source && r.time && it->second.t && *r.time < *it->second.t) fail(backwards, "ends before it starts " + key);
@@ -4920,9 +4959,10 @@ TEST_CASE("visit_to_bed: replaying the rows gives the state's open placements on
       WARN(set << " " << c << ": rows " << q.rows << " by change " << b[0] << " " << b[1] << " " << b[2] << " " << b[3] << " " << b[4]
                << " | displaced " << q.displaced << " unit_displaced " << q.unit_displaced << " merge_conflict " << q.merge_conflict
                << " stale " << q.stale << " end_by_bed " << q.end_by_bed << " pid_conflict " << q.pid_conflict << " null_time "
-               << q.null_time << " | closing rows with null start " << rp.null_start << " | open " << rp.open.size() << " | "
-               << rp.first_bad);
+               << q.null_time << " | closing rows with null start " << rp.null_start << " | implicit renames " << rp.implicit
+               << " | open " << rp.open.size() << " | " << rp.first_bad);
       CHECK(rp.bad == 0);
+      CHECK(rp.implicit == 0);   // frugal: verifies ISS-526
       CHECK(rp.bad_start_time == 0);
       CHECK(rp.backwards == 0);
       CHECK(rp.null_start == 0);
@@ -4956,4 +4996,267 @@ TEST_CASE("visit_to_bed: the replay reports a stay whose closing row is missing"
     for (const V2bRow& r : cut) part.row(r);
     CHECK(part.left() != want);
   }
+}
+
+namespace {
+// the replay of a Session's rows so far: no bad row, no implicit rename, the open stays equal the state's open placements
+void replay_check(const Session& rb) {
+  Replay rp;
+  for (const V2bRow& r : v2b_of(rb.outputs().visit_to_bed)) rp.row(r);
+  INFO(rp.first_bad);
+  CHECK(rp.bad + rp.bad_start_time + rp.backwards == 0);
+  CHECK(rp.implicit == 0);
+  CHECK(rp.left() == AdtStateTest::open_keys(detail::adt_state_of(rb)));
+}
+}  // namespace
+
+// ISS-525 (review F-I2, F-I3): an A03 naming a visit ends it whatever its PID-3 (a dropped PID-3 no longer keeps the stay open); an
+// account merge always aliases the PID-18 visit names: the rows and counters are the same with no sweep and a sweep before every message
+// frugal: verifies ISS-525
+TEST_CASE("visit_to_bed: an A03 by visit ID and the D15 visit alias do not depend on sweep timing", "[bed_rows][iss525]") {
+  const auto site = emory();
+  const auto cases = sweep_timing_cases();
+  for (const auto& msgs : cases) {
+    const string off = v2b_run(site, msgs, true, SweepMode::off);
+    CHECK(v2b_run(site, msgs, true, SweepMode::always) == off);
+    CHECK(v2b_run(site, msgs, false, SweepMode::always) == off);
+  }
+  const SweepHook sw(SweepMode::always);
+  Session a(site);
+  for (std::size_t i = 0; i + 1 < cases[0].size(); ++i) a.add(cases[0][i]);
+  CHECK(v2b_rows(a, cases[0].back()) == 1);   // V ends (P2's stay), though P1 was dropped
+  CHECK(u8(a.outputs().visit_to_bed, "change", 4) == 2);
+  CHECK(str(a.outputs().visit_to_bed, "patient_id", 4) == "P2");
+  Session b(site);
+  for (std::size_t i = 0; i + 1 < cases[1].size(); ++i) b.add(cases[1][i]);
+  CHECK(v2b_rows(b, cases[1].back()) == 0);   // ACC1 is an alias of ACC2, which is placed in that bed: unchanged
+  CHECK(b.report().visit_to_bed.unchanged >= 1);
+}
+
+// ISS-526 (review F-I4): a merge that changes the survivor's surviving name writes a merge row for each of its stays, naming the old one
+// frugal: verifies ISS-526
+TEST_CASE("visit_to_bed: a patient merge that renames the survivor writes its stays' merge rows", "[bed_rows][iss526][iss514]") {
+  Session rb(emory());
+  rb.add(adt_mrg("A01", "Y", "", "", kBedX, "V1", "01"));
+  rb.add(adt_mrg("A01", "Y", "", "", kBedY, "V2", "02"));
+  CHECK(v2b_rows(rb, adt_mrg("A40", "Y", "", "X^^^^MR", "", "", "03")) == 0);   // X joins Y; Y stays the surviving name
+  CHECK(v2b_rows(rb, adt_mrg("A40", "X", "", "Z^^^^MR", "", "", "04")) == 2);   // the surviving name becomes X: both stays
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  for (const std::size_t r : {2u, 3u}) {
+    INFO("row " << r);
+    CHECK(u8(p, "change", r) == 3);
+    CHECK(str(p, "patient_id", r) == "X");
+    CHECK(str(p, "prior_patient_id", r) == "Y");
+  }
+  CHECK(str(p, "visit_id", 2) == "V1");   // ISS-528: in visit ID order
+  CHECK(str(p, "visit_id", 3) == "V2");
+  CHECK(v2b_rows(rb, adt_mrg("A40", "Y", "", "X^^^^MR", "", "", "05")) == 2);   // back to Y (k0 == k1): prior_patient_id X
+  CHECK(str(p, "prior_patient_id", 4) == "X");
+  CHECK(v2b_rows(rb, adt_mrg("A03", "Z", "", "", kBedX, "V1", "06")) == 1);
+  CHECK(str(p, "patient_id", 6) == "Y");
+  // the conflict path: W placed, merged into the group (surviving name Z): W's stay ends, the group's stays are renamed
+  rb.add(adt_mrg("A01", "W", "", "", kBedZ, "V3", "07"));
+  CHECK(v2b_rows(rb, adt_mrg("A40", "Z", "", "W^^^^MR", "", "", "08")) == 3);   // W's end, its merge row, V2's rename
+  CHECK(str(p, "prior_patient_id", 9) == "W");
+  CHECK(str(p, "prior_patient_id", 10) == "Y");
+  CHECK(str(p, "patient_id", 10) == "Z");
+  replay_check(rb);
+}
+
+// ISS-527 (review F-I9): a late message of the same source with a real visit ID for a patient under its placeholder does not re-key it
+// frugal: verifies ISS-527
+TEST_CASE("visit_to_bed: a late message does not re-key a placeholder stay before the stale test", "[bed_rows][iss527]") {
+  Session rb(emory());
+  rb.add(adt_msg("A01", "P1", kBedX, "10"));   // a placeholder stay
+  const string before = AdtStateTest::dump(detail::adt_state_of(rb));
+  CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V1", "09")) == 0);
+  CHECK(rb.report().visit_to_bed.stale == 1);
+  CHECK(AdtStateTest::dump(detail::adt_state_of(rb)) == before);
+  CHECK(v2b_rows(rb, adt_mrg("A08", "P1", "", "", kBedX, "V1", "09")) == 1);   // the same bed: the re-key is no move (merge row)
+  CHECK(u8(rb.outputs().visit_to_bed, "change", 1) == 3);
+  CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V1", "11")) == 1);   // newer: a move
+  replay_check(rb);
+}
+
+// ISS-528 (review F-I6): a patient's stays are in visit ID order, not hash-map order: the same input after a rolled-back message gives
+// the same rows
+// frugal: verifies ISS-528
+TEST_CASE("visit_to_bed: merge rows of a patient with three stays are in visit ID order, also after a rollback", "[bed_rows][iss528]") {
+  const string kBedW = "EUH-4TN-T437";
+  const std::vector<string> prefix = {adt_mrg("A01", "P1", "", "", kBedX, "V3", "01"), adt_mrg("A01", "P1", "", "", kBedY, "V1", "02"),
+                                      adt_mrg("A01", "P1", "", "", kBedZ, "V2", "03"), adt_mrg("A01", "P2", "", "", kBedW, "V9", "04")};
+  const string fails = adt_mrg("A03", "P2", "", "", kBedW, "V9", "05");   // erases a placement node (reinserted by the rollback)
+  const std::vector<string> rest = {adt_mrg("A01", "P2", "", "", kBedW, "V8", "06"), adt_mrg("A40", "P5", "", "P1^^^^MR", "", "", "07"),
+                                    adt_mrg("A40", "P2", "", "P5^^^^MR", "", "", "08")};
+  Session ref(emory());
+  for (const auto* l : {&prefix, &rest})
+    for (const string& m : *l) ref.add(m);
+  const string want = canon_of(ref.outputs());
+  const RecordBatch& p = ref.outputs().visit_to_bed;
+  REQUIRE(p.rows() == 15);   // 4 starts; V9's end and V8's start; 3 merge rows; 3 ends and 3 merge rows (conflict)
+  for (const std::size_t r : {6u, 7u, 8u}) CHECK(str(p, "visit_id", r) == string("V") + std::to_string(r - 5));   // the A40 P1 -> P5
+  for (const std::size_t r : {9u, 11u, 13u}) CHECK(str(p, "visit_id", r) == string("V") + std::to_string((r - 7) / 2));   // the conflict
+  std::size_t thrown = 0;
+  for (std::int64_t k = 0;; ++k) {
+    Session s(emory());
+    for (const string& m : prefix) s.add(m);
+    bool threw = false;
+    test_fail_alloc_after(k);
+    try {
+      s.add(fails);
+    } catch (const std::bad_alloc&) {
+      threw = true;
+    }
+    const std::int64_t left = test_fail_alloc_left();
+    test_fail_alloc_after(-1);
+    if (left >= 0) break;
+    if (!threw) continue;
+    ++thrown;
+    INFO("failed allocation " << k);
+    for (const string& m : rest) s.add(m);
+    CHECK(canon_of(s.outputs()) == want);
+  }
+  CHECK(thrown > 0);
+}
+
+// ISS-529 (review F-I7): an A17 with one pair into an occupied bed ends the occupant's stay (change 4): one open placement per bed
+// frugal: verifies ISS-529
+TEST_CASE("visit_to_bed: an A17 with one pair ends the occupant it leaves out of the bed index", "[bed_rows][iss529]") {
+  Session rb(emory());
+  rb.add(adt_msg("A01", "MRN7", kBedX, "03"));
+  rb.add(adt_msg("A01", "MRN8", kBedY, "03"));
+  const string a17 = msh("ADT^A17", "2.6", "20240102040000-0500") + "EVN|A17|20240102040000-0500\rPID|1||MRN7^^^^MR\rPV1|1|I|" + kBedY + "\r";
+  CHECK(v2b_rows(rb, a17) == 2);
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  CHECK(u8(p, "change", 2) == 1);
+  CHECK(str(p, "patient_id", 2) == "MRN7");
+  CHECK(u8(p, "change", 3) == 4);
+  CHECK(str(p, "patient_id", 3) == "MRN8");
+  CHECK(str(p, "bed_raw", 3) == kBedY);
+  CHECK(rb.report().visit_to_bed.displaced == 1);
+  CHECK(AdtStateTest::open_keys(detail::adt_state_of(rb)) == std::vector<string>{"ph:MRN7|MRN7"});
+  CHECK(v2b_rows(rb, adt_msg("A01", "MRN9", kBedY, "05")) == 2);   // MRN7 ends; MRN8 was not left open
+  replay_check(rb);
+  // a full swap is unchanged: no extra end
+  Session sw(emory());
+  sw.add(adt_msg("A01", "MRN7", kBedX, "03"));
+  sw.add(adt_msg("A01", "MRN8", kBedY, "03"));
+  CHECK(v2b_rows(sw, a17 + "PID|1||MRN8^^^^MR\rPV1|1|I|" + kBedX + "\r") == 2);
+  CHECK(sw.report().visit_to_bed.displaced == 0);
+  replay_check(sw);
+}
+
+// ISS-522 (review F-S1): undo records are found by a stamp (no scan); a chain of merges moves the entity with fewer names: n chained merges
+// relink n names (the old order moved the growing group: n(n+1)/2)
+// frugal: verifies ISS-522
+TEST_CASE("adt state: chained merges relink a linear number of names; a message of many pairs stores each", "[bed_rows][iss522]") {
+  for (const int n : {200, 400}) {
+    INFO("n " << n);
+    detail::AdtState st;
+    SessionReport::V2b c;
+    for (int i = 0; i < n; ++i) {
+      st.mark();
+      CHECK(st.merge_patient("C" + std::to_string(i), "C" + std::to_string(i + 1), c).empty());
+      st.commit();
+    }
+    CHECK(AdtStateTest::stats(st).relinks == static_cast<std::uint64_t>(n));
+    CHECK(st.aliases() == static_cast<std::size_t>(n));
+    CHECK(st.patient("C0") == "C" + std::to_string(n));
+    CHECK(st.patient("C" + std::to_string(n / 2)) == "C" + std::to_string(n));
+  }
+  string m = msh("ADT^A01", "2.6", "20240102030000-0500") + "EVN|A01|20240102030000-0500\r";
+  for (int i = 0; i < 2000; ++i) m += "PID|1||Q" + std::to_string(i) + "^^^^MR\rPV1|1|I|EUH-4TN-T" + std::to_string(1000 + i) + "\r";
+  Session rb(emory());
+  CHECK(v2b_rows(rb, m) == 2000);
+  CHECK(rb.report().adt_patients == 2000);
+}
+
+// ISS-523 (review F-S2): a crafted chain of ID texts with one hash is probed at most probe_bound() slots: past it the message fails and
+// is rolled back; the next message stores normally. A chain within the bound still works (ISS-501).
+// frugal: verifies ISS-523
+TEST_CASE("adt state: a hash chain past the probe bound fails the message, which is rolled back", "[bed_rows][iss523]") {
+  using detail::KeyKind;
+  const SweepHook manual(SweepMode::off);
+  SessionReport::V2b c;
+  detail::AdtState::Obs o;
+  o.bed = {"X1", "H", "U", "X1", "X1"};
+  {
+    detail::AdtState st;
+    AdtStateTest::plant_chain(st, KeyKind::patient, "P2", 16);
+    REQUIRE(AdtStateTest::bound(st) < 16);
+    const string before = AdtStateTest::dump(st);
+    o.patient = "P2";
+    st.mark();
+    CHECK_THROWS_AS(st.observe(o, c), detail::AdtChainLimit);
+    st.roll_back();
+    CHECK(AdtStateTest::dump(st) == before);
+    o.patient = "P3";
+    st.mark();
+    CHECK(st.observe(o, c).size() == 1);
+    st.commit();
+  }
+  {
+    detail::AdtState st;
+    AdtStateTest::plant_chain(st, KeyKind::patient, "P2", 2);   // within the bound
+    o.patient = "P2";
+    st.mark();
+    CHECK(st.observe(o, c).size() == 1);
+    st.commit();
+    CHECK(AdtStateTest::collisions(st) == 1);
+  }
+  Session rb(emory());   // through a Session: the message throws, nothing is stored, the next one stores
+  AdtStateTest::plant_chain(const_cast<detail::AdtState&>(detail::adt_state_of(rb)), KeyKind::patient, "MRN7", 16);
+  CHECK_THROWS_AS(rb.add(adt_msg("A01", "MRN7", kBedX, "03")), detail::AdtChainLimit);
+  CHECK(rb.outputs().adt_events.rows() == 0);
+  CHECK(rb.report().messages == 0);
+  CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "04")) == 1);
+}
+
+// ISS-524 (review F-S3): a stream of distinct PV1-3 texts with one open placement keeps the bed table and the bed cache bounded (the
+// sweep drops beds no placement holds and reuses their ids); the rows are the same in every sweep mode
+// frugal: verifies ISS-524
+TEST_CASE("adt state: the bed table and bed cache stay bounded on distinct PV1-3 texts; rows equal in every sweep mode",
+          "[bed_rows][iss524]") {
+  std::vector<string> msgs = {adt_msg("A01", "P0", kBedX, "03")};
+  for (int i = 0; i < 10000; ++i) msgs.push_back(adt_msg("A02", "P1", "EUH-4TN-T" + std::to_string(10000 + i), "03"));
+  const auto site = emory();
+  const string off = v2b_run(site, msgs, true, SweepMode::off);
+  CHECK(v2b_run(site, msgs, true, SweepMode::doubled) == off);
+  CHECK(v2b_run(site, msgs, true, SweepMode::always) == off);
+  const SweepHook sw(SweepMode::doubled);
+  Session rb(site);
+  for (const string& m : msgs) rb.add(m);
+  const detail::AdtState& st = detail::adt_state_of(rb);
+  INFO(AdtStateTest::sizes(st));
+  CHECK(st.beds() <= 16);
+  CHECK(st.bed_cache_size() <= 32);
+  CHECK(AdtStateTest::stats(st).beds_swept > 9000);
+  CHECK(st.patients() == 2);
+}
+
+// ISS-533 (review F-P1): a patient's placeholder visit is made only when it becomes the stay's visit
+// frugal: verifies ISS-533
+TEST_CASE("adt state: a placed patient's new visit ID or visit-less repeat allocates no placeholder slot", "[bed_rows][iss533]") {
+  using detail::KeyKind;
+  detail::AdtState st;
+  SessionReport::V2b c;
+  const auto obs = [&](const char* v, const char* b) {
+    detail::AdtState::Obs o;
+    o.patient = "P1";
+    o.visit = v;
+    o.bed = {b, "H", "U", b, b};
+    st.mark();
+    const std::size_t n = st.observe(o, c).size();
+    st.commit();
+    return n;
+  };
+  CHECK(obs("V1", "X1") == 1);
+  const std::size_t slots = AdtStateTest::slots(st, KeyKind::visit);
+  CHECK(obs("V2", "X2") == 1);   // a second stay: V2's slot only
+  CHECK(AdtStateTest::slots(st, KeyKind::visit) == slots + 1);
+  CHECK(obs("", "X1") == 0);     // two stays, no visit ID, the stay in that bed: unchanged
+  CHECK(obs("", "X2") == 0);
+  CHECK(AdtStateTest::slots(st, KeyKind::visit) == slots + 1);
+  CHECK(obs("", "X3") == 1);     // no stay in that bed: the placeholder becomes a stay's visit (made now)
+  CHECK(AdtStateTest::slots(st, KeyKind::visit) == slots + 2);
 }

@@ -519,6 +519,10 @@ NB_MODULE(_core, m) {
         return outcome_tuple(o);
       }, nb::arg("message"), nb::arg("batches"), nb::arg("source_offset") = 0)
       .def("reset_stream", [](ParsePlanExtractor& s) { s.check_idle(); check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
+      .def("reset_adt_state", [](ParsePlanExtractor& s) {   // frugal: ISS-532
+        s.check_idle();
+        check(hl7c_parse_plan_extractor_reset_adt_state(s.e), "reset_adt_state");
+      })
       .def("bind", [](ParsePlanExtractor& s, const std::string& segment, int field, int col, int ncols) {
         s.check_idle();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
