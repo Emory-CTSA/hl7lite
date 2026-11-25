@@ -293,6 +293,7 @@ class AdtState {
   };
   struct Entry {   // a placement: one visit, one bed
     AdtId patient{}, account{}, bed{};
+    std::uint32_t msg = 0;   // frugal: ISS-521  the ordinal of the message that set `time` (its own time never confirms it)
     const Bed3* bed3 = nullptr;
     const Name* raw = nullptr;   // the location text as sent
     std::optional<std::int64_t> time;
@@ -369,7 +370,7 @@ class AdtState {
   void commit();
   void roll_back() noexcept;
   void clear();   // reset_adt_state
-  std::size_t patients() const { return place_.size(); }   // open placements
+  std::size_t placements() const { return place_.size(); }   // frugal: ISS-531  open placements (gauge adt_state.placements)
   // frugal: ISS-531  alias names: names that are not their entity's surviving name (one per merge of two entities; groups are never
   // swept)
   std::size_t aliases() const { return st_.aliases; }
@@ -414,8 +415,27 @@ class AdtState {
   }
   [[gnu::cold, gnu::noinline]] void reset_stamps() noexcept;
   [[gnu::noinline]] void hold(AdtId bk, AdtId vk);
-  // frugal: ISS-511  a late message of the same source: older than the placement
-  static bool older(const Obs& o, const Entry& e) { return e.source == o.source && o.time && e.time && *o.time < *e.time; }
+  // frugal: ISS-511  a late message of the same source: older than the placement.
+  // frugal: ISS-521  ... whose start time is confirmed: another message of that source (not the placement's own, not rolled back)
+  // has reached it. Per source the two newest message times of two different messages (a message counts its newest observation
+  // time): the newest other than the placement's own message is one of them. No constant, no host clock.
+  bool older(const Obs& o, const Entry& e) const {
+    return e.source == o.source && o.time && e.time && *o.time < *e.time && confirmed(e);
+  }
+  static constexpr std::size_t kSources = 3;   // V2bSource: adt, pid, obx
+  // The ordinal is 32 bits (Entry stays 56 bytes) and skips 0 on wrap: a placement 2^32 messages old whose ordinal equals the
+  // newest message's only falls back to the second newest (never a false confirmation of its own time beyond that).
+  struct SrcTop {
+    std::int64_t t1 = 0, t2 = 0;   // the newest message time, the newest of another message
+    std::uint32_t m1 = 0, m2 = 0;  // their message ordinals (0: none)
+  };
+  // The message's own observations join at once (a message counts its newest one); its first change of a source's pair saves it,
+  // roll_back restores it (a rolled-back message confirms nothing).
+  std::array<SrcTop, kSources> top_{}, top_save_{};
+  std::array<std::uint32_t, kSources> top_ep_{};       // the message whose pair top_save_ holds (0: none)
+  std::uint32_t msg_ = 1;                              // the current message's ordinal (mark() moves it on; 0 is none)
+  [[gnu::noinline]] bool confirmed(const Entry& e) const;   // out of line: only a late observation reaches it
+  [[gnu::noinline]] void note(const Obs& o) noexcept;      // out of line: keeps observe's register use as before
   // frugal: ISS-529  an A17 pair's bed whose occupant was not displaced: (bed, the occupant's visit), checked by swap_end
   std::vector<std::pair<AdtId, AdtId>> held_;
   // frugal: ISS-523  probes past a name's (or bed's) hash slot: an honest chain has length 1 (a 128-bit collision); the bound grows

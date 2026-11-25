@@ -301,10 +301,12 @@ def test_visit_to_bed_changes_merges_and_reset_adt_state(prof):
     assert (a[-1]["mrg_patient_id"], a[-1]["mrg_patient_id_raw"], a[-1]["evn_seq"]) == ("MRN7", "MRN7", 0)
     r = s.report()
     assert (r.visit_to_bed["rows"], r.visit_to_bed["unchanged"]) == (3, 2)   # the A40's own PV1-less pair: no bed
-    assert (r["adt_state"]["patients"], r["adt_state"]["aliases"]) == (1, 1)
+    assert (r["adt_state"]["placements"], r["adt_state"]["aliases"]) == (1, 1)   # frugal: verifies ISS-531  open placements
+    assert r["adt_state"]["beds"] >= 1   # frugal: verifies ISS-524  the bed gauge (T435 is held; the sweep may drop T434)
+    assert "patients" not in r["adt_state"]
     assert rows(adt("A08", mrn="MRN7", bed="EUH-4TN-T435", ts="20240102060405-0500")) == 0   # MRN7 is MRN9: unchanged
     s.reset_adt_state()
-    assert s.report()["adt_state"]["patients"] == 0
+    assert (s.report()["adt_state"]["placements"], s.report()["adt_state"]["beds"]) == (0, 0)
     assert rows(adt("A08", mrn="MRN7", bed="EUH-4TN-T435", ts="20240102070405-0500")) == 1
 
 

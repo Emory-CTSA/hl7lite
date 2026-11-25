@@ -347,6 +347,7 @@ void AdtState::displace(AdtId bk, AdtId vk, Counts& c) {
 // frugal: ISS-502  placements keyed by visit: one visit, one bed
 std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool displace_on) {
   nrows_ = 0;
+  note(o);   // frugal: ISS-521
   if (o.bed.none()) {
     ++c.unchanged;
     return rows();
@@ -450,6 +451,7 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
   ne.bed3 = b3;
   ne.raw = o.bed.raw.empty() ? nullptr : &intern(KeyKind::raw, o.bed.raw);
   ne.time = o.time;
+  ne.msg = msg_;   // frugal: ISS-521
   ne.source = o.source;
   if (!moved) ne.placeholder = ph;
   place_.put(vk, ne);
@@ -470,6 +472,7 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
 // frugal: ISS-476  A03 / A11: the visit's placement ends; the bed is PV1-3, else the stored one (own_bed)
 std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
   nrows_ = 0;
+  note(o);   // frugal: ISS-521
   const Name* pn = find_name(KeyKind::patient, o.patient);
   const std::string_view sel = visit_id(o);
   AdtId vk{};
@@ -729,6 +732,7 @@ std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_pat
 // frugal: ISS-524  also when the bed table and the bed cache have doubled (a stale or unchanged message looks its bed up too)
 void AdtState::mark() {
   commit();   // the previous message's records are dropped here too
+  if (++msg_ == 0) [[unlikely]] msg_ = 1, top_ep_ = {};   // frugal: ISS-521  0 is none; no saved pair may match a reused ordinal
   const bool nm = names_.size() >= sweep_at_, bd = beds_.size() + bmemo_.size() >= bsweep_at_;
   if (nm || bd) sweep(nm, bd);
   st_mark_ = st_;
@@ -850,6 +854,33 @@ void AdtState::sweep_pass() {
   }
 }
 
+// frugal: ISS-521  the placement's start time is confirmed: the newest time of another message of its source has reached it
+bool AdtState::confirmed(const Entry& e) const {
+  if (e.source >= kSources) return false;
+  const SrcTop& s = top_[e.source];
+  if (s.m1 && s.m1 != e.msg) return s.t1 >= *e.time;
+  return s.m2 && s.t2 >= *e.time;
+}
+
+// frugal: ISS-521  an observation's time joins its source's two newest (two different messages; the message's newest counts)
+void AdtState::note(const Obs& o) noexcept {
+  if (!o.time || o.source >= kSources) [[unlikely]] return;
+  SrcTop& s = top_[o.source];
+  const std::int64_t t = *o.time;
+  if (s.m2 && t < s.t2) return;   // older than both (a late or replayed stream): nothing changes
+  if (top_ep_[o.source] != msg_) top_save_[o.source] = s, top_ep_[o.source] = msg_;   // roll_back restores it
+  if (s.m1 == msg_) {
+    if (t > s.t1) s.t1 = t;
+  } else if (s.m2 == msg_) {
+    if (t > s.t2) s.t2 = t;
+    if (s.t2 >= s.t1) std::swap(s.t1, s.t2), std::swap(s.m1, s.m2);
+  } else if (!s.m1 || t >= s.t1) {
+    s.t2 = s.t1, s.m2 = s.m1, s.t1 = t, s.m1 = msg_;
+  } else if (!s.m2 || t >= s.t2) {
+    s.t2 = t, s.m2 = msg_;
+  }
+}
+
 // frugal: ISS-504
 void AdtState::commit() {
   next_epoch();
@@ -862,6 +893,8 @@ void AdtState::commit() {
 void AdtState::roll_back() noexcept {
   for (std::size_t i = nl_; i-- > 0;) lrec_[i].n->link = lrec_[i].l;
   nl_ = 0;
+  for (std::size_t i = 0; i < kSources; ++i)   // frugal: ISS-521  a rolled-back message confirms nothing
+    if (top_ep_[i] == msg_) top_[i] = top_save_[i], top_ep_[i] = 0;
   next_epoch();
   for (UndoVec<Key>& k : keys_) k.revert();
   place_.revert(), occ_.revert();
@@ -881,6 +914,7 @@ void AdtState::clear() {
   nrows_ = 0;
   held_.clear();
   sweep_at_ = bsweep_at_ = sweep_start();
+  top_ = {}, top_ep_ = {};   // frugal: ISS-521
 }
 
 }  // namespace hl7core::detail

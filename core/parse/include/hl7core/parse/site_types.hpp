@@ -43,7 +43,8 @@ namespace hl7core {
   X(skipped_obx, 0) /* counted (ISS-143): a waveform-OBR OBX that is neither a sample (OBX-2 NA) nor the period (skipped), per OBX */ \
   X(too_large, 1) /* reject (ISS-397): a message over SessionOptions::max_message_bytes (opt-in), before any parse */ \
   X(duplicate_segment, 0) /* counted (ISS-439), per segment: a bed message's repeated MSH, PID, PV1 or EVN (values not extracted); an ADT message's repeated MSH or a pair's second MRG (ISS-478: a repeated PID/PV1/EVN of an ADT message is a pair or event of its own) */ \
-  X(mrg_ignored, 0) /* counted (ISS-439): an MRG segment of an ADT message (A34/A40 merges are not applied), per segment */
+  X(mrg_ignored, 0) /* counted (ISS-439): an MRG segment of an ADT message (A34/A40 merges are not applied), per segment */ \
+  X(adt_chain_limit, 1) /* reject (ISS-523): an ID or bed text whose ADT-state hash chain passes the probe bound (crafted collisions); the message is rolled back, one message_error row */
 // frugal: ISS-225
 enum class SessionErr : int {
 #define HL7CORE_X(n, rej) n,
@@ -118,8 +119,9 @@ struct SessionReport {
     // visit has no placement ended the patient's placement in the PV1-3 bed
     std::uint64_t unit_displaced = 0, end_by_bed = 0;
   } visit_to_bed;
-  // frugal: ISS-476  gauges of the ADT state after the last message (3.3): patients in a bed, alias entries
-  std::uint64_t adt_patients = 0, adt_aliases = 0;
+  // frugal: ISS-476  gauges of the ADT state after the last message (3.3): open placements (adt_state.placements; frugal: ISS-531),
+  // alias names; frugal: ISS-524  beds known (adt_state.beds)
+  std::uint64_t adt_patients = 0, adt_aliases = 0, adt_beds = 0;
 };
 
 // frugal: ISS-242  the counters a SessionOutcome reports, read before and after one message: WarnSnap::of(r) before add(), then
@@ -184,7 +186,8 @@ void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
   fn("visit_to_bed", std::string_view("unit_displaced"), v(p.unit_displaced));   // frugal: ISS-508
   fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321
   fn("adt_state", std::string_view("aliases"), v(r.adt_aliases));   // frugal: ISS-476  gauges, a group of its own, last
-  fn("adt_state", std::string_view("patients"), v(r.adt_patients));
+  fn("adt_state", std::string_view("beds"), v(r.adt_beds));             // frugal: ISS-524
+  fn("adt_state", std::string_view("placements"), v(r.adt_patients));   // frugal: ISS-531  was adt_state.patients
 }
 
 // The batches of take(): bed kinds in site `kinds` order, adt_event, visit_to_bed, message_unrouted, message_error.

@@ -772,7 +772,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
 // frugal: verifies ISS-439
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, 18}, {HL7C_ENUM_SITE_ERROR, 20}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_ADT_CHAIN_LIMIT + 1},{HL7C_ENUM_SITE_ERROR, 20}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
       {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}, {HL7C_ENUM_VALIDATE, 15}, {HL7C_ENUM_PARSE_ERROR, 6}};
   // ABI 8: group 5 (was SPLIT, ISS-409) is retired; the coding_* names left SITE_ERROR (ISS-403)
@@ -780,6 +780,7 @@ TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retir
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SITE_ERROR, 19)) == "recipe_cycle");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, 0)) == "ok");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_PARSE_ERROR, 5)) == "too_large");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_ADT_CHAIN_LIMIT)) == "adt_chain_limit");   // frugal: verifies ISS-523
   for (const auto& w : want) {
     INFO("group " << w.g);
     for (uint32_t i = 0; i < w.n; ++i) {
@@ -964,16 +965,21 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and visit_to_bed c
     CHECK(counter(s, "bad_utf8", &nc) == 0);
     const char* name = nullptr;
     int64_t v = -1;
-    REQUIRE(hl7c_session_counter(s, nc - 3, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "bad_utf8");
     REQUIRE(hl7c_session_counter(s, nc - 4, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "visit_to_bed.unit_displaced");   // frugal: verifies ISS-508  the counter by name, last of its group
+    CHECK(std::string(name) == "bad_utf8");
     REQUIRE(hl7c_session_counter(s, nc - 5, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "visit_to_bed.unit_displaced");   // frugal: verifies ISS-508  the counter by name, last of its group
+    REQUIRE(hl7c_session_counter(s, nc - 6, &name, &v).code == HL7C_OK);
     CHECK(std::string(name) == "visit_to_bed.unchanged");
     CHECK(counter(s, "visit_to_bed.end_by_bed") == 0);   // frugal: verifies ISS-512  the counter by name
     CHECK(counter(s, "visit_to_bed.unit_displaced") == 0);
+    // frugal: verifies ISS-524  frugal: verifies ISS-531  the gauges: aliases, beds, placements (was patients)
+    REQUIRE(hl7c_session_counter(s, nc - 3, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "adt_state.aliases");
+    REQUIRE(hl7c_session_counter(s, nc - 2, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "adt_state.beds");
     REQUIRE(hl7c_session_counter(s, nc - 1, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "adt_state.patients");
+    CHECK(std::string(name) == "adt_state.placements");
     CHECK(counter(s, "visit_to_bed.rows") == 0);
     CHECK(counter(s, "adt_state.aliases") == 0);
   }
@@ -1807,7 +1813,8 @@ TEST_CASE("c abi: adt_state.aliases counts alias names after chained merges", "[
   const std::string m = capi_a01("A0", "07");
   REQUIRE(hl7c_session_add(s, m.data(), static_cast<int64_t>(m.size()), 0, nullptr).code == HL7C_OK);
   CHECK(counter(s, "adt_state.aliases") == 3);
-  CHECK(counter(s, "adt_state.patients") == 1);   // the open placements
+  CHECK(counter(s, "adt_state.placements") == 1);   // the open placements (ISS-531: was adt_state.patients)
+  CHECK(counter(s, "adt_state.beds") == 1);         // frugal: verifies ISS-524  the bed gauge
   hl7c_session_free(s);
   hl7c_site_free(p);
 }

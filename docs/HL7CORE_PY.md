@@ -217,7 +217,8 @@ running Python (only 3.12 was verified here). The GIL is never released.
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), `duplicate_segment` (a repeated MSH, PID, PV1 or EVN whose values are not
 extracted, per segment; an ADT^A17 swap gives an adt_event and a visit_to_bed row per PID/PV1 pair, ISS-439), `mrg_ignored`
-(an MRG of an ADT message: A34/A40 merges are not applied, per segment), ...), `time[err]` (`bad_time`, `bad_offset`,
+(an MRG of an ADT message: A34/A40 merges are not applied, per segment), `adt_chain_limit` (a reject: an ID or bed text whose
+ADT-state hash chain passes the probe bound, i.e. crafted collisions; the message is rolled back, one message_error row; ISS-523), ...), `time[err]` (`bad_time`, `bad_offset`,
 `too_short`, `gap_shifted`, `fold_second`, `fold_out_of_order`, `fold_ambiguous`, `fold_delay_not_learned`, `fold_end_before_start`, `fold_unresolved`; ISS-269, docs/DESIGN.md: nonzero keys only; counted once per message at its successful end, a rejected or rolled-back message counts nothing, the end check runs only for a message that resolved a fold cell, and scans first if an open fold cell would trigger the scan, so a message stored in several calls is checked once with its final values; on an extractor's own stream `decode_time` counts a message only after a store call has counted it, a message decoded but never stored adds only `fold_second` and `fold_unresolved`), `numbers` (`rounded`, `too_wide`, `bad`, `empty`, `first_too_wide_index`, `first_too_wide_pos`: the first too_wide value's message ordinal since `reset_report` and its field's byte offset in that message, -1 when none; ISS-223), `visit_to_bed` (`obs`,
 `null_time`: kept and counted; `dropped_no_pid`: an observation whose own source gives no patient id, not stored (DV-12,
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
@@ -341,7 +342,10 @@ placement (it is not made a name of the patient: no ids are merged without an MR
 count `pid_conflict` (ISS-513, ISS-530); a message with only the OBX-code id is an observation of that id. An observation older
 than the stored one from the same source changes nothing, and so does a displacing observation older than the occupant's
 placement, or one naming the occupant's visit under another patient, from the same source (`visit_to_bed.stale`, ISS-511,
-ISS-527). Merges (ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3
+ISS-527). A placement's time counts for this test only once it is confirmed: another message of the same source (not the
+placement's own; a rolled-back message does not count) has reached it (ISS-521; no host clock). A message dated in the future therefore
+never blocks its bed, and a late message that arrives right after the occupant, with no other message of that source in between,
+still displaces it. Merges (ISS-477, REQ-080): A34/A40/A47 (and A36) map MRG-1 to PID-3, A35/A41 (and A36) MRG-3
 to PID-18, A42/A50 MRG-5 to PV1-19, A44 moves the account's stay from patient MRG-1 to PID-3; a stay of the prior id becomes the
 survivor's (`merge` row), and later rows carry the surviving ids. A survivor with a stay of its own keeps its bed: the prior's
 stay ends first (a change 4 row with the IDs its start row carried, its own bed), then the merge row (`prior_bed_raw` null),
@@ -355,9 +359,10 @@ rule, on `event_code`: a start row with event A13 for a visit whose latest row i
 closing row's end); a move row with event A12 restores the bed of the earlier row. Revisit with real A13 counts. Join key:
 `visit_id` follows `options.visit_id_sources` (null for a stay with no visit ID); after a merge, join a row's earlier IDs
 through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier rows carried). `visit_to_bed.obs` counts the
-observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.patients` (the open placements) and
-`adt_state.aliases` (the alias names: names that are not their patient's, visit's or account's surviving name, one per merge of
-two entities; ISS-531) are gauges of the state after the last message. A `ParsePlanExtractor` opened on a site keeps its own ADT
+observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.placements` (the open placements;
+ISS-531, was `adt_state.patients`), `adt_state.aliases` (the alias names: names that are not their patient's, visit's or account's
+surviving name, one per merge of two entities; ISS-531) and `adt_state.beds` (the beds the state knows: the sweep drops the ones no
+placement holds; ISS-524) are gauges of the state after the last message. A `ParsePlanExtractor` opened on a site keeps its own ADT
 state: `reset_adt_state()` clears it, `reset_stream()` keeps it (ISS-532).
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID

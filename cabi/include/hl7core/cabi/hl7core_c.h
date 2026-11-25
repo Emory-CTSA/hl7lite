@@ -273,14 +273,16 @@ HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds e
 /* *name = site kind name of bed output i (valid for the life of the session); HL7C_E_RANGE, position = i. */
 HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name);
 
-/* Session error codes (SessionErr; names: hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, code)): 0 ok, 1..3 and 11 rejects (nothing stored,
- * the fold stream unchanged), the rest counted only. */
+/* Session error codes (SessionErr; names: hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, code)): 0 ok, 1..3, 11, 15 (too_large) and 18
+ * rejects (nothing stored but one message_error row, the fold stream unchanged), the rest counted only. */
 #define HL7C_SESSION_OK 0
 #define HL7C_SESSION_UTF8 1
 #define HL7C_SESSION_PARSE 2
 #define HL7C_SESSION_MULTIPLE_MSH 3
 #define HL7C_SESSION_UNKNOWN_KIND 5  /* counted (and a message_unrouted row) */
 #define HL7C_SESSION_MISSING_PID 11  /* ADT message without PID: a reject, like 1..3 */
+#define HL7C_SESSION_ADT_CHAIN_LIMIT 18  /* ISS-523 (ABI 9 additive): an ID or bed text past the ADT state's hash probe bound (crafted
+                                            collisions): a reject, the message rolled back */
 
 #define HL7C_WARN_COUNT 5 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors */
 
@@ -330,8 +332,9 @@ HL7C_API hl7c_status hl7c_session_take(hl7c_session* s, hl7c_batch** out, int32_
  *   patient id from its own source, not stored; pid_conflict: PID-3 and OBX mrn both non-empty and different; ISS-476: obs counts
  *   the observations seen, rows the rows stored, one per change of the visit-to-bed mapping,
  *   unchanged/stale/displaced/merge_conflict/end_by_bed/unit_displaced as docs/HL7CORE_PY.md 3.7);
- *   bad_utf8 (no group: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive); adt_state.{aliases,patients}
- *   (ISS-476, last: gauges of the ADT state after the last message). *name is valid until the next add, take or reset_report. */
+ *   bad_utf8 (no group: text cells with invalid UTF-8 stored as null, ISS-321, ABI 6 additive); adt_state.{aliases,beds,placements}
+ *   (ISS-476, last: gauges of the ADT state after the last message; ISS-524 beds known; ISS-531 placements: open placements, was
+ *   adt_state.patients). *name is valid until the next add, take or reset_report. */
 HL7C_API hl7c_status hl7c_session_counter(const hl7c_session* s, int32_t i, const char** name, int64_t* value);
 HL7C_API void hl7c_session_reset_report(hl7c_session* s);
 /* Fold anomaly debug sink (ISS-269, additive in ABI 6): fn(user, line) once per counted fold anomaly, during the add call that

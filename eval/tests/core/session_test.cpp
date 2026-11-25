@@ -1286,15 +1286,16 @@ TEST_CASE("visit_to_bed: displacement, stale messages, sources, A17", "[bed_rows
     Session rb(emory());
     rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
     rb.add(adt_msg("A02", "MRN7", kBedY, "12"));
+    rb.add(adt_msg("A01", "MRN5", kBedZ, "12"));   // ISS-521: another message of the source confirms 12:00
     CHECK(v2b_rows(rb, adt_msg("A08", "MRN7", kBedX, "11")) == 0);
     CHECK(rb.report().visit_to_bed.stale == 1);
-    CHECK(rb.outputs().adt_events.rows() == 3);
+    CHECK(rb.outputs().adt_events.rows() == 4);
     const string oru = msh("ORU^R01", "2.6", "20240102110000-0500") + "PID|1||MRN7^^^^MR\rPV1|1|I|" + kBedX + "\r" + vitals_obr() +
                        "OBX|1|NM|1^HR^MDC||72\r";
     CHECK(v2b_rows(rb, oru) == 1);
     const RecordBatch& p = rb.outputs().visit_to_bed;
-    CHECK(u8(p, "source", 2) == 1);
-    CHECK(u8(p, "change", 2) == 1);
+    CHECK(u8(p, "source", 3) == 1);
+    CHECK(u8(p, "change", 3) == 1);
   }
   SECTION("A17: two patients trade beds without displacing each other") {
     Session rb(emory());
@@ -1762,7 +1763,7 @@ TEST_CASE("visit_to_bed: visit ID PV1-19 first; an account merge keeps the visit
     CHECK(*rows[1].bed.raw == "Y1");
     st.commit();
     CHECK(c.merge_conflict == 1);
-    CHECK(st.patients() == 1);
+    CHECK(st.placements() == 1);
   }
 }
 
@@ -1866,7 +1867,7 @@ TEST_CASE("adt state: a freed slot is reused by the next new entity of its kind;
   REQUIRE(r1.size() == 1);
   CHECK(r1[0] == std::pair<string, int>("P1", 0));
   CHECK(AdtStateTest::slot(st, KeyKind::patient, "P1") != s1);
-  CHECK(st.patients() == 2);
+  CHECK(st.placements() == 2);
   CHECK_FALSE(AdtStateTest::free_patient(st, "P2"));   // placed: kept
 }
 
@@ -2202,7 +2203,7 @@ TEST_CASE("adt state: constant displacement gives end and start rows and allocat
   for (int i = 200; i < 1200; ++i) REQUIRE(obs(i) == 2);
   CHECK(test_alloc_count() - before == 0);
   CHECK(c.displaced == 1199);
-  CHECK(st.patients() == 1);
+  CHECK(st.placements() == 1);
 }
 
 // ISS-476 (3.4, ISS-465): reset_adt_state clears the state; take, reset_stream and reset_report keep it; a throwing message leaves it.
@@ -4727,13 +4728,15 @@ TEST_CASE("visit_to_bed: a unit-only bed's displacement counts unit_displaced; s
 
 // frugal: verifies ISS-511
 TEST_CASE("visit_to_bed: a displacing message older than the occupant's placement, from the same source, is stale", "[bed_rows][iss511]") {
+  // ISS-521: each same-source section first confirms the occupant's time (a repeat at that time: unchanged, no row)
   SECTION("same source: no row, stale, the occupant stays") {
     Session rb(emory());
     rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    rb.add(adt_msg("A08", "MRN7", kBedX, "10"));
     CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "09")) == 0);
     CHECK(rb.report().visit_to_bed.stale == 1);
     CHECK(rb.report().visit_to_bed.displaced == 0);
-    CHECK(rb.outputs().adt_events.rows() == 2);   // adt_event still logs it (REQ-078)
+    CHECK(rb.outputs().adt_events.rows() == 3);   // adt_event still logs it (REQ-078)
     CHECK(v2b_rows(rb, adt_msg("A08", "MRN7", kBedX, "11")) == 0);   // MRN7 is still in the bed
     CHECK(rb.report().adt_patients == 1);
   }
@@ -4751,6 +4754,7 @@ TEST_CASE("visit_to_bed: a displacing message older than the occupant's placemen
   SECTION("an older message naming the occupant's own visit under another patient is stale; a newer one changes the visit's patient") {
     Session rb(emory());
     rb.add(adt_mrg("A01", "P1", "", "", kBedX, "V1", "10"));
+    rb.add(adt_mrg("A08", "P1", "", "", kBedX, "V1", "10"));
     CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V1", "09")) == 0);
     CHECK(rb.report().visit_to_bed.stale == 1);
     CHECK(v2b_rows(rb, adt_mrg("A08", "P2", "", "", kBedX, "V1", "11")) == 2);   // the visit seen under another patient (change 4)
@@ -4760,6 +4764,7 @@ TEST_CASE("visit_to_bed: a displacing message older than the occupant's placemen
   SECTION("a replayed stream (older times, other patients) stays stale message after message") {
     Session rb(emory());
     rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    rb.add(adt_msg("A08", "MRN7", kBedX, "10"));
     for (const char* p : {"MRN8", "MRN9", "MRN8"}) CHECK(v2b_rows(rb, adt_msg("A01", p, kBedX, "05")) == 0);
     CHECK(rb.report().visit_to_bed.stale == 3);
     CHECK(rb.report().adt_patients == 1);
@@ -4770,6 +4775,86 @@ TEST_CASE("visit_to_bed: a displacing message older than the occupant's placemen
     const string late = msh("ADT^A01", "2.6", "") + "EVN|A01\rPID|1||MRN8^^^^MR\rPV1|1|I|" + kBedX + "\r";
     CHECK(v2b_rows(rb, late) == 2);
     CHECK(rb.report().visit_to_bed.stale == 0);
+  }
+}
+
+// ISS-521 (review F-I1): the stale test uses an occupant's time only once it is confirmed: another message of the same source (not
+// the occupant's own) has reached it. No host clock, no constant.
+// frugal: verifies ISS-521
+TEST_CASE("visit_to_bed: the stale test uses only a confirmed placement time", "[bed_rows][iss521]") {
+  const auto in2099 = [](string m) {   // the message's MSH-7 and EVN-2 in 2099
+    for (std::size_t i = m.find("20240102"); i != string::npos; i = m.find("20240102", i)) m.replace(i, 8, "20990102");
+    return m;
+  };
+  SECTION("a 2099 bed message, then normal messages of the same source for another patient in that bed: they displace") {
+    Session rb(emory());
+    rb.add(in2099(adt_msg("A01", "MRN7", kBedX, "03")));
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "04")) == 2);   // MRN7 ends (change 4), MRN8 starts
+    CHECK(rb.report().visit_to_bed.stale == 0);
+    CHECK(rb.report().visit_to_bed.displaced == 1);
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN9", kBedX, "05")) == 2);
+    CHECK(rb.report().visit_to_bed.stale == 0);
+    CHECK(rb.report().adt_patients == 1);
+  }
+  SECTION("a 2099 placement's visit can still move and end through that source") {
+    Session rb(emory());
+    rb.add(in2099(adt_mrg("A01", "P1", "", "", kBedX, "V1", "03")));
+    CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V1", "04")) == 1);   // move
+    CHECK(v2b_rows(rb, adt_mrg("A03", "P1", "", "", kBedY, "V1", "05")) == 1);   // end
+    CHECK(rb.report().visit_to_bed.stale == 0);
+    CHECK(rb.report().adt_patients == 0);
+  }
+  SECTION("occupant at t, a confirming message at t or later, then a late message: stale") {
+    for (const char* hh : {"10", "11"}) {
+      INFO("confirming hour " << hh);
+      Session rb(emory());
+      rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+      rb.add(adt_msg("A01", "MRN5", kBedY, hh));   // another message of the same source reaches 10:00
+      CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "09")) == 0);
+      CHECK(rb.report().visit_to_bed.stale == 1);
+      CHECK(rb.report().visit_to_bed.displaced == 0);
+    }
+  }
+  SECTION("occupant at t, then immediately a late message: it displaces (the accepted cost)") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "09")) == 2);
+    CHECK(rb.report().visit_to_bed.stale == 0);
+    CHECK(rb.report().visit_to_bed.displaced == 1);
+  }
+  SECTION("a message of another source, or a rolled-back message, confirms nothing") {
+    Session rb(emory());
+    rb.add(adt_msg("A01", "MRN7", kBedX, "10"));
+    const string oru = msh("ORU^R01", "2.6", "20240102110000-0500") + "PID|1||MRN5^^^^MR\rPV1|1|I|" + kBedY + "\r" + vitals_obr() +
+                       "OBX|1|NM|1^HR^MDC||72\r";
+    CHECK(v2b_rows(rb, oru) == 1);   // source pid / obx: not the ADT source
+    CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "09")) == 2);
+    CHECK(rb.report().visit_to_bed.stale == 0);
+    detail::AdtState st;   // a rolled-back message of the same source confirms nothing; the same message committed does
+    SessionReport::V2b c;
+    const auto obs = [&](const char* p, const char* b, std::int64_t t) {
+      detail::AdtState::Obs o;
+      o.patient = p;
+      o.bed = {b, "H", "U", b, b};
+      o.time = t;
+      return st.observe(o, c).size();
+    };
+    st.mark();
+    CHECK(obs("P1", "X1", 100) == 1);
+    st.commit();
+    st.mark();
+    CHECK(obs("P5", "X2", 100) == 1);
+    st.roll_back();
+    st.mark();
+    CHECK(obs("P2", "X1", 50) == 2);   // unconfirmed: displaces
+    st.commit();
+    st.mark();
+    CHECK(obs("P5", "X2", 60) == 1);   // confirms P2's 50
+    st.commit();
+    st.mark();
+    CHECK(obs("P3", "X1", 40) == 0);
+    st.commit();
+    CHECK(c.stale == 1);
   }
 }
 
@@ -4837,13 +4922,14 @@ struct V2bRow {
   int change = 0, source = 0;
   string patient, visit, prior_visit, prior_patient;
   std::optional<std::int64_t> time, start;
+  std::int64_t offset = 0;   // source_offset: the message
 };
 std::vector<V2bRow> v2b_of(const RecordBatch& b) {
   std::vector<V2bRow> v;
   for (std::size_t i = 0; i < static_cast<std::size_t>(b.rows()); ++i)
     v.push_back({u8(b, "change", i), u8(b, "source", i), str(b, "patient_id", i).value_or(""), str(b, "visit_id", i).value_or(""),
                  str(b, "prior_visit_id", i).value_or(""), str(b, "prior_patient_id", i).value_or(""), i64(b, "time_ns", i),
-                 i64(b, "start_time_ns", i)});
+                 i64(b, "start_time_ns", i), *i64(b, "source_offset", i)});
   return v;
 }
 // The replay of visit_to_bed rows (the row rule): a start opens a stay keyed by its visit_id ("ph:<patient>" with none), a move moves
@@ -4854,10 +4940,34 @@ struct Replay {
     string patient;
     std::optional<std::int64_t> t;   // time_ns of the row that opened or last moved it
     int source = 0;
+    std::int64_t offset = 0;         // that row's message
   };
   std::map<string, Stay> open;
   std::array<std::uint64_t, 5> by_change{};
   std::uint64_t bad = 0, bad_start_time = 0, backwards = 0, null_start = 0;
+  // frugal: ISS-521  a closing row of the same source before its stay's start is a failure only when the start was confirmed: a row
+  // of another message of that source (not a merge row), seen before, reached the start time. Else it is the accepted cost (a late
+  // message right after an unconfirmed start), counted here. The rows see fewer messages than the state (no row for a stale or
+  // unchanged one), so this check is sound, not complete.
+  std::uint64_t backwards_unconfirmed = 0;
+  std::map<int, std::vector<std::pair<std::int64_t, std::int64_t>>> newest;   // source -> up to 3 (time, message), distinct messages
+  void seen(const V2bRow& r) {
+    if (!r.time || r.change == 3) return;
+    auto& v = newest[r.source];
+    bool found = false;
+    for (auto& [t, m] : v)
+      if (m == r.offset) t = std::max(t, *r.time), found = true;
+    if (!found) v.emplace_back(*r.time, r.offset);
+    std::sort(v.begin(), v.end(), std::greater<>());
+    if (v.size() > 3) v.resize(3);
+  }
+  bool confirmed(const Stay& s, std::int64_t closing) const {
+    const auto it = newest.find(s.source);
+    if (it == newest.end()) return false;
+    for (const auto& [t, m] : it->second)
+      if (m != s.offset && m != closing && t >= *s.t) return true;
+    return false;
+  }
   std::uint64_t implicit = 0;   // frugal: ISS-526  a move or closing row whose patient_id is not the stay's (a rename with no merge row)
   string first_bad;
   void fail(std::uint64_t& n, const string& what) {
@@ -4887,18 +4997,22 @@ struct Replay {
     }
   }
   void row(const V2bRow& r) {
+    row_impl(r);
+    seen(r);
+  }
+  void row_impl(const V2bRow& r) {
     const string key = r.visit.empty() ? "ph:" + r.patient : r.visit;
     if (r.change >= 0 && r.change <= 4) ++by_change[static_cast<std::size_t>(r.change)];
     if (r.change == 0) {
       if (open.count(key)) fail(bad, "start of an open stay " + key);
-      open[key] = {r.patient, r.time, r.source};
+      open[key] = {r.patient, r.time, r.source, r.offset};
     } else if (r.change == 1) {
       const auto it = open.find(key);
       if (it == open.end()) {
         fail(bad, "move of a stay not open " + key);
       } else {
         if (it->second.patient != r.patient) fail(implicit, "implicit rename " + it->second.patient + " -> " + r.patient);
-        it->second = {r.patient, r.time, r.source};
+        it->second = {r.patient, r.time, r.source, r.offset};
       }
     } else if (r.change == 2 || r.change == 4) {
       const auto it = open.find(key);
@@ -4909,7 +5023,10 @@ struct Replay {
       if (it->second.patient != r.patient) fail(implicit, "implicit rename " + it->second.patient + " -> " + r.patient);
       if (!r.start) ++null_start;
       if (r.start != it->second.t) fail(bad_start_time, "start_time_ns is not the opening row's time_ns " + key);
-      if (r.source == it->second.source && r.time && it->second.t && *r.time < *it->second.t) fail(backwards, "ends before it starts " + key);
+      if (r.source == it->second.source && r.time && it->second.t && *r.time < *it->second.t) {
+        if (confirmed(it->second, r.offset)) fail(backwards, "ends before its confirmed start " + key);
+        else ++backwards_unconfirmed;
+      }
       open.erase(it);
     } else if (r.change == 3) {
       merge(r, key);
@@ -4960,7 +5077,8 @@ TEST_CASE("visit_to_bed: replaying the rows gives the state's open placements on
                << " | displaced " << q.displaced << " unit_displaced " << q.unit_displaced << " merge_conflict " << q.merge_conflict
                << " stale " << q.stale << " end_by_bed " << q.end_by_bed << " pid_conflict " << q.pid_conflict << " null_time "
                << q.null_time << " | closing rows with null start " << rp.null_start << " | implicit renames " << rp.implicit
-               << " | open " << rp.open.size() << " | " << rp.first_bad);
+               << " | open " << rp.open.size() << " | ends before an unconfirmed start (ISS-521) " << rp.backwards_unconfirmed << " | "
+               << rp.first_bad);
       CHECK(rp.bad == 0);
       CHECK(rp.implicit == 0);   // frugal: verifies ISS-526
       CHECK(rp.bad_start_time == 0);
@@ -4996,6 +5114,26 @@ TEST_CASE("visit_to_bed: the replay reports a stay whose closing row is missing"
     for (const V2bRow& r : cut) part.row(r);
     CHECK(part.left() != want);
   }
+}
+
+// ISS-521: the replay's backwards check: a closing row before its stay's start fails only when another message of the source
+// confirmed that start; an unconfirmed one is counted
+// frugal: verifies ISS-521
+TEST_CASE("visit_to_bed: the replay fails a closing row before a confirmed start", "[bed_rows][iss521]") {
+  const auto row = [](int change, const char* p, std::int64_t t, std::int64_t msg) {
+    V2bRow r;
+    r.change = change, r.patient = p, r.time = t, r.offset = msg;
+    if (change == 4) r.start = 100;
+    return r;
+  };
+  Replay unconfirmed;
+  for (const V2bRow& r : {row(0, "P1", 100, 1), row(4, "P1", 50, 2)}) unconfirmed.row(r);
+  CHECK(unconfirmed.backwards == 0);
+  CHECK(unconfirmed.backwards_unconfirmed == 1);
+  Replay confirmed;
+  for (const V2bRow& r : {row(0, "P1", 100, 1), row(0, "P2", 100, 2), row(4, "P1", 50, 3)}) confirmed.row(r);
+  CHECK(confirmed.backwards == 1);
+  CHECK(confirmed.backwards_unconfirmed == 0);
 }
 
 namespace {
@@ -5068,6 +5206,7 @@ TEST_CASE("visit_to_bed: a patient merge that renames the survivor writes its st
 TEST_CASE("visit_to_bed: a late message does not re-key a placeholder stay before the stale test", "[bed_rows][iss527]") {
   Session rb(emory());
   rb.add(adt_msg("A01", "P1", kBedX, "10"));   // a placeholder stay
+  rb.add(adt_msg("A08", "P1", kBedX, "10"));   // ISS-521: confirms 10:00 (unchanged)
   const string before = AdtStateTest::dump(detail::adt_state_of(rb));
   CHECK(v2b_rows(rb, adt_mrg("A02", "P1", "", "", kBedY, "V1", "09")) == 0);
   CHECK(rb.report().visit_to_bed.stale == 1);
@@ -5204,12 +5343,26 @@ TEST_CASE("adt state: a hash chain past the probe bound fails the message, which
     st.commit();
     CHECK(AdtStateTest::collisions(st) == 1);
   }
-  Session rb(emory());   // through a Session: the message throws, nothing is stored, the next one stores
+  // through a Session: a counted reject (errors.adt_chain_limit, one message_error row, nothing else stored), the next one stores
+  Session rb(emory());
   AdtStateTest::plant_chain(const_cast<detail::AdtState&>(detail::adt_state_of(rb)), KeyKind::patient, "MRN7", 16);
-  CHECK_THROWS_AS(rb.add(adt_msg("A01", "MRN7", kBedX, "03")), detail::AdtChainLimit);
+  const string before = AdtStateTest::dump(detail::adt_state_of(rb));
+  const Session::Outcome& out = rb.add(adt_msg("A01", "MRN7", kBedX, "03"));
+  CHECK(out.err == SessionErr::adt_chain_limit);
+  CHECK(out.rows == 0);
+  CHECK(out.visit_to_bed == 0);
+  CHECK(out.warn[static_cast<std::size_t>(WarnKind::errors)] == 1);
   CHECK(rb.outputs().adt_events.rows() == 0);
-  CHECK(rb.report().messages == 0);
+  CHECK(rb.outputs().visit_to_bed.rows() == 0);
+  CHECK(rb.outputs().message_error.rows() == 1);
+  CHECK(rb.report().messages == 1);
+  CHECK(rb.report().errors[static_cast<std::size_t>(SessionErr::adt_chain_limit)] == 1);
+  CHECK(rb.report().visit_to_bed.obs == 0);
+  CHECK(AdtStateTest::dump(detail::adt_state_of(rb)) == before);
+  CHECK(string(session_err_name(SessionErr::adt_chain_limit)) == "adt_chain_limit");
+  CHECK(session_err_is_reject(SessionErr::adt_chain_limit));
   CHECK(v2b_rows(rb, adt_msg("A01", "MRN8", kBedX, "04")) == 1);
+  CHECK(rb.report().messages == 2);
 }
 
 // ISS-524 (review F-S3): a stream of distinct PV1-3 texts with one open placement keeps the bed table and the bed cache bounded (the
@@ -5231,7 +5384,9 @@ TEST_CASE("adt state: the bed table and bed cache stay bounded on distinct PV1-3
   CHECK(st.beds() <= 16);
   CHECK(st.bed_cache_size() <= 32);
   CHECK(AdtStateTest::stats(st).beds_swept > 9000);
-  CHECK(st.patients() == 2);
+  CHECK(st.placements() == 2);
+  CHECK(rb.report().adt_beds == st.beds());   // the gauge adt_state.beds
+  CHECK(rb.report().adt_patients == st.placements());
 }
 
 // ISS-533 (review F-P1): a patient's placeholder visit is made only when it becomes the stay's visit

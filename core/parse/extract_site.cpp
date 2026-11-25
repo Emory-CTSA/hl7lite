@@ -1510,15 +1510,44 @@ struct ParsePlanExtractor::SiteLayer {
     } catch (...) {
       tres_.rollback(mk);
       roll_back();
-      throw;
+      if (!chain_limit_caught()) throw;
+      reject_chain_limit(msg, source_offset);   // frugal: ISS-523  a counted reject, not an exception to the caller
     }
     gauges();
     snap.diff(rep_, o.err, o.warn, o.visit_to_bed);  // frugal: ISS-242 ISS-294
     return o;
   }
   void gauges() {   // frugal: ISS-476  the ADT state gauges of the report
-    rep_.adt_patients = state_.patients();
+    rep_.adt_patients = state_.placements();   // frugal: ISS-531  adt_state.placements
     rep_.adt_aliases = state_.aliases();
+    rep_.adt_beds = state_.beds();   // frugal: ISS-524
+  }
+  // frugal: ISS-523  inside a catch: the exception being handled is AdtChainLimit (a cold test, so add() has one handler, as before)
+  [[gnu::cold, gnu::noinline]] static bool chain_limit_caught() {
+    try {
+      throw;
+    } catch (const detail::AdtChainLimit&) {
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
+  // frugal: ISS-523  a message the ADT state refused (a hash chain past the probe bound), already rolled back: a counted reject with
+  // one message_error row, under fresh marks (a throw here rolls back that row too)
+  [[gnu::cold, gnu::noinline]] void reject_chain_limit(std::string_view msg, std::int64_t source_offset) {
+    mark();
+    Outcome& o = out_;
+    try {
+      ++rep_.messages;
+      set_length(msg.size());
+      o.err = SessionErr::adt_chain_limit, o.rows = 0;
+      count(o.err);
+      put_message(fixed_out(kOutError), msg, source_offset, o.err, true);
+      state_.commit();
+    } catch (...) {
+      roll_back();
+      throw;
+    }
   }
   // frugal: ISS-397  a message over SessionOptions::max_message_bytes: a counted reject before any parse (a cold path, kept out of add_impl)
   [[gnu::noinline]] Outcome& reject_too_large(std::string_view msg, std::int64_t source_offset) {

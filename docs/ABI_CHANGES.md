@@ -80,6 +80,14 @@ from ABI 9 on.
   an account merge aliases the PID-18 visit names only when PID-18 is a visit ID source; a patient merge that changes the
   survivor's surviving name writes a merge row per survivor stay; an A17 that leaves a bed's occupant out of the bed index ends it
   (change 4, `displaced`).
+- Added inside ABI 9 (not released; additive; ISS-523, ISS-524, ISS-531, review 2026-11-24 F-S2, F-S3, F-I10): `SessionErr`
+  `adt_chain_limit` = 18, appended (`HL7C_SESSION_ADT_CHAIN_LIMIT`; `abi_surface.txt` gains one line; counter
+  `errors.adt_chain_limit`): a reject, an ID or bed text whose ADT-state hash chain passes the probe bound (crafted collisions) rolls
+  the message back and writes one message_error row (was an exception out of add). Gauges: `adt_state.beds` added (beds known);
+  `adt_state.patients` renamed `adt_state.placements` (it counts open placements); the group is now aliases, beds, placements, so
+  `bad_utf8` moves one position further from the end. C++ `SessionReport::adt_beds` added (`adt_patients` keeps its name).
+- Rows, same step (ISS-521, review F-I1): the stale test uses a placement's time only once it is confirmed (another message of the
+  same source has reached it); a future-dated message never blocks its bed.
 
 ## ABI 8 (frozen; `HL7C_ABI_VERSION` 8; ISS-409, ISS-405, ISS-403, REQ-077, ISS-432, REQ-076, DES-058; plan `.frugal/plans/abi8-nanobind.md`)
 The C ABI breaks once, here. Snapshot `eval/tests/core/abi_surface.txt` regenerated once with `--allow-breaking`; SOVERSION 8 follows
