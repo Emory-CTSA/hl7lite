@@ -1,0 +1,5 @@
+[
+ {"ref": "$ov", "type": "issue", "tags": ["bug"], "links": {"part_of": ["REQ-079"]},
+  "title": "Parse index grow: a failed at_ resize after tags_ grew leaves at_ short (heap overflow)",
+  "body": "core/parse/extract_site.cpp grew tags_ and at_ together under one tags_.size() check; under allocation failure at_.resize threw after tags_ grew, so the next message skipped the grow and group() read past at_ (ASan 2026-11-24).\n\nFix (b7eacbd): each array checked on its own.\n\nAcceptance: the fault-injection test 'a message failing after its ADT state change...' passes under ASan."}
+]
