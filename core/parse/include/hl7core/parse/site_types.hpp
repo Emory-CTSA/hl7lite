@@ -121,7 +121,7 @@ struct SessionReport {
   } visit_to_bed;
   // frugal: ISS-476  gauges of the ADT state after the last message (3.3): open placements (adt_state.placements; frugal: ISS-531),
   // alias names; frugal: ISS-524  beds known (adt_state.beds)
-  std::uint64_t adt_patients = 0, adt_aliases = 0, adt_beds = 0;
+  std::uint64_t adt_placements = 0, adt_aliases = 0, adt_beds = 0;
 };
 
 // frugal: ISS-242  the counters a SessionOutcome reports, read before and after one message: WarnSnap::of(r) before add(), then
@@ -187,7 +187,7 @@ void for_each_counter(const SessionReport& r, const Site& prof, F&& fn) {
   fn("", std::string_view("bad_utf8"), v(r.bad_utf8));   // frugal: ISS-321
   fn("adt_state", std::string_view("aliases"), v(r.adt_aliases));   // frugal: ISS-476  gauges, a group of its own, last
   fn("adt_state", std::string_view("beds"), v(r.adt_beds));             // frugal: ISS-524
-  fn("adt_state", std::string_view("placements"), v(r.adt_patients));   // frugal: ISS-531  was adt_state.patients
+  fn("adt_state", std::string_view("placements"), v(r.adt_placements));   // frugal: ISS-531  was adt_state.patients
 }
 
 // The batches of take(): bed kinds in site `kinds` order, adt_event, visit_to_bed, message_unrouted, message_error.

@@ -1518,7 +1518,7 @@ struct ParsePlanExtractor::SiteLayer {
     return o;
   }
   void gauges() {   // frugal: ISS-476  the ADT state gauges of the report
-    rep_.adt_patients = state_.placements();   // frugal: ISS-531  adt_state.placements
+    rep_.adt_placements = state_.placements();   // frugal: ISS-531  adt_state.placements
     rep_.adt_aliases = state_.aliases();
     rep_.adt_beds = state_.beds();   // frugal: ISS-524
   }

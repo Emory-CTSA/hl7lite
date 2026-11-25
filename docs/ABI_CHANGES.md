@@ -85,7 +85,7 @@ from ABI 9 on.
   `errors.adt_chain_limit`): a reject, an ID or bed text whose ADT-state hash chain passes the probe bound (crafted collisions) rolls
   the message back and writes one message_error row (was an exception out of add). Gauges: `adt_state.beds` added (beds known);
   `adt_state.patients` renamed `adt_state.placements` (it counts open placements); the group is now aliases, beds, placements, so
-  `bad_utf8` moves one position further from the end. C++ `SessionReport::adt_beds` added (`adt_patients` keeps its name).
+  `bad_utf8` moves one position further from the end. C++ `SessionReport::adt_beds` added; `adt_patients` renamed `adt_placements`.
 - Rows, same step (ISS-521, review F-I1): the stale test uses a placement's time only once it is confirmed (another message of the
   same source has reached it); a future-dated message never blocks its bed.
 

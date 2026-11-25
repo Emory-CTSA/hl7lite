@@ -54,7 +54,7 @@ _NEW = tuple.__new__
 
 class Outcome(NamedTuple):
     kind: str
-    error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid), else None
+    error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid, too_large, adt_chain_limit), else None
     rows: int          # bed and adt_event rows stored (visit_to_bed rows not included)
     control_id: str
     warnings: tuple = ()  # frugal: ISS-242  this message's counts, in _WARN_NAMES order (dropped_no_pid, pid_conflict, no_period, unknown, errors)
@@ -77,7 +77,7 @@ class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
     too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, visit_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict,
     rows, unchanged, stale, displaced, merge_conflict, end_by_bed, unit_displaced}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321),
-    adt_state{patients, aliases} (gauges of the ADT state, ISS-476). Attribute access
+    adt_state{aliases, beds, placements} (gauges of the ADT state, ISS-476, ISS-524, ISS-531). Attribute access
     mirrors the keys. visit_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
     gives no patient id is not stored, counted dropped_no_pid (bed rows are kept; null_pid stays 0); a PID-3 id and an OBX
     mrn that are both present and differ count pid_conflict (DV-11). ISS-476: obs counts the observations, rows the
@@ -94,7 +94,7 @@ class Report(dict):
 class Outputs:
     """The batches of Session.take(): bed (= bed_to_observation, by site kind name), adt_events, visit_to_bed,
     message_unrouted (a message with an unknown dispatch: code unknown_kind, ISS-146), message_error (a rejected message:
-    utf8, parse, multiple_msh, missing_pid); `site` = the name of the site
+    utf8, parse, multiple_msh, missing_pid, too_large, adt_chain_limit); `site` = the name of the site
     that parsed them (batch metadata, no longer a per-row column: ISS-144)."""
 
     # frugal: ISS-144

@@ -121,7 +121,7 @@ void run_corpus(const string& set, const string& corpus, const string& text, std
   const auto& c = rep.visit_to_bed;
   Fnv cf;
   for (const std::uint64_t v : {c.obs, c.null_pid, c.null_time, c.dropped_no_pid, c.pid_conflict, c.rows, c.unchanged, c.stale, c.displaced,
-                                c.merge_conflict, rep.adt_patients, rep.adt_aliases, rep.bad_utf8, c.unit_displaced, c.end_by_bed})
+                                c.merge_conflict, rep.adt_placements, rep.adt_aliases, rep.bad_utf8, c.unit_displaced, c.end_by_bed})
     cf.num(v);
   const auto hex = [](std::uint64_t h) {
     char buf[32];
@@ -241,7 +241,7 @@ TEST_CASE("adt dump: visit_to_bed rows of the whole synthetic corpora", "[.][adt
       const auto& p = rep.visit_to_bed;
       std::ofstream st(string(dir) + "/" + set + "-" + c + ".stats");
       st << "messages " << n << "\nobs " << p.obs << "\nrows " << p.rows << "\nunchanged " << p.unchanged << "\nstale " << p.stale
-         << "\ndisplaced " << p.displaced << "\nmerge_conflict " << p.merge_conflict << "\nadt_patients " << rep.adt_patients
+         << "\ndisplaced " << p.displaced << "\nmerge_conflict " << p.merge_conflict << "\nadt_placements " << rep.adt_placements
          << "\nadt_aliases " << rep.adt_aliases << "\nunit_displaced " << p.unit_displaced << "\nend_by_bed " << p.end_by_bed
          << "\npid_conflict " << p.pid_conflict << "\n";
     }
