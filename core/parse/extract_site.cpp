@@ -1724,11 +1724,15 @@ void ParsePlanExtractor::reset_site_report() {
 }
 // frugal: ISS-476  ISS-479  a new ADT state (3.4): the maps are cleared; take, reset_stream and reset_report keep them
 void ParsePlanExtractor::reset_adt_state() {
+  if (!site_) return;   // frugal: ISS-535  no site: nothing to reset
   site_->state_.clear();
   site_->gauges();
 }
 const Site& ParsePlanExtractor::site() const { return *site_->prof_; }
-void ParsePlanExtractor::reset_stream() { site_->tres_.reset(); }
+void ParsePlanExtractor::reset_stream() {
+  if (!site_) return;   // frugal: ISS-535  no site: nothing to reset
+  site_->tres_.reset();
+}
 void ParsePlanExtractor::release_parse_index() {   // frugal: ISS-397
   site_->msg_.release_index();
   site_->res_.release_rewrite_memory();   // frugal: ISS-392

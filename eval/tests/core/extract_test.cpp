@@ -451,6 +451,14 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
   CHECK(r.rep.values.too_wide == 0);
 }
 
+// frugal: verifies ISS-535
+TEST_CASE("extract: reset_stream and reset_adt_state on a ParsePlanExtractor without a site do not crash") {
+  Rig r;   // built from the EngineContext only: no site
+  r.ex.reset_stream();
+  r.ex.reset_adt_state();
+  SUCCEED();
+}
+
 // frugal: verifies REQ-055
 // frugal: verifies DES-041
 TEST_CASE("extract: ParsePlanExtractor routes through profile value_rules (OBR.4 class and OBX.2); no rules leaves routing unchanged") {
