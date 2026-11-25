@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -1714,9 +1715,18 @@ const SessionOutcome& ParsePlanExtractor::store_outputs(std::string_view msg, st
   s.outs_ = outputs;
   return s.add(msg, source_offset);
 }
-const std::vector<std::string>& ParsePlanExtractor::site_bed_names() const { return site_->bed_names_; }
-const std::vector<const KindSpec*>& ParsePlanExtractor::site_bed_specs() const { return site_->bed_specs_; }
-const SessionReport& ParsePlanExtractor::site_report() const { return site_->rep_; }
+const std::vector<std::string>& ParsePlanExtractor::site_bed_names() const {
+  assert(site_);   // frugal: ISS-539
+  return site_->bed_names_;
+}
+const std::vector<const KindSpec*>& ParsePlanExtractor::site_bed_specs() const {
+  assert(site_);   // frugal: ISS-539
+  return site_->bed_specs_;
+}
+const SessionReport& ParsePlanExtractor::site_report() const {
+  assert(site_);   // frugal: ISS-539
+  return site_->rep_;
+}
 void ParsePlanExtractor::reset_site_report() {
   site_->rep_ = {};
   site_->rep_.init_kinds(site_->prof_->kinds.size());
@@ -1728,15 +1738,22 @@ void ParsePlanExtractor::reset_adt_state() {
   site_->state_.clear();
   site_->gauges();
 }
-const Site& ParsePlanExtractor::site() const { return *site_->prof_; }
+const Site& ParsePlanExtractor::site() const {
+  assert(site_);   // frugal: ISS-539
+  return *site_->prof_;
+}
 void ParsePlanExtractor::reset_stream() {
   if (!site_) return;   // frugal: ISS-535  no site: nothing to reset
   site_->tres_.reset();
 }
 void ParsePlanExtractor::release_parse_index() {   // frugal: ISS-397
+  if (!site_) return;   // frugal: ISS-539  no site: nothing to do
   site_->msg_.release_index();
   site_->res_.release_rewrite_memory();   // frugal: ISS-392
 }
-void ParsePlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) { site_->tres_.set_debug_log(fn, user); }
+void ParsePlanExtractor::site_debug_log(void (*fn)(void* user, const char* line), void* user) {
+  if (!site_) return;   // frugal: ISS-539  no site: nothing to do
+  site_->tres_.set_debug_log(fn, user);
+}
 
 }  // namespace hl7core

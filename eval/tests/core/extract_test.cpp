@@ -452,10 +452,13 @@ TEST_CASE("extract: a value_rules plan overrides the type plan (Resolver::plan_f
 }
 
 // frugal: verifies ISS-535
-TEST_CASE("extract: reset_stream and reset_adt_state on a ParsePlanExtractor without a site do not crash") {
+// frugal: verifies ISS-539
+TEST_CASE("extract: reset_stream, reset_adt_state, site_debug_log and release_parse_index on a ParsePlanExtractor without a site do not crash") {
   Rig r;   // built from the EngineContext only: no site
   r.ex.reset_stream();
   r.ex.reset_adt_state();
+  r.ex.site_debug_log(nullptr, nullptr);
+  r.ex.release_parse_index();
   SUCCEED();
 }
 

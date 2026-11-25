@@ -847,11 +847,12 @@ class ParsePlanExtractor {
   // The Session form (open_site with options): one message into the caller's batches (O5): site_bed_specs() order, then
   // SessionOutputs::fixed() order, all of them. std::invalid_argument on a wrong count.
   const SessionOutcome& store_outputs(std::string_view msg, std::int64_t source_offset, std::span<RecordBatch* const> outputs);
+  // site extractors only (precondition): site_bed_names, site_bed_specs, site_report assert a site
   const std::vector<std::string>& site_bed_names() const;
   const std::vector<const KindSpec*>& site_bed_specs() const;
   const SessionReport& site_report() const;
   void reset_site_report();
-  const Site& site() const;
+  const Site& site() const;   // site extractors only (precondition)
   void reset_stream();
   void reset_adt_state();       // frugal: ISS-476  clear the ADT state (visit-to-bed map, aliases)
   void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)
