@@ -1586,7 +1586,10 @@ struct ParsePlanExtractor::SiteLayer {
     std::uint64_t mshx = 0;    // frugal: ISS-478  MSH after the first (an ADT message's duplicate_segment)
     bool obx_early = false;
     const std::size_t nseg = m.segment_count();
-    if (tags_.size() < nseg) tags_.resize(nseg), at_.resize(nseg);   // frugal: ISS-234  grow only (entries [0, nseg) are written before read)
+    // frugal: ISS-234  grow only (entries [0, nseg) are written before read); each array checked on its own: a failed at_ grow
+    // after tags_ grew must not leave at_ short for the next message (ASan 2026-11-24, heap overflow at group())
+    if (tags_.size() < nseg) tags_.resize(nseg);
+    if (at_.size() < nseg) at_.resize(nseg);
     tags_[0] = kMsh;
     std::fill(disp_first_.begin(), disp_first_.end(), kUnresolved);
     for (std::size_t i = 1; i < nseg; ++i) {
