@@ -1,0 +1,11 @@
+[
+ {"ref": "$a", "type": "issue", "tags": ["bug"], "links": {"part_of": ["REQ-032"]},
+  "title": "Bench trees: an object with an empty ninja deps record is never rebuilt (stale runner)",
+  "body": "build/release hl7core_runner.o had #deps 0 (depfile likely removed by a concurrent ninja); a44486a's SessionReport change never recompiled it, so visit_to_bed rows read 0.\n\nFix: rebuild_bench_trees (eval/benches/tests/bench_trees.py) cleans #deps-0 objects before building and holds a per-tree flock; test_bench_runtime.py build/release tests use the bench_trees fixture.\n\nAcceptance: test_bench_trees.py case with a depfile-less ninja rule: the object is found and cleaned before the build."},
+ {"ref": "$b", "type": "issue", "tags": ["bug"], "links": {"part_of": ["REQ-032"]},
+  "title": "run_bench: a deadline-cut pass can be the reported median sample",
+  "body": "_child_run (eval/benches/run_bench.py) keeps the deadline-cut pass among the samples; the median is sometimes that pass (threads=4: 87 of 99 messages); SPEC.md says otherwise.\n\nFix: drop the cut pass when a whole pass exists (msgs_subset false, wall_capped true); a cut pass is reported only when no whole pass exists; SPEC.md updated.\n\nAcceptance: fast _child_run test (4 whole passes + a cut pass at the median: 99 messages); the slow parallelism test asserts not msgs_subset."},
+ {"ref": "$c", "type": "issue", "tags": ["bug"], "links": {"part_of": ["REQ-079"]},
+  "title": "Site getters and site_debug_log/release_parse_index dereference a null site_",
+  "body": "site(), site_report(), site_bed_names(), site_bed_specs(), site_debug_log(), release_parse_index() (core/parse/extract_site.cpp) use site_ unchecked; null on a non-site extractor (follows ISS-535).\n\nFix: the four reference getters assert site_ and are documented as site-only (extract.hpp); site_debug_log and release_parse_index return early.\n\nAcceptance: the ISS-535 test also calls site_debug_log and release_parse_index on a non-site extractor."}
+]
