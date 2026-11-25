@@ -232,17 +232,17 @@ def _cpp():
 
 
 def _go():
-    p = BENCH / "runners" / "go" / "build" / "hl7bench-go"
+    p = ROOT / "build" / "bench-runners" / "go" / "hl7bench-go"
     return [str(p)] if p.exists() else None
 
 
 def _rust():  # HL7BENCH_RUST_BIN: a build outside eval/benches/third_party (the offline cargo index of that tree may not match the installed cargo)
-    p = Path(os.environ.get("HL7BENCH_RUST_BIN", BENCH / "third_party" / "rust-target" / "release" / "hl7bench-rust"))
+    p = Path(os.environ.get("HL7BENCH_RUST_BIN", ROOT / "build" / "bench-runners" / "rust-target" / "release" / "hl7bench-rust"))
     return [str(p)] if p.exists() else None
 
 
 def _java():
-    d = Path(os.environ.get("HL7BENCH_JAVA_CLASSES", BENCH / "runners" / "java" / "build"))
+    d = Path(os.environ.get("HL7BENCH_JAVA_CLASSES", ROOT / "build" / "bench-runners" / "java"))
     if not shutil.which("java") or not (d / "Runner.class").exists() or not HAPI.is_dir():
         return None
     cp = f"{d}{os.pathsep}{HAPI}/*"

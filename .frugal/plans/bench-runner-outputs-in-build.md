@@ -19,3 +19,10 @@ Test: the bench-marked tests (`eval/perf/bench_tests.cmd`), which build and run 
 
 ## Trace map
 - CAP-006 > REQ-032 (benchmark harness); no new item (layout change, no new logic)
+
+## Files
+- `.gitignore`
+- `eval/benches/RESULTS_NOTES.md`
+- `eval/benches/results/phase-e-timing.md`
+- `eval/benches/runners/manifest.json`
+- `eval/benches/runners/dotnet/Directory.Build.props`

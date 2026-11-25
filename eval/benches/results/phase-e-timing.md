@@ -84,3 +84,9 @@ E2 = prototype-report.md round 5 (2026-11-24, prototype runner on the round-4 co
 ## Files
 `block.py` (driver), `summarize.py` (tables), `block.log`, `A-*.json` / `B-*.json` (every sample), `G*.json` (idle samples, exit codes),
 `G*.log` (gate output).
+
+## Owner decisions (2026-11-25)
+- synth_churn vitals20 new g1 (81 cycles over the E2 limit, not slower than HEAD-before in the same session): accepted.
+- The four readings (both corpus sets; pass = final median <= E2 median + E2 spread; the synth_churn gate log is the new
+  gate baseline; the nanobind gate on synth_churn): confirmed.
+- Python full-take/full-rows 0.84-0.94x of f1e5bcf: find the cause now (ISS-540), before the phase closes.

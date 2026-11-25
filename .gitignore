@@ -72,8 +72,6 @@ eval/benches/corpus
 eval/benches/corpus_repro/
 eval/benches/corpus_sample/
 eval/benches/third_party/
-eval/benches/runners/dotnet/obj/
-eval/benches/runners/dotnet/bin/
 .ccache/
 # reports from user-supplied (possibly PHI) corpora: numbers only, but never committed by accident
 eval/benches/results/phi_*

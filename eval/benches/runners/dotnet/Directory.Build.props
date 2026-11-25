@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- build outputs live under the repo's build/, not next to the sources -->
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../../../../build/bench-runners/dotnet/obj/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

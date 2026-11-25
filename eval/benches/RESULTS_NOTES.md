@@ -6,7 +6,7 @@ Synthetic fixtures only. Reports: `eval/benches/results/<name>.json` (hl7bench/1
 - `rust-hl7-parser`: crate hl7-parser (Apache-2.0) pinned to **0.2.0**. 0.3.0 does not compile on rustc 1.75
   (E0716 in parser/subcomponent.rs); transitive pins: thiserror 2.0.12, serde 1.0.210, indexmap 2.5.0, syn 2.x
   (newer ones need rustc >= 1.77 or edition2024). Parsed with `lenient_segment_separators=true` (accepts \r, \n, \r\n).
-  Locked in `eval/benches/runners/rust/Cargo.lock`. Target dir: `eval/benches/third_party/rust-target`.
+  Locked in `eval/benches/runners/rust/Cargo.lock`. Target dir: `build/bench-runners/rust-target`.
 - `go-esequiel378-hl7`: `github.com/esequiel378/hl7` v0.1.0 (MIT, schema-less `ParseGeneric` per record). It declares
   `go 1.24`; only go 1.22 is installed and the toolchain download host (storage.googleapis.com) is outside the allowed
   list, so a copy of the module is kept in `eval/benches/third_party/esequiel378-hl7` with only the go.mod `go` line changed
