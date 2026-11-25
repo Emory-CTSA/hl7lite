@@ -1367,6 +1367,9 @@ def _child_run(a):
         while not done:
             dl, rb = pass_deadline()
             r = _slim_pass(stream_pass(paths, pool, dl))
+            if not r[8] and rb and results:  # frugal: ISS-538  the row deadline cut this pass: drop it, report the median of the whole ones
+                wall_capped, done = True, True
+                continue
             results.append(r)
             total += r[0]
             passes += 1

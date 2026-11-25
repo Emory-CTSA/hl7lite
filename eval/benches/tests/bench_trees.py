@@ -1,6 +1,9 @@
 """Rebuild of the build trees the bench tests run against (the dev loop never rebuilds them, so a core or profile change
 leaves them stale). A tree that was never configured (no build.ninja) is skipped, as the tests skip when it is absent."""
+import fcntl
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -26,9 +29,25 @@ def bench_tree_commands(root: Path):
     return cmds
 
 
+def empty_dep_objects(tree: Path):
+    """Objects whose `ninja -t deps` record lists no dependency (`#deps 0`): a depfile lost to a concurrent ninja in the tree, so a header
+    change never rebuilds them. [] when ninja is absent or the tree has no deps log. frugal: ISS-537"""
+    if shutil.which("ninja") is None:
+        return []
+    p = subprocess.run(["ninja", "-C", str(tree), "-t", "deps"], capture_output=True, text=True)
+    return re.findall(r"^(\S.*?): #deps 0,", p.stdout, re.M) if p.returncode == 0 else []
+
+
 def rebuild_bench_trees(root: Path, run=subprocess.run):
-    """Run each build (a no-op when current). Returns the failure message "rebuild failed: <cmd>" of the first failing one, else None."""
+    """Run each build (a no-op when current), under a lock on the tree so concurrent builds of one tree do not overlap; objects with an
+    empty dependency record are cleaned first so they rebuild. Returns "rebuild failed: <cmd>" of the first failing build, else None. frugal: ISS-537"""
     for cmd in bench_tree_commands(root):
-        if run(cmd, capture_output=True).returncode != 0:
-            return "rebuild failed: " + " ".join(cmd)
+        tree = Path(cmd[2])
+        with open(tree / ".bench_rebuild.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stale = empty_dep_objects(tree)
+            if stale:
+                run(["ninja", "-C", str(tree), "-t", "clean", *stale], capture_output=True)
+            if run(cmd, capture_output=True).returncode != 0:
+                return "rebuild failed: " + " ".join(cmd)
     return None

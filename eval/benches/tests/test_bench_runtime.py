@@ -551,6 +551,7 @@ def test_slow_marker_registered_and_excluded_by_default():
     assert "not slow" in cfg["addopts"]
 
 
+@pytest.mark.usefixtures("bench_trees")  # frugal: ISS-537
 def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
     """frugal: verifies ISS-139. The C++ hl7core runner runs `full` (bed-centric builder) and reports the same lexical counts as extract."""
     exe = BENCH.parent.parent / "build" / "release" / "eval" / "benches" / "runners" / "hl7core" / "hl7core_runner"
@@ -587,6 +588,7 @@ def test_cpp_hl7core_full_task_matches_extract_counts(tmp_path):
 
 
 # frugal: verifies ISS-534
+@pytest.mark.usefixtures("bench_trees")  # frugal: ISS-537
 def test_cpp_hl7core_full_passes_each_start_from_no_adt_state(tmp_path):
     """F-T1: the worker's Session is reset at each pass start (warm-up included), so every pass stores the first pass's visit_to_bed rows
     and none is stale: all-pass rows = (passes + 1) x the rows of a 1-pass run's (1 + 1) passes / 2."""

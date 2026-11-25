@@ -389,6 +389,7 @@ def test_file_level_parallelism_same_results_and_effective_threads(tmp_path):
     by = _rows(tmp_path, _tiny_dir(tmp_path), 4, budget="2")
     assert sorted(by) == [1, 4]  # min(4, 50) == 4
     assert by[1]["messages"] == by[4]["messages"] and by[1]["checks"] == by[4]["checks"]
+    assert not by[4].get("msgs_subset")  # frugal: verifies ISS-538
     assert by[1]["bytes"] == by[4]["bytes"] and by[1]["errors"] == by[4]["errors"]
     # loose on purpose: timing on a shared/small box is noisy; this only catches catastrophic regressions
     assert by[4]["msgs_per_s"] >= 0.25 * by[1]["msgs_per_s"]
@@ -1259,3 +1260,28 @@ def test_summarize_notes_a_wall_capped_row():
          "passes": 1, "seconds": 1.0, "msgs_per_s": 3.0, "mb_per_s": 1.0, "p50_us": 1.0, "p99_us": 2.0,
          "peak_rss_kb": 2048, "errors": 0, "wall_capped": True, "msgs_subset": True}
     assert any("wall cap (1 passes run)" in ln for ln in summarize.table([r]))
+
+
+# frugal: verifies ISS-538
+def test_deadline_cut_pass_is_dropped_when_whole_passes_exist(tmp_path, monkeypatch):
+    """The row deadline cuts the fifth pass (87 of 99 messages, wall time at the median): the row is the median of the four whole passes."""
+    import argparse
+    from array import array
+    d, _ = _stream(tmp_path, [[GOOD, GOOD]])
+    walls = iter([0.5, 0.1, 0.2, 0.3, 0.4, 0.25])  # warm-up, four whole passes, the cut pass
+    calls = []
+
+    def sp(paths, pool, deadline):
+        w = next(walls)
+        calls.append(w)
+        whole = len(calls) < 6
+        return (w, 10, 5, 5, 0, array("d", [1e-5]), 99 if whole else 87, 1000, whole, [])
+    monkeypatch.setattr(run_bench, "stream_pass", sp)
+    monkeypatch.setattr(run_bench, "WALL_CAP_FACTOR", 0)  # the row deadline is already due: it binds every pass
+    out = tmp_path / "c.json"
+    lst = run_bench.write_list("g", sorted(d.glob("*.hl7")), tmp_path)
+    run_bench.child_run(argparse.Namespace(contestant="hl7lite", task="extract", corpus=None, corpus_list=str(lst),
+                                           label="g", threads=1, budget=100, min_passes=5, out=str(out)))
+    row = json.loads(out.read_text())["row"]
+    assert len(calls) == 6 and row["passes"] == 4 and row["messages"] == 99 and row["seconds"] == 0.3
+    assert not row["msgs_subset"] and row["wall_capped"] is True

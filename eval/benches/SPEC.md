@@ -220,7 +220,8 @@ per-pass parse) included, reaches max(budget, 2 s) x 3; so a fast operation on a
 exactly min-passes passes.
 Python children also apply the cap as a row deadline from child start (after the library is built), covering the untimed prefix check and
 every pass (a pass stops at min(budget deadline, row deadline)); a row the deadline cuts is flagged `wall_capped` with the passes run, the
-cut pass is the sample (`msgs_subset`), and a cut prefix check is not compared (`prefix_checks` null). The parent's child timeout is
+cut pass is dropped when a whole measured pass exists (the median of the whole passes; `msgs_subset` false), and is the sample
+(`msgs_subset`) only when none does (ISS-538), and a cut prefix check is not compared (`prefix_checks` null). The parent's child timeout is
 budget x 3 + 300 s. (ISS-352)
 Threads default to hardware concurrency for runners that support it; also run threads=1.
 
