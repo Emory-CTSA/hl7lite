@@ -13,10 +13,12 @@ ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
 in-run check also need those siblings idle (busy_limit of the sibling set), and name the busy sibling when a pair waits or is discarded.
+ISS-545: each row prints its cycles ratio B/A; one above the row's cached layout band top (gate_base.cached_band, hi + (hi - lo);
+no band -> no flag) gets "cycles: needs gate.py timed pairs" (a screen is not a cycles verdict).
 ISS-438: counts are per message per pass: perf counts the whole process, the runner's warm-up pass included (stat).
 ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
-frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438
+frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545
 """
 import datetime
 import json
@@ -31,6 +33,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.append(str(Path(__file__).resolve().parent))  # frugal: ISS-545  gate_base (appended: must not shadow modules)
+import gate_base  # noqa: E402
 # HL7CORE_SYNTH_DIR: another synthetic corpus set (e.g. a worktree's regenerated eval/benches/gen_synth_corpus.py output)
 SYNTH = Path(os.environ.get("HL7CORE_SYNTH_DIR") or ROOT / "eval/benches/data/synth_churn")  # frugal: ISS-518  was data/synth (frozen: its random times are stale under ISS-511)
 if str(ROOT / "eval/benches") not in sys.path:  # appended: must not shadow other modules
@@ -391,6 +395,15 @@ def stat(core, runner, args, corpus, tmp):
     return v["instructions"] / n, v["cycles"] / n
 
 
+def build_tree(runner):
+    """frugal: ISS-545  The build tree a runner sits in (<tree>/eval/benches/runners/hl7core, with core/libhl7core.a), or None."""
+    r = Path(runner).resolve()
+    for p in r.parents:
+        if (p / "core" / "libhl7core.a").exists():
+            return p if r.is_relative_to(p / "eval" / "benches" / "runners" / "hl7core") else None
+    return None
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if shutil.which("perf") is None:  # frugal: ISS-301  fail up front, not with exit 127 mid-run
@@ -410,6 +423,7 @@ def main(argv=None):
     for t in skip:
         print(f"{t} rows skipped: a runner has no --task {t}", flush=True)
     cfg = rows(len(argv) > 3 and argv[3] == "nog1", old, store, skip)
+    tree = build_tree(a)   # frugal: ISS-545  the base build tree: its cached layout band flags a cycles rise
     cpus = os.sched_getaffinity(0)
     core = pin_core(cpus)
     q = Quiet(cpus, core)
@@ -437,8 +451,9 @@ def main(argv=None):
                         res[s].append(stat(core, (a, b)[s], side_args(name, args, eng[s]), path, tmp))
                 (ai, _), (bi, _) = (best_spread([x[0] for x in r]) for r in res)
                 (ac, asp), (bc, bsp) = (best_spread([x[1] for x in r]) for r in res)
+                flag = gate_base.cycles_flag(bc / ac, gate_base.cached_band(tree, f"{c}/{name}")) if tree else None   # frugal: ISS-545
                 print(f"| {c} | {name} | {ai:,.0f} | {bi:,.0f} | {bi / ai:.3f} | {ac:,.0f} ({asp:,.0f}) | {bc:,.0f} ({bsp:,.0f}) "
-                      f"| {bc / ac:.3f} | {q.share()} |", flush=True)
+                      f"| {bc / ac:.3f} | {q.share()} |{' ' + flag if flag else ''}", flush=True)
 
 
 if __name__ == "__main__":

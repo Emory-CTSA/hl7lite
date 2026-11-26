@@ -11,7 +11,8 @@ Release configure with -DHL7CORE_BUILD_BENCH=ON. --core defaults to the highest 
 
 --python (ISS-246): BASE and HEAD are build trees (the dir holding python/hl7core, e.g. build/release); runs
 eval/benches/run_bench.py hl7core-py full-take at group 1 and 100 and full-rows, same pinning, best of N, selecting the package
-per side with PYTHONPATH=<tree>/python. Gates: g100 not slower, g1 faster, full-rows within noise. Build a base tree like
+per side with PYTHONPATH=<tree>/python. Gates: g100 not slower, g1 faster, full-rows within noise. ISS-541: runs every corpus of each set synth_churn, synth_visits and
+synth_stays (rows labelled set/corpus, same criteria; HL7CORE_SYNTH_DIR set: that one set). Build a base tree like
 the runner above with -DHL7CORE_BUILD_PYTHON=ON.
 The full-take g1 row (take() + touch per message, hundreds of us/msg) runs on a corpus prefix of N messages, N derived at
 runtime from a measured base-side pass rate so one pass takes about PASS_S seconds; g100 and full-rows keep the whole corpus.
@@ -23,7 +24,7 @@ ISS-376: the timed part holds build/meas/timing.lock EXCLUSIVE (no external floc
 sides are copied to equal-length temp paths before timing (runner file, or with --python the <tree>/python dir put on
 PYTHONPATH) and deleted after. --base-sha SHA: BASE is the reused tree eval/perf/gate_base.py base_tree builds (the python tree
 with --python).
-frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349, ISS-376
+frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349, ISS-376, ISS-541
 """
 import argparse
 import contextlib
@@ -118,9 +119,23 @@ def auto_cfg(cfg, python, classes):
     return [c for c in cfg if c[0].startswith("session")] if "session" in classes else []
 
 
-def corpus_path(name):
-    """The synthetic corpus file of a corpus name; HL7CORE_SYNTH_DIR selects the set (pstat.SYNTH)."""
-    return pstat.SYNTH / f"{name}.hl7"
+def corpus_path(name, synth=None):
+    """The synthetic corpus file of a corpus name; HL7CORE_SYNTH_DIR selects the set (pstat.SYNTH); synth: another set dir."""
+    return (synth or pstat.SYNTH) / f"{name}.hl7"
+
+
+# frugal: ISS-541
+PY_SETS = ("synth_churn", "synth_visits", "synth_stays")  # the synthetic corpus sets of eval/benches/data
+
+
+def corpus_runs(corpora, python, env=None, data=None):
+    """frugal: ISS-541  [(label, path)] the gate runs: runner mode, or HL7CORE_SYNTH_DIR set: each corpus of the one set
+    (label = corpus name); --python: each corpus of every set in PY_SETS (label = set/corpus, each its own rows)."""
+    env = os.environ if env is None else env
+    if not python or env.get("HL7CORE_SYNTH_DIR"):
+        return [(c, corpus_path(c)) for c in corpora]
+    data = data or ROOT / "eval/benches/data"
+    return [(f"{s}/{c}", corpus_path(c, data / s)) for s in PY_SETS for c in corpora]
 
 
 def harness_root(tree):
@@ -181,8 +196,7 @@ def main(argv=None):
     q = Quiet(os.sched_getaffinity(0), a.core)
     print(f"core {a.core}, busy limit {q.limit:.1f} of {len(q.others)} other CPUs", flush=True)
     tmp = tempfile.TemporaryDirectory()  # the g1 prefix files; removed at exit
-    for c in a.corpus:
-        corpus = corpus_path(c)
+    for c, corpus in corpus_runs(a.corpus, a.python):
         res = {(n, b): [] for n, _ in cfg for b in bins}
         g1 = corpus
         if a.python:  # frugal: ISS-295  g1 on a prefix sized to ~PASS_S s per pass
@@ -192,7 +206,7 @@ def main(argv=None):
                 return row_rate(json.loads(out.read_text())[0]) or 1.0
             total = count_records(corpus)
             n1 = calibrate_prefix(corpus, total, measure, tmp.name)
-            g1 = Path(tmp.name) / f"{c}_g1.hl7"
+            g1 = Path(tmp.name) / f"{c.replace('/', '_')}_g1.hl7"
             write_prefix(corpus, n1, g1)
             print(f"{c}: full-take g1 on the first {n1} of {total} messages", flush=True)
         q.reset()

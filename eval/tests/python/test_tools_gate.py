@@ -612,3 +612,34 @@ def test_link_command_and_seeded_member_order(tmp_path):  # frugal: verifies ISS
     assert gb.shuffled(m, 0) == m and sorted(gb.shuffled(m, 1)) == sorted(m)
     assert gb.shuffled(m, 1) == gb.shuffled(m, 1) != gb.shuffled(m, 2) != m
     assert gb.cpu_model("processor\t: 0\nmodel name\t: Fake CPU @ 1GHz\n") == "Fake CPU @ 1GHz"
+
+
+# ---------------------------------------------------------------- ISS-545: the screen counts cycles
+def test_pstat_screen_flags_cycles_above_the_band_top():  # frugal: verifies ISS-545
+    gb = sys.modules["gate_base"]
+    flag = gb.cycles_flag(1.03, (0.995, 1.0075))   # equal instructions are not an input; band top 1.02
+    assert flag and flag.startswith("cycles: needs gate.py timed pairs") and "1.030" in flag
+    assert gb.cycles_flag(1.015, (0.995, 1.0075)) is None   # within the band top
+    assert gb.cycles_flag(1.03, None) is None   # no band: no flag
+
+
+def test_cached_band_reads_the_cache_only(tmp_path):  # frugal: verifies ISS-545
+    gb = sys.modules["gate_base"]
+    tree = tmp_path / "t"
+    tree.mkdir()
+    cache = tmp_path / "band.json"
+    assert gb.cached_band(tree, "mixed/new g1", cache=cache, model="m") is None   # no cache: nothing measured
+    cache.write_text(json.dumps({"m": {str(tree.resolve()): {"mixed/new g1": {"lo": 0.99, "hi": 1.01, "time": 1e12}}}}))
+    assert gb.cached_band(tree, "mixed/new g1", cache=cache, model="m") == (0.99, 1.01)
+    assert gb.cached_band(tree, "mixed/new g1", cache=cache, model="other") is None
+    assert pstat.build_tree(tmp_path / "x") is None
+
+
+# ---------------------------------------------------------------- ISS-541: gate_ab --python corpus sets
+def test_python_gate_runs_every_corpus_of_the_three_sets():  # frugal: verifies ISS-541
+    ab = sys.modules["gate_ab"]
+    runs = ab.corpus_runs(["mixed", "vitals"], True, env={}, data=Path("/d"))
+    assert [l for l, _ in runs] == [f"{s}/{c}" for s in ("synth_churn", "synth_visits", "synth_stays") for c in ("mixed", "vitals")]
+    assert runs[2][1] == Path("/d/synth_visits/mixed.hl7")
+    assert [l for l, _ in ab.corpus_runs(["mixed"], False, env={})] == ["mixed"]   # runner mode: the one set
+    assert [l for l, _ in ab.corpus_runs(["mixed"], True, env={"HL7CORE_SYNTH_DIR": "/x"})] == ["mixed"]

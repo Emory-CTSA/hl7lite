@@ -257,6 +257,23 @@ def _load(path):
         return {}
 
 
+def cached_band(tree, key, cache=None, model=None):
+    """frugal: ISS-545  The cached layout band (lo, hi) of a row on this host and base tree (layout_band's cache, not older
+    than the tree), or None: nothing is measured."""
+    hit = _load(cache or ROOT / "build/meas/layout_band.json").get(model or cpu_model(), {}).get(str(Path(tree).resolve()), {}).get(key)
+    return (hit["lo"], hit["hi"]) if hit and hit.get("time", 0) >= tree_time(tree) else None
+
+
+def cycles_flag(ratio, band):
+    """frugal: ISS-545  Text when a head/base cycles ratio is above the row's noise band top (hi + (hi - lo), as the gate's
+    layout verdict), else None; no band -> None."""
+    if band is None:
+        return None
+    lo, hi = band
+    top = hi + (hi - lo)
+    return f"cycles: needs gate.py timed pairs ({ratio:.3f} above band top {top:.3f})" if ratio > top else None
+
+
 def layout_band(tree, base_runner, key, time_relink, n, cache=None, relink=relinks, model=None, clock=time.time,
                 log=print):
     """frugal: ISS-367  This host's link-order spread for one row: (lo, hi) of the cycles ratio relink/base over n
