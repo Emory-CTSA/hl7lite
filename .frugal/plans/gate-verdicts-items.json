@@ -1,0 +1,5 @@
+[
+ {"ref": "$g", "type": "issue", "tags": ["feature"], "links": {"part_of": ["REQ-032"]},
+  "title": "Gate verdicts appended to eval/benches/results/gates.jsonl; past verdicts reconstructed",
+  "body": "gate.py / gate_ab.py append one JSON line per completed run (machine, base, head, per-row decisions and ratios, verdict) to the tracked eval/benches/results/gates.jsonl; historic verdicts reconstructed from build/meas logs, commit messages and items (source=reconstructed, evidence=path/sha/item). Plan: .frugal/plans/gate-verdicts.md.\n\nAcceptance: a test run writes a schema-valid line to a tmp ledger; gates.jsonl holds the reconstructed history with evidence for every line."}
+]
