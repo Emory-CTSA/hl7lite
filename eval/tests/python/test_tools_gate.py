@@ -635,6 +635,37 @@ def test_cached_band_reads_the_cache_only(tmp_path):  # frugal: verifies ISS-545
     assert pstat.build_tree(tmp_path / "x") is None
 
 
+def test_screen_vitals20_row_uses_the_vitals_band():  # frugal: verifies ISS-546
+    gb = sys.modules["gate_base"]
+    assert [gb.band_corpus(c) for c in ("vitals20", "vitals", "mixed", "waveform", "hl7-2-large")] == [
+        "vitals", "vitals", "mixed", "waveform", "hl7-2-large"]
+    asked = []
+
+    def band_for(key, _time_relink):
+        asked.append(key)
+        return (0.995, 1.0075)
+    args = (Path("/t"), "/base", "vitals20", "new g1", [], [], 1.03, "0", set(), Path("/tmp"), Path("/c"))
+    flag = pstat.cycles_check(*args, band_for=band_for)
+    assert asked == ["vitals/new g1"] and flag and flag.startswith("cycles: needs gate.py timed pairs")
+    assert pstat.cycles_check(*args[:6], 1.0, *args[7:], band_for=band_for) is None and len(asked) == 1   # <= 1: not measured
+
+
+def test_screen_band_measures_a_missing_band_then_uses_the_cache(tmp_path):  # frugal: verifies ISS-546
+    gb = sys.modules["gate_base"]
+    tree, made, relink = _band_env(tmp_path)
+    cache = tmp_path / "layout_band.json"
+    kw = dict(cache=cache, relink=relink, model="cpu X", log=lambda *a, **k: None)
+    ratios = {"r1": 1.0058, "r2": 0.9949, "r3": 1.0007}
+    assert gb.cached_band(tree, "vitals/new g1", cache=cache, model="cpu X") is None
+    band = gb.screen_band(tree, "base", "vitals/new g1", ratios.get, 3, clock=lambda: os.path.getmtime(tree / gb.RUNNER_REL) + 10, **kw)
+    assert band == (0.9949, 1.0058) and made == [[1, 2, 3]]   # measured
+    assert gb.cycles_flag(1.03, band)   # then flags
+    assert gb.screen_band(tree, "base", "vitals/new g1", None, 3, **kw) == band and len(made) == 1   # fresh cache: no measuring
+    assert gb.screen_band(tree, "base", "vitals/new g1", ratios.get, 3, **{**kw, "relink": None}) == band   # relink never used
+    assert gb.screen_band(tmp_path / "none", "base", "vitals/new g1", None, 3, cache=tmp_path / "x.json",
+                          relink=lambda *a: (_ for _ in ()).throw(gb.LayoutUnavailable("no build")), log=print) is None
+
+
 # ---------------------------------------------------------------- ISS-541: gate_ab --python corpus sets
 def test_python_gate_runs_every_corpus_of_the_three_sets():  # frugal: verifies ISS-541
     ab = sys.modules["gate_ab"]

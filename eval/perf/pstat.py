@@ -13,12 +13,14 @@ ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
 in-run check also need those siblings idle (busy_limit of the sibling set), and name the busy sibling when a pair waits or is discarded.
+ISS-546: vitals20 rows use the vitals band (gate_base.band_corpus); a band missing on this host/base is measured and cached
+(gate_base.screen_band, as gate.py does).
 ISS-545: each row prints its cycles ratio B/A; one above the row's cached layout band top (gate_base.cached_band, hi + (hi - lo);
 no band -> no flag) gets "cycles: needs gate.py timed pairs" (a screen is not a cycles verdict).
 ISS-438: counts are per message per pass: perf counts the whole process, the runner's warm-up pass included (stat).
 ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
-frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545
+frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545, ISS-546
 """
 import datetime
 import json
@@ -404,6 +406,25 @@ def build_tree(runner):
     return None
 
 
+def cycles_check(tree, base, corpus, name, args, base_eng, ratio, core, cpus, tmp, path, band_for=None):
+    """frugal: ISS-546  The cycles flag of a screen row (gate_base.cycles_flag) against its layout band: the corpus maps to
+    gate.py's band corpus (vitals20 -> vitals, gate_base.band_corpus); a band missing or older than the tree is measured
+    and cached as gate.py does (gate_base.screen_band). A ratio at or below 1 is under every band top: not measured.
+    band_for(key, time_relink) replaces screen_band (tests)."""
+    if not tree or ratio <= 1.0:
+        return None
+    import gate  # lazy: gate imports pstat
+    key = f"{gate_base.band_corpus(corpus)}/{name}"
+
+    def time_relink(relinked):
+        row = gate.Row(gate_base.band_corpus(corpus), name, args, (side_args(name, args, base_eng),) * 2)
+        row.path = path
+        return gate.time_pairs(row, lambda s, t: stat(core, (base, relinked)[s], [*t.args, *t.side_args[0]], t.path, tmp),
+                               Quiet(cpus, core), gate.MIN_PAIRS)
+    band = (band_for or (lambda k, t: gate_base.screen_band(tree, base, k, t, gate.LAYOUT_SEEDS)))(key, time_relink)
+    return gate_base.cycles_flag(ratio, band)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if shutil.which("perf") is None:  # frugal: ISS-301  fail up front, not with exit 127 mid-run
@@ -451,7 +472,7 @@ def main(argv=None):
                         res[s].append(stat(core, (a, b)[s], side_args(name, args, eng[s]), path, tmp))
                 (ai, _), (bi, _) = (best_spread([x[0] for x in r]) for r in res)
                 (ac, asp), (bc, bsp) = (best_spread([x[1] for x in r]) for r in res)
-                flag = gate_base.cycles_flag(bc / ac, gate_base.cached_band(tree, f"{c}/{name}")) if tree else None   # frugal: ISS-545
+                flag = cycles_check(tree, a, c, name, args, eng[0], bc / ac, core, cpus, tmp, path)   # frugal: ISS-545
                 print(f"| {c} | {name} | {ai:,.0f} | {bi:,.0f} | {bi / ai:.3f} | {ac:,.0f} ({asp:,.0f}) | {bc:,.0f} ({bsp:,.0f}) "
                       f"| {bc / ac:.3f} | {q.share()} |{' ' + flag if flag else ''}", flush=True)
 

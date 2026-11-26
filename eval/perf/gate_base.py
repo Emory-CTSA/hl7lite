@@ -308,6 +308,22 @@ def layout_band(tree, base_runner, key, time_relink, n, cache=None, relink=relin
     return lo, hi
 
 
+def band_corpus(corpus):
+    """frugal: ISS-546  The layout-band corpus of a screen corpus: its name without a trailing repeat count (vitals20 ->
+    vitals, the band gate.py keys); a name without one is its own."""
+    return corpus.rstrip("0123456789") or corpus
+
+
+def screen_band(tree, base_runner, key, time_relink, n, cache=None, **kw):
+    """frugal: ISS-546  The row's layout band for the pstat screen: the cached one, else (missing or older than the tree)
+    measured and cached by layout_band, as gate.py does. -> (lo, hi), or None (no quiet pairs, or the base cannot be relinked)."""
+    try:
+        return layout_band(tree, base_runner, key, time_relink, n, cache=cache, **kw)
+    except (LayoutUnavailable, subprocess.CalledProcessError, OSError) as e:
+        print(f"{key}: no layout band: {e}", flush=True)
+        return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["build"]:
         sys.exit(locked_build(sys.argv[2:]))
