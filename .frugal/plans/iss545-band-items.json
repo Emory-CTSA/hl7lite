@@ -1,0 +1,5 @@
+[
+ {"ref": "$f", "type": "issue", "tags": ["bug"], "links": {"part_of": ["ISS-540"]},
+  "title": "pstat screen cycles flag rarely fires: no band for vitals20, cache-only lookup",
+  "body": "ISS-545's flag reads gate.py's cached layout bands only (keys mixed/vitals/waveform); screen rows use vitals20 and a band missing on this host/base gives no flag.\n\nFix (owner 2026-11-26, option a): pstat maps vitals20 to the vitals band and measures a missing band with gate_base.layout_band (cached as gate.py does). Files: eval/perf/pstat.py, eval/perf/gate_base.py.\n\nAcceptance: test_tools_gate.py: a vitals20 row uses the vitals band; a missing band is measured (stubbed) and then flags."}
+]
