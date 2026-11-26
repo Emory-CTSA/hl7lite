@@ -1,0 +1,115 @@
+DRAFT: the lead finalises this record after the timing results (placeholders marked TBD).
+
+# Phase E review fixes, validate, ABI 8 and nanobind: record (2026-11-19 .. 2026-11-21)
+
+Branch `phase-e`, commits `f09ea83..a274391` (about 130 commits; f09ea83 is the phase D close). Plans:
+`.frugal/plans/review-2026-11-19-code.md`, `review-2026-11-19-ops.md`, `abi8-nanobind.md`, `api-review-stages.md` (open work).
+Reviews: `docs/reviews/2026-11-19-*.md`; frugal issues seen: `docs/reviews/2026-11-21-frugal-issues.md`.
+frugal usage phase label: TBD.
+
+## Scope and owner decisions
+- Phase E starts from phase D f09ea83 on a new branch (owner, 2026-11-19); starting commit dbb2c66 (REQ-077).
+- Order from the code review plan: security, S1 matcher, correctness, framing out of core (D9), design (D2 last), speed (gated), docs;
+  then ISS-390 (nanobind). The ops review adds validate (REQ-076) and message parse/get in C ABI 8 and Python (REQ-077).
+- Owner decisions recorded in the plan: ABI 8 and nanobind in one night, owner review in the morning (9102f8e); S1 rewrite
+  memory, S6b cost and constants, S5 cap (0cb4231, 62fb350); ISS-410 core literals with owner answers (2c3315d).
+- Owner 2026-11-20/21: ISS-436 accepted at its parse cost, redo cheaper before commit; ISS-437 tree/4; ISS-435 operation gate
+  rows move from phase F into phase E, with a C-ABI store-loop row that gates I6 (5c80b01, a274391).
+- ISS-388 decided: a runner flag skips the lexical check in gate runs; benchmark runs keep it (fd6d198).
+
+## What landed
+
+### Security (S1, S3-S10)
+- S1 ISS-392: linear-time regex (parser, NFA, Pike VM, formatter, lazy DFA bounded by program size) replaces `std::regex` on
+  message text (4111bd4, 2a0bf7d, 4c37082, bbefb57); rewrites stay linear (46fce8c); dead-bit memory capped at
+  `max_message_bytes` and released after outliers (ef994f4).
+- S3 ISS-394 nested LIST and element-type validation (d0c6a75); S4 ISS-395 dispatch ref tags resolved once per message (f91a7a3);
+  S5 ISS-396 per-process `text_hash` seed and OBX-3 memo cap (54c2c6c).
+- S6 ISS-397: opt-in `max_message_bytes` (ba80333), tables freed after outliers (b63b58d), BatchPool spares zeroed (8d73581),
+  outlier constants documented (834089c).
+- S7 ISS-398 `guard()` on every C entry (d134d45); S8 ISS-399 fold debug name check (b1fc446); S9 ISS-400 `.h7ct` always
+  verified (cd0b616); S10 ISS-401 reject-row text on a reused string (a9ff580); D6 ISS-406 runtime ISA check (ed015fc).
+- e597714: `hl7c_enum_name` read the group as an integer (UBSan invalid enum load, found by ASan+UBSan).
+
+### Framing out of core (D9, ISS-409)
+- Buffer splitting and MLLP moved into `tools/io` with resync and counters, `hl7io_split_buffer` C API (452ae92, 87e2c89);
+  memchr line ends (d47c1d7, ISS-421); `hl7c_split_buffer` deprecated (3a6d182) then removed in ABI 8 (ccbd7fb);
+  Python split API removed from `_core` (d782cb3); testing helpers `split_buffer`/`add_buffer` (c5d9dee); docs 81d6b72.
+
+### Correctness
+- ISS-411 empty spec from a null table (963283f); ISS-418 and ISS-408 routing tables capped at 255 plans, bad built-in table
+  aborts (acdeacb); ISS-419 handles allocated before taking batches (8fa992b); ISS-414 lean store row rolls back on a
+  throw (db64e0a); ISS-404 per-batch epoch for open runs (9bf773f); ISS-407 `Session::bed_kinds()` (10f8bc3);
+  ISS-420 ASCII-only lower-casing of unit names (8ab58e6).
+- ISS-393, 423, 427, 429, 430 docs and test fixes (373c4e6 and the commits it groups).
+
+### Design (D2-D10, I-items)
+- ISS-403 coding-table pins checked at tool time only (cad264c); ISS-413 `Site::trusted_` removed (2b87d2c); ISS-417 one tag
+  packer, UTF-8 rule and hash mix (ec79831); ISS-428 "site" instead of "profile" in C++ comments (fb9faf9).
+- ISS-410 core literals from the spec or site profile: MSH-9 component map generated (a96c100), `default_version` (d272b20),
+  error-text cap named (2c3a4fe), memo size derived and `memo_entries` option (1c6358a), period units with UCUM defaults
+  (1c0c24d), `kJump`/`kLinearMax` calibrated at configure time (a36e816).
+- ISS-402 (D2) header cycles: not committed at the time of this draft; the work is staged in the working tree
+  (`site_types.hpp`, `batch_report.hpp`, `parse_batch.hpp`, `parsers/time_zone.hpp`).
+
+### ABI 8, nanobind, Python Message and Validator
+- ABI 8 (ccbd7fb, dfe2bbf): `hl7c_message_*` over core `Message`/`field_part` (REQ-077, ISS-432); `HL7C_NO_EXTRAS` (D5, ISS-405);
+  split API removed; `abi_surface` regenerated once with `--allow-breaking`; compat baseline `compat/abi8` pinned (1485b2b).
+- `hl7c_validate_*` over a parsed message (61f87f7). Python migration notes (7f59c0f).
+- ISS-390 nanobind port (f66dd9e): `_core`, `_testing`, `_bench` on nanobind, abi3 wheel (cp312), S2 view lifetime (views own the
+  Batch, `store_*` raise `BufferError` while views exist), I7 zero-copy input from str, bytes or buffers. Extras column maps to
+  `large_list<struct>` in `Records.to_arrow` (1c70616).
+- Python `Message`, `Validator` and `set_extras(None)` (1c11b6c; ISS-433, REQ-076, ISS-405).
+
+### Validate (REQ-076, DES-058)
+- Field-rule table generator, SHA pinned (060e006, ISS-424, ISS-431); `FieldRuleTable` and `Validator` in core/parse
+  (f13cd68, ISS-425); bench runner validate task (3c96c5b, ISS-426); `max_issues` capped at 2^20 with a warning (3656a06).
+
+### Speed items and gate outcome so far
+| item | result | state |
+|---|---|---|
+| ISS-412 I2 slice_field fallback dropped (e544674) | instructions B/A 0.999-1.000 on 9 rows; escape-heavy rows unmeasured | implemented |
+| ISS-422 O1 skip valid_utf8 for ASCII | bed rows over the 0.2% limit | dropped (7d5df60) |
+| ISS-415 I5 one Outcome per site (460ed7d) | instructions -0.4..-0.9% on Session rows; cycle gate waits for a quiet machine | accepted, not implemented |
+| ISS-416 I6 store binding cache per (binding, version, batch) (3d806af) | no gate row reaches the path yet; needs the ISS-435 store-loop row | accepted, not implemented |
+| ISS-436 find_segment 4-byte heads (772061f) | hl7-2-large get -75% instructions, parse +3.6%; owner: redo cheaper | accepted, gate pending |
+Gate outcome after the timing batch: TBD.
+
+## Benchmarks
+- tree/4: every contestant times parse plus visit; `--reuse-parsed` removed from tree; earlier tree rows superseded (8625bfb, ISS-437).
+- hl7core-py rows for parse, get and validate; op checksums equal `hl7core_runner` (34a01fc, ISS-434).
+- ISS-435 operation gate rows (parse, get, validate x corpora, plus store-loop row): not built yet.
+
+## Dev loop and agent workflow
+- Slow ctests skipped by default, narrower component rules, bench trees rebuilt by a fixture (d1573e9); pre-check step
+  `eval/perf/precheck.cmd` and `docs/AGENT_PROMPT.md` (ba9a4a6); ccache sized from presets, worktrees share it (44fbc4d);
+  linked worktrees use the main checkout's build/refs (98f40b4); timing lock taken in the main checkout and median-of-5
+  calibration (80fdb91); tests find paths through one `source_root()` (4ae0a6b); `tools/io` builds on request (f68aed9).
+- Agent template: no heredoc edits, absolute worktree paths (2080c2e); worktree isolation with baseRef head (41a9c2c);
+  frugal report entries 12-15 (7b73d20). 11 frugal issues recorded (f576afa, now 16 entries in the report).
+- d8aa045: `session_test` modified `n` twice in one expression (`-Wsequence-point` UB), fixed.
+
+## Open and why
+- ISS-415, ISS-416, ISS-436: speed gates pending a quiet machine and the ISS-435 rows.
+- ISS-402: staged, uncommitted; ISS-391 (parent) closes after ISS-402, 415, 416.
+- ISS-435: rows not built; ISS-300 stays deferred until after I2, I5, I6 (planner designs "open only needed rows").
+- Stage 12 (spec YAML update) waits for the hl7 spec update; ISS-220 (kernel record) waits for a quiet-machine slot.
+- Waiting for the owner: ISS-108, ISS-275 (see `frugal plan status`).
+
+## Timing results
+| check | result |
+|---|---|
+| gate.py reg (extraction rows) vs f09ea83 | TBD |
+| ISS-436 instruction A/B, parse/get/validate | TBD |
+| ISS-415 cycle gate | TBD |
+| tree/4 and hl7core-py rows rerun | TBD |
+| test_matrix.sh (7 presets), slow, bench, packaging | TBD |
+
+## Process lessons
+- An agent wrote into the main checkout after the shell cwd reset between Bash calls; use absolute worktree paths only
+  (2080c2e) and the write guard proposed as frugal issue 13.
+- Builds were started twice after a `sleep` returned while the first still ran; wait for the completion notice (AGENTS.md rule).
+- Load from overlapping builds and tests disturbed timing; timing runs take the lock in the main checkout (80fdb91).
+- Agent reports were lost when a run ended without a report file; frugal issue 14 (enforce at SubagentStop), report file in 7b73d20.
+- frugal problems seen (set-status groups, stale worktree trace links, one-label ctest exclusion, commit hook judging the
+  whole command line, no index in a new worktree) are sent upstream in `docs/reviews/2026-11-21-frugal-issues.md`.

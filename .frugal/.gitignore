@@ -20,3 +20,6 @@ busy.lock
 dirty
 dirty.*
 index-hook.lock
+/cov-build/
+inherit.cache
+/agents/

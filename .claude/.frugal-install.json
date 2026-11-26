@@ -23,7 +23,7 @@
       "permissions": {
         "hooks": [
           {
-            "command": "input=$(cat); case \"$input\" in *frugal\\ *|*.frugal/items*|*pytest*|*commit*|*config.toml*|*.claude*|*opencode*|*.agents*) if [ -x \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" ]; then printf %s \"$input\" | \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" permit --hook; elif command -v frugal >/dev/null 2>&1; then printf %s \"$input\" | frugal permit --hook; fi;; *'\"tool_name\":\"Bash\"'*) ;; *) if [ -x \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" ]; then printf %s \"$input\" | \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" permit --hook; elif command -v frugal >/dev/null 2>&1; then printf %s \"$input\" | frugal permit --hook; fi;; esac; true",
+            "command": "input=$(cat); t=${input#*'\"transcript_path\":\"'}; case \"$t\" in \"$input\") p=$input;; *) p=\"${input%%'\"transcript_path\":\"'*}${t#*'\"'}\";; esac; case \"$p\" in *frugal\\ *|*.frugal*|*pytest*|*ctest*|*commit*|*--all*|*config.toml*|*.claude*|*opencode*|*.agents*|*'>'*|*tmp*|*TMP*|*'\"agent_id\"'*|*cp\\ *|*mv\\ *|*tee\\ *|*sed\\ *|*dd\\ *|*rm\\ *|*rmdir\\ *|*unlink\\ *|*shred\\ *|*ln\\ *|*touch\\ *|*truncate\\ *|*install\\ *|*rsync\\ *|*patch\\ *|*mkdir\\ *|*chmod\\ *|*unzip\\ *|*tar\\ *|*git\\ *|*perl\\ *|*python\\ *|*python3\\ *) if [ -x \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" ]; then printf %s \"$input\" | \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" permit --hook; elif command -v frugal >/dev/null 2>&1; then printf %s \"$input\" | frugal permit --hook; fi;; *'\"tool_name\":\"Bash\"'*) ;; *) if [ -x \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" ]; then printf %s \"$input\" | \"$CLAUDE_PROJECT_DIR/.venv/bin/frugal\" permit --hook; elif command -v frugal >/dev/null 2>&1; then printf %s \"$input\" | frugal permit --hook; fi;; esac; true",
             "event": "PreToolUse",
             "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit"
           }
@@ -76,7 +76,6 @@
             "Bash(.venv/bin/frugal resume *)",
             "Bash(.venv/bin/frugal reuse *)",
             "Bash(.venv/bin/frugal scaffold list *)",
-            "Bash(.venv/bin/frugal select *)",
             "Bash(.venv/bin/frugal stack *)",
             "Bash(.venv/bin/frugal status *)",
             "Bash(.venv/bin/frugal symbol *)",
@@ -132,7 +131,6 @@
             "Bash(frugal resume *)",
             "Bash(frugal reuse *)",
             "Bash(frugal scaffold list *)",
-            "Bash(frugal select *)",
             "Bash(frugal stack *)",
             "Bash(frugal status *)",
             "Bash(frugal symbol *)",
@@ -163,9 +161,14 @@
             "Bash(.venv/bin/frugal issue approve *)"
           ]
         }
+      },
+      "worktree": {
+        "keys": {
+          "[\"worktree\", \"baseRef\"]": "head"
+        }
       }
     }
   },
-  "frugal_version": "0.3.6",
+  "frugal_version": "0.3.8",
   "schema": 1
 }

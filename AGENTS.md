@@ -15,6 +15,8 @@
   conversation on every tool call); everyone runs only the tests a change reaches (full suite only when selection says
   `full`, is empty or ambiguous, or before a release); at most two agents in flight. When a phase ends:
   `frugal usage collect`, then `frugal usage phase set NAME ...` or a `Phase: NAME` commit trailer.
+- Start code-editing agents with `isolation: "worktree"` (Agent tool; `worktree.baseRef = "head"` branches from your HEAD),
+  give them absolute worktree paths, then review and commit their staged work.
 - Do not commit generated caches, build trees, or secrets.
 - Hand off with `frugal handoff --write --plan --todos --memory-dir --session`.
 - Don't overbuild: no unasked options, layers or generality; offer additions instead.
