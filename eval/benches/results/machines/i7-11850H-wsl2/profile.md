@@ -28,11 +28,13 @@ another machine are not comparable to them except as ratios measured on that mac
   timing (`iss540-cause.md`, `iss540-final.md`), ADT prototype rounds (`adt-prototype.md`), kernel records (`kernel_2026-11-17_*.jsonl`).
 - `layout_band.json` (here): gate.py's measured noise bands per (CPU, tree, row) at 2026-11-22; tree keys made repo-relative.
 - `meas-text.tar.xz` (here): the text results of `build/meas` (gate and screen logs, mstat/pstat tables, per-item measurement
-  directories, prototype variants), 910 files; copied source trees and any path naming phi/real/emory left out; absolute home
-  paths rewritten (`/home/<user>/src/hl7lite/` -> repo-relative). File list: `meas-text.files.txt`.
+  directories, prototype variants, `.out` gate outputs, `.dis` disassembly listings), 1121 files; copied
+  source trees and any path naming phi/real/emory left out; absolute home paths rewritten (`/home/<user>/src/hl7lite/` ->
+  repo-relative) with each file's original mtime kept. File list: `meas-text.files.txt`.
   Extract: `tar -xJf meas-text.tar.xz` (unpacks under `build/meas/`).
 - `tmp-text.tar.xz` (here): text results and logs from the repo's untracked `tmp/` (gate_iss382*, gate-after-round, ab-*, timing-e
   drivers and logs, night runs), 196 files, same filters and path rewrite; list `tmp-text.files.txt`.
-- `eval/benches/results/gates.jsonl`: gate verdicts; the 80 runs before 2026-11-26 are reconstructed (ISS-548, `source:
-  "reconstructed"`, each with evidence: a `build/meas/...` path inside `meas-text.tar.xz`, a commit or an item).
+- `eval/benches/results/gates.jsonl`: gate verdicts; the 145 runs before 2026-11-26 are reconstructed (ISS-548/549/550, `source:
+  "reconstructed"`, each with evidence: a `build/meas/...` or `tmp/...` path inside the archives here, a commit or an item).
+  `reconstruct/reconstruct.py` regenerates all of them; compare mode prints "ledger: up to date".
 - Not kept (regenerable, host-specific): perf/callgrind profiles, corpus copies, relinked and base build trees (`build/cmp`, `build/refs`).

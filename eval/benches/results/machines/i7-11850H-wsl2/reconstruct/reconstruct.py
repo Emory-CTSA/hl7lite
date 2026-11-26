@@ -1,15 +1,15 @@
-"""Reconstruct the gate ledger lines of pstat.py, phase2.py, block.py, mstat.py and custom runs on this laptop (ISS-549).
+"""Reconstruct every "source": "reconstructed" line of the gate ledger for runs on this laptop (ISS-548, ISS-549, ISS-550).
 
     python eval/benches/results/machines/i7-11850H-wsl2/reconstruct/reconstruct.py [--src DIR] [--write]
 
 Sources (read-only): the machine archives ../meas-text.tar.xz and ../tmp-text.tar.xz (extracted to a temp dir), or with
 --src a directory holding the same build/meas/... and tmp/... files (the main checkout while they exist); commit dates from git;
 stated results quoted verbatim from commits, items and plans. Only what a source states is filled; unknown = null.
-Lines this script owns: source "reconstructed" with tool pstat.py / phase2.py / block.py / mstat.py / custom, and five gate.py /
-gate_ab.py runs the ISS-548 reconstruction missed (MISSED, by evidence path). Every other line of
-eval/benches/results/gates.jsonl is kept byte for byte; the owned lines are merged in by ts (a new line goes after existing
-lines of an equal ts). Without --write: compare only, exit 1 when the file differs from the regenerated one.
-frugal: ISS-549
+Lines this script owns: every line with source "reconstructed": gate.py / gate_ab.py runs (ISS-548 lines, iss548(); five more
+ISS-549 found, missed()) and pstat.py / phase2.py / block.py / mstat.py / custom runs (ISS-549). Every other line of
+eval/benches/results/gates.jsonl (live runs) is kept byte for byte; the owned lines are merged in by ts (a new line goes after
+existing lines of an equal ts). Without --write: compare only, exit 1 when the file differs from the regenerated one.
+frugal: ISS-549, ISS-550
 """
 import argparse
 import json
@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,10 +28,6 @@ LEDGER = ROOT / "eval/benches/results/gates.jsonl"
 TOOLS = ("pstat.py", "phase2.py", "block.py", "mstat.py", "custom")
 MACHINE = {"cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz", "cores": 8,
            "os": "Linux 6.18.33.2-microsoft-standard-WSL2"}
-# archive members rewritten by the path scrub (their archive mtime is the scrub time): the main checkout's mtime, read 2026-11-26
-PINNED_MTIME = {"build/meas/adt-proto2/mstat5-synth.txt": "2026-11-24T18:06:48+00:00",
-                "build/meas/adt-proto2/mstat5-synth_stays.txt": "2026-11-24T18:06:48+00:00",
-                "build/meas/adt-proto2/mstat5-synth_visits.txt": "2026-11-24T18:06:48+00:00"}
 CHATTER = ("busy ", "quiet after", "still busy", "SMT sibling", "pair discarded", "DONE")
 GATES_SH = "base/head from the step's command in the main checkout's tmp/timing-e/gates.sh"
 
@@ -45,8 +41,6 @@ class Src:
         return (self.root / rel).read_text(encoding="utf-8")
 
     def ts(self, rel):
-        if rel in PINNED_MTIME:
-            return PINNED_MTIME[rel]
         return datetime.fromtimestamp(int((self.root / rel).stat().st_mtime), timezone.utc).isoformat(timespec="seconds")
 
 
@@ -318,7 +312,7 @@ def custom(src):
 # ---------------------------------------------------------------- gate.py / gate_ab.py runs the ISS-548 lines missed
 GAB = ("tmp/ab-noise.txt", "tmp/ab-rerun.txt", "tmp/ab-iss294.txt")
 GPY = ("tmp/gate_iss382.log", "tmp/gate_iss382b.log")
-MISSED = GAB + GPY  # owned by this script by evidence path; the other gate.py / gate_ab.py lines are not touched
+MISSED = GAB + GPY
 
 
 def gate_ab_py(src, rel, **kw):
@@ -334,22 +328,192 @@ def gate_ab_py(src, rel, **kw):
                 rows, kw.pop("verdict", None), rel, "log mtime", note="; ".join(keep), **kw)
 
 
-def gate_py(src, rel):
-    """A gate.py reg log: the row table (decision: reason) and the verdict line."""
+def gate_log(src, rel, base=None, head=None, ts=None, ts_from="log mtime", **kw):
+    """A gate.py log: the row table (decision: reason; 'None' = not decided), the verdict line, mode and base tree.
+    """
     text = src.text(rel)
     rows = []
     for c, _ in table_rows(text):
         dec, _, reason = c[9].partition(": ")
         timed = bool(c[1])
-        rows.append({"row": c[0], "decision": dec, "instr_ratio": num(c[3]) if timed else None,
+        # keep mode marks its target rows 'row (target)'; the ISS-548 lines carry the bare row name
+        rows.append({"row": c[0].removesuffix(" (target)"), "decision": None if dec == "None" else dec,
+                     "instr_ratio": num(c[3]) if timed else None,
                      "cycles_ratio": float(re.search(r"\(([\d.]+)\)", c[6])[1]) if timed else None, "pairs": int(c[7]),
                      "reason": reason})
     verdict = next(ln.split()[0] for ln in text.splitlines() if ln.startswith(("PASS", "FAIL", "INCONCLUSIVE")))
-    base = re.search(r"^base tree (\w+): ", text, re.M)[1]
+    tree = re.search(r"^base tree (\w+): ", text, re.M)
     mode = re.search(r"^(\w+): core ", text, re.M)[1]
-    auto = next(ln.strip() for ln in text.splitlines() if ln.startswith("rows auto:"))
-    return line(src.ts(rel), "gate.py", mode, base, None, sorted({r["row"].split("/")[0] for r in rows}), rows, verdict, rel,
-                "log mtime", related=["ISS-382"], note=auto)
+    return line(ts or src.ts(rel), "gate.py", mode, base or (tree and tree[1]), head,
+                sorted({r["row"].split("/")[0] for r in rows}), rows, verdict, rel, ts_from, **kw)
+
+
+def gate_py(src, rel):
+    """A gate.py reg log of ISS-382 (the 'rows auto' line kept as the note)."""
+    auto = next(ln.strip() for ln in src.text(rel).splitlines() if ln.startswith("rows auto:"))
+    return gate_log(src, rel, related=["ISS-382"], note=auto)
+
+
+def gate_ab_log(src, rel, mode="python", base=None, head=None, ts=None, ts_from="log mtime", verdict=None, **kw):
+    """A gate_ab.py log: per corpus '### <corpus>: best of N (median)' and rows base | head | head/base [| base/Session |
+    head/Session] (head/Session kept as head_session, the runner mode of 2026-11-12).
+    """
+    text = src.text(rel)
+    rows = []
+    for sec in text.split("\n### ")[1:]:
+        corpus, n = re.match(r"(\S+): best of (\d+)", sec).groups()
+        for c, _ in table_rows(sec):
+            r = {"row": f"{corpus}/{c[0]}", "decision": None, "msgs_ratio": num(c[3]), "pairs": int(n), "reason": None}
+            if len(c) > 5:
+                r["head_session"] = num(c[5])
+            rows.append(r)
+    tree = re.search(r"^base tree (\w+): ", text, re.M)
+    return line(ts or src.ts(rel), "gate_ab.py", mode, base or (tree and tree[1]), head,
+                sorted({r["row"].rsplit("/", 1)[0] for r in rows}), rows, verdict, rel, ts_from, **kw)
+
+
+# ---------------------------------------------------------------- gate.py / gate_ab.py runs of the ISS-548 lines (ISS-550)
+# Per log: the fields a log does not hold (base/head shas, commits, items, notes), as ISS-548 stated them; rows, corpora,
+# verdict, mode and a 'base tree' sha come from the log itself.
+M = "build/meas/"
+TE = GATES_SH  # timing-e steps: base/head from the step's command in tmp/timing-e/gates.sh
+TE_REL = TE + "; head build/release (sha not recorded)"
+ISS328 = ("ISS-328 attempt 1 (build/meas/iss328.patch: f64 extern templates + floats_lock out of line; build_B.log compiles "
+          "number_kernels.cpp, ctime_*.txt 27.2 -> 15.7 s): HEAD (A) vs the patch (B)")
+ISS328_CONTROL = ("ISS-328 attempt 1, the same-procedure HEAD control: HEAD rebuilt as A2 (build_A2.log, done 05:17:57 UTC, "
+                  "between the two runs) vs the patch (B); same rise as gate_reg.txt")
+PHASE_E = "head = phase-E final 46a9997 (phase-e-timing/results.md)"
+ISS544 = "head = e954553 + build/meas/iss540/iss544.patch"
+GATE_LOGS = [
+    ("iss328/gate_reg.txt", dict(related=["ISS-328"], note=ISS328)),
+    ("iss328/gate_reg_control.txt", dict(related=["ISS-328"], note=ISS328_CONTROL)),
+    ("iss310/gate.log", {}),
+    ("iss307_gate.log", dict(also=["ISS-307"])),
+    ("iss307_gate2.log", dict(also=["1777eb3", "ISS-307"])),
+    ("req075/gate_reg.log", dict(related=["REQ-075"])),
+    ("req075/gate_reg2.log", dict(related=["REQ-075"])),
+    ("iss309/gate_quiet.log", dict(also=["5f62813"], related=["ISS-367"],
+                                   note="owner accepted vitals/bed g100 +1.6% cycles as layout (5f62813)")),
+    *((f"s0/{f}", {}) for f in ("gate.log", "gate2.log", "gate3.log", "gate4.log", "gate5.log", "gate6.log")),
+    *((f"iss367/{f}", dict(related=["ISS-367"])) for f in ("step1_gate.log", "step1_gate2.log", "step5_gate_A0_A4.log",
+                                                            "gate_iss367.log")),
+    ("req075b/gate_reg.log", dict(related=["REQ-075"])),
+    ("req075b/gate_reg2.log", dict(also=["d8e2fc0", "REQ-075"])),
+    ("cumulative_gate.log", {}),
+    ("iss290_gate.log", dict(also=["bb97f6a"])),
+    ("stage11_gate.log", dict(also=["b1754ce"])),
+    ("timing-e/s2a.log", dict(base="d8aa045", head="ef994f4", note=TE)),
+    ("timing-e/s2a-max9.log", dict(base="d8aa045", head="ef994f4", note=TE)),
+    ("timing-e/s2b.log", dict(base="a274391", head="361a1c6", note=TE)),
+    ("timing-e/s2b-max9.log", dict(base="a274391", head="361a1c6", note=TE)),
+    ("timing-e/s4.log", dict(base="build/refs/i6base", note=TE_REL)),
+    ("timing-e/s3.log", dict(base="4419b97", head="772061f", note=TE)),
+    ("timing-e/s5.log", dict(base="1485b2b", head="460ed7d", note=TE)),
+    ("timing-e/s6.log", dict(base="e708511", head="944f12d", note=TE)),
+    ("timing-e/s7.log", dict(base="2c3a4fe", head="1c6358a", note=TE)),
+    ("timing-e/s7-max9.log", dict(base="2c3a4fe", head="1c6358a", note=TE)),
+    ("timing-e/i438.log", dict(base="21969b4", head="0203f34", note=TE)),
+    ("timing-e/i449.log", dict(base="488e0be", head="3f3092d", note=TE)),
+    ("timing-e/i449-max9.log", dict(base="488e0be", head="3f3092d", note=TE)),
+    ("timing-e/i448.log", dict(base="3f3092d", head="73bc29b", note=TE)),
+    ("timing-e/i448-max9.log", dict(base="3f3092d", head="73bc29b", note=TE)),
+    ("timing-e/i468.log", dict(base="build/refs/i468base", note=TE_REL)),
+    ("timing-e/s4b.log", dict(base="build/refs/i6base", also=["ISS-416"], note=TE_REL)),
+    ("timing-e/s5b.log", dict(base="1485b2b", head="460ed7d", note=TE)),
+    ("timing-e/s5b-max9.log", dict(base="1485b2b", head="460ed7d", note=TE)),
+    ("timing-e/s8.log", dict(note=TE_REL + "; the step ran twice (both exit 1), the log holds the last")),
+    ("timing-e2/s1-iss300.log", {}),
+    ("timing-e2/s2-iss481.log", {}),
+    ("timing-e2/s3-adt-synth.log", {}),
+    ("timing-e2/s6-cumulative.log", {}),
+    ("timing-e2/s6-cumulative-stays.log", dict(related=["ISS-493"],
+                                               note="void: meant for synth_stays but ran the old synth set (ISS-493)")),
+    *((f"iss489-wt/iss489/gate-{v}.txt", {}) for v in ("B0-stays", "B0-synth", "U-stays", "U-synth")),
+    ("phase-e-timing/G1-gate-churn-c2a28c4.log", dict(head="46a9997", note=PHASE_E + "; corpora synth_churn")),
+    ("phase-e-timing/G2-gate-stays-3cd6768.log", dict(head="46a9997", note=PHASE_E + "; HL7CORE_SYNTH_DIR=synth_stays; FAIL "
+                                                      "expected by the plan (informational, not a revert trigger)")),
+]
+TIMED = "build/meas/iss540/timed/"
+TIMED_TZ = timezone(timedelta(hours=-5))  # timed.log prints the laptop's local time (EST, UTC-5)
+AB_LOGS = [
+    ("p_gate.out", dict(mode="runner", head="4906f22", also=["9237442"],
+                        note="head from 9237442 ('gates at 4906f22'); the file's first table (phase2.py) is not a gate.py/"
+                        "gate_ab.py run")),
+    ("p_gate2.out", dict(mode="runner", base="4906f22", also=["2086275", "ISS-234"],
+                         note="base from ISS-234 ('4906f22 measured 0.96 / 0.94 / 0.94 in the same run'); owner accepted the "
+                         "gap (2086275)")),
+    ("iss310-gate.txt", dict(note="mixed and vitals ran on a busy host (busy 99-100%, noisy)")),
+    ("iss310g/gate.log", dict(also=["671df9a"])),
+    ("timing-e/abi3.log", dict(base="c7f329c", note=TE + ": base c7f329c built without abi3 (build/cmp/noabi3), head "
+                               "build/meas/timing-e/headpy (sha not recorded); a first run exited 1 (log overwritten)")),
+    ("timing-e2/s4-nanobind.log", dict(related=["ISS-494"], note="every corpus skipped: no usable rate on one side (ISS-494: "
+                                       "the base side loaded HEAD's profile and every base sample was dropped)")),
+    ("phase-e-timing/G3-nanobind-f1e5bcf.log", dict(head="46a9997", verdict="FAIL", also=["ISS-540"],
+                                                    note="head = phase-E final 46a9997; verdict from phase-e-timing/results.md: "
+                                                    "misses the gate_ab criteria (g1 faster, g100 not slower); report only, "
+                                                    "no revert")),
+    ("iss540-final/run/G-D-g1.log", dict(base="e954553", head="e954553-D", related=["ISS-544"],
+                                         note=ISS544 + "; full-take g1 row only (gate_g1.py)")),
+    ("iss540-final/run/G-f1e5bcf-visits.log", dict(base="f1e5bcf", head="e954553", also=["e98a0d9"],
+                                                   note="HL7CORE_SYNTH_DIR=synth_visits (iss540-final/results.md)")),
+    ("iss540-final/smoke/G-D-g1.log", dict(base="e954553", head="e954553-D", related=["ISS-544"],
+                                           note="smoke run (best of 1); " + ISS544)),
+]
+
+
+
+def timed_runs(src):
+    """iss540/timed.py runs: BASE-vs-HEAD from the file name, ts from the driver's 'exit 0 ... -> <log>' line."""
+    drv = TIMED + "timed.log"
+    day = datetime.fromtimestamp(int((src.root / drv).stat().st_mtime), timezone.utc).date()
+    lines = src.text(drv).splitlines()
+    out = []
+    for ln in lines:
+        m = re.fullmatch(r"(\d\d):(\d\d):(\d\d) (\S+): exit 0, idle after ([\d.]+%)( FLAG)? -> (\S+)\.log", ln)
+        if not m:
+            continue
+        name = m[7]
+        base, head = m[4].split("-vs-")
+        ts = datetime(day.year, day.month, day.day, *map(int, m.group(1, 2, 3)), tzinfo=TIMED_TZ)
+        note = "base/head from the file name (iss540/timed.py: BASE-vs-HEAD); ts from build/meas/iss540/timed/timed.log"
+        if m[6]:
+            note += f"; idle after {m[5]} FLAG, repeated as {m[4]}-retry"
+        out.append(gate_ab_log(src, TIMED + name + ".log", base=base, head=head,
+                               ts=ts.astimezone(timezone.utc).isoformat(timespec="seconds"), ts_from="driver log",
+                               related=["ISS-540"], note=note))
+    return out
+
+
+def stated_gates():
+    """gate.py / gate_ab.py runs known only from a commit or an item (no log kept)."""
+    return [
+        line(commit_ts("b2ffcc2"), "gate_ab.py", "runner", None, "a588a98", ["mixed", "vitals", "waveform"],
+             [{"row": f"{c}/extract g100 u0", "decision": None, "msgs_ratio": None, "head_session": r, "pairs": None,
+               "reason": None} for c, r in (("mixed", 0.96), ("vitals", 0.99), ("waveform", 1.02))], None, "b2ffcc2",
+             "commit date", stated="Owner gate run at a588a98 (load 0.19): g100 u0 mixed 0.96, vitals 0.99, waveform 1.02; "
+             "g1 u0 1.10-1.62"),
+        line(commit_ts("cd82617"), "gate_ab.py", "python", "6b12ced", None, None, [], "FAIL", "cd82617", "commit date",
+             stated="A/B vs 6b12ced: g1 +2-4%, g100 -1.0..-3.5% (gate fails, owner)"),
+        line(commit_ts("f10d615"), "gate.py", "reg", None, "f10d615", None, [], None, "f10d615", "commit date",
+             stated="G-reg: instructions -0.05..-0.12% on Session rows; cycles within noise"),
+        line(commit_ts("487e7f5"), "gate.py", "reg", "2c27f14", "487e7f5", None, [], "PASS", "487e7f5", "commit date",
+             stated="gate reg vs 2c27f14: PASS on 9 rows (instr -0.4..-1.9%)"),
+        line(commit_ts("abc40ec"), "gate.py", None, None, "abc40ec", None, [], None, "abc40ec", "commit date",
+             stated="gate no row failed"),
+        line(commit_ts("02d3398"), "gate.py", "reg", "3b110e3", "02d3398", None, [], "INCONCLUSIVE", "02d3398", "commit date",
+             stated="gate reg vs 3b110e3: instructions 1.0000-1.0002; 2 PASS, 5 layout, 2 inconclusive (noise)"),
+        line("2026-11-18", "gate.py", "reg", "3b110e3", None, None, [], "INCONCLUSIVE", "ISS-385", "item",
+             stated="gate reg --max 9 vs 3b110e3 on a quiet host: no gain (cycle medians 0.995..1.021, 7 layout, 2 unclear)"),
+        line(commit_ts("967d408"), "gate.py", "reg", "0e47f95", "967d408", None, [], None, "967d408", "commit date",
+             stated="gate reg vs 0e47f95: instructions 1.0000 all rows; 5 PASS, 1 layout, 3 neutral"),
+        line(commit_ts("967d408"), "gate_ab.py", "python", None, "967d408", None, [], None, "967d408", "commit date",
+             stated="gate_ab --python: 0.992..1.005"),
+    ]
+
+
+def iss548(src):
+    return [*(gate_log(src, M + rel, **kw) for rel, kw in GATE_LOGS),
+            *(gate_ab_log(src, M + rel, **kw) for rel, kw in AB_LOGS), *timed_runs(src), *stated_gates()]
 
 
 def missed(src):
@@ -361,18 +525,24 @@ def missed(src):
 
 # ---------------------------------------------------------------- ledger
 def generate(src):
-    lines = [*pstat_logs(src), *pstat_stated(), *phase2(src), *mstat(src), *block(src), *custom(src), *missed(src)]
+    lines = [*iss548(src), *pstat_logs(src), *pstat_stated(), *phase2(src), *mstat(src), *block(src), *custom(src),
+             *missed(src)]
     for ln in lines:
-        assert ln["evidence"] and (ln["tool"] in TOOLS or ln["evidence"] in MISSED), ln
-    return sorted(lines, key=lambda d: d["ts"])
+        assert ln["evidence"] and ln["tool"] in (*TOOLS, "gate.py", "gate_ab.py"), ln
+    return sorted(lines, key=ts_key)
+
+
+def ts_key(d):
+    """Order by ts; a date-only ts (an item's date, ISS-385) goes after that day's timed lines, as ISS-548 placed it."""
+    return d["ts"] if "T" in d["ts"] else d["ts"] + "T99"
 
 
 def merge(existing, new):
     """Existing (kept) raw lines in their order, new lines inserted before the first kept line with a later ts."""
     out, j = [], 0
     for raw in existing:
-        ts = json.loads(raw)["ts"]
-        while j < len(new) and new[j]["ts"] < ts:
+        ts = ts_key(json.loads(raw))
+        while j < len(new) and ts_key(new[j]) < ts:
             out.append(json.dumps(new[j]))
             j += 1
         out.append(raw)
@@ -382,7 +552,7 @@ def merge(existing, new):
 
 def owned(raw):
     d = json.loads(raw)
-    return d.get("source") == "reconstructed" and (d.get("tool") in TOOLS or d.get("evidence") in MISSED)
+    return d.get("source") == "reconstructed"
 
 
 def main(argv=None):
