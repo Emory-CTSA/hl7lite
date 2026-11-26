@@ -14,12 +14,14 @@
    (`ninja -t commands`, every in-tree archive rebuilt by `ar` in a seeded shuffled member order; seed 0 = archive order
    must reproduce the runner byte for byte); the gate times base vs each relink with its own pairs. Cached per (CPU
    model, tree, row) in build/meas/layout_band.json, remeasured when missing or older than the tree.
-frugal: ISS-376, ISS-367
+ - record_gate() (ISS-548): gate.py and gate_ab.py append one JSON line per completed run to eval/benches/results/gates.jsonl.
+frugal: ISS-376, ISS-367, ISS-548
 """
 import contextlib
 import fcntl
 import json
 import os
+import platform
 import random
 import re
 import shlex
@@ -28,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -170,6 +173,45 @@ def cpu_model(text=None):
         if ln.startswith("model name"):
             return ln.split(":", 1)[1].strip()
     return os.uname().machine
+
+
+# ---------------------------------------------------------------- gate verdict ledger (ISS-548)
+GATES = ROOT / "eval/benches/results/gates.jsonl"  # frugal: ISS-548  tests redirect this constant to a temp file
+
+
+def side_label(path):
+    """frugal: ISS-548  A base/head runner or tree as the ledger names it: the sha of a build/cmp/<sha>/ tree; a checkout's own
+    build/ product: that checkout's HEAD short sha (+"-dirty" with tracked changes); else the path relative to the checkout."""
+    p = Path(path).resolve()
+    for root in dict.fromkeys((ROOT, main_checkout())):
+        try:
+            rel = p.relative_to(root)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if parts[:2] == ("build", "cmp") and len(parts) > 2:
+            return parts[2]
+        if parts[:1] == ("build",):
+            git = ["git", "-C", str(root)]
+            sha = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+            dirty = subprocess.run([*git, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip()
+            return (sha + ("-dirty" if dirty else "")) if sha else str(rel)
+        return str(rel)
+    return p.name
+
+
+def record_gate(tool, mode, base, head, corpora, rows, verdict, note=None, path=None):
+    """frugal: ISS-548  Append one gate run (schema gate/1, source "run") to the ledger GATES; called after a completed run only."""
+    line = {"schema": "gate/1", "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tool": tool, "mode": mode,
+            "machine": {"cpu_model": cpu_model(), "cores": os.cpu_count() or 1, "os": f"{platform.system()} {platform.release()}"},
+            "base": base, "head": head, "corpora": list(corpora), "rows": rows, "verdict": verdict, "source": "run"}
+    if note:
+        line["note"] = note
+    path = Path(path or GATES)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(line) + "\n")
+    return line
 
 
 def link_command(tree, run=subprocess.run):

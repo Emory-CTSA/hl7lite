@@ -31,7 +31,8 @@ pairs discarded for in-run load). Synthetic data only.
 --rows auto [--changed FILE ...] (ISS-349): time only the rows the changed files reach (eval/perf/rowmap.py); none -> PASS.
 ISS-435: operation rows (parse, get, validate: runner tasks; store: the C ABI store loop, runner --c-store) on pstat.OP_CORPORA
 (hl7-2-large, mixed); --rows auto maps files to them (rowmap.CLASS_ROWS). A runner without --c-store skips the store row.
-frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367, ISS-435
+ISS-548: every completed run (PASS without timing too) appends one line to eval/benches/results/gates.jsonl (gate_base.record_gate).
+frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367, ISS-435, ISS-548
 """
 import argparse
 import json
@@ -255,6 +256,17 @@ def table(rows):
     return "\n".join(out)
 
 
+def ledger_rows(rows):
+    """frugal: ISS-548  The rows of one gate run for the verdict ledger (gate_base.record_gate)."""
+    out = []
+    for r in rows:
+        timed = bool(r.ratios)
+        out.append({"row": r.key, "decision": r.decision,
+                    "instr_ratio": round(min(r.instr[1]) / min(r.instr[0]), 4) if timed else None,
+                    "cycles_ratio": round(st.median(r.ratios), 4) if timed else None, "pairs": len(r.ratios), "reason": r.reason})
+    return out
+
+
 # ---------------------------------------------------------------- step 0: identical code
 def tree_of(runner):
     """The build tree a runner binary was built in (it sits under <tree>/eval/benches/runners/hl7core and the tree holds
@@ -346,8 +358,10 @@ def main(argv=None):
         tree = gate_base.base_tree(a.base_sha)
         a.runners = [str(tree / gate_base.RUNNER_REL), *a.runners]
     base, head = (str(Path(p).resolve()) for p in a.runners)
+    sides = (a.base_sha or gate_base.side_label(base), gate_base.side_label(head))   # frugal: ISS-548
     if identical(base, head):   # before make_rows: its task probe (ISS-483) runs both runners
         print("PASS: identical code (symhash of libraries and runner objects); nothing timed")
+        gate_base.record_gate("gate.py", a.mode, *sides, [], [], "PASS", note="identical code; nothing timed")
         return 0
     rows = make_rows(a.mode, a.target, (pstat.engines(base), pstat.engines(head)), store=all(pstat.has_flag(r) for r in (base, head)),
                      skip=pstat.missing_tasks((base, head)))   # frugal: ISS-483
@@ -357,6 +371,7 @@ def main(argv=None):
         print(f"rows auto: {len(rows)} rows ({', '.join(sorted({r.name for r in rows})) or 'none'}); {why}", flush=True)
         if not rows:
             print("PASS: no row reaches the change; nothing timed")
+            gate_base.record_gate("gate.py", a.mode, *sides, [], [], "PASS", note="rows auto: no row reaches the change")
             return 0
     cpus = os.sched_getaffinity(0)
     core = a.core or str(pstat.pin_core(cpus))
@@ -399,6 +414,8 @@ def main(argv=None):
     lay = any(r.decision == "layout" for r in rows)
     print({0: "PASS (layout rows: slower within this host's link-order spread, instructions unchanged)" if lay else "PASS",
            1: "FAIL", 2: "INCONCLUSIVE (noisy or unclear): rerun on a quiet host or raise --max"}[code])
+    gate_base.record_gate("gate.py", a.mode, *sides, sorted({r.corpus for r in rows}), ledger_rows(rows),
+                          {0: "PASS", 1: "FAIL", 2: "INCONCLUSIVE"}[code])   # frugal: ISS-548
     return code
 
 

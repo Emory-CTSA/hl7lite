@@ -16,6 +16,20 @@ _spec = importlib.util.spec_from_file_location("gate", ROOT / "eval/perf/gate.py
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)  # must not run perf or create temp dirs
 pstat = sys.modules["pstat"]
+gate_base = sys.modules["gate_base"]
+gate_ab = sys.modules["gate_ab"]
+
+
+@pytest.fixture(autouse=True)
+def _ledger(tmp_path, monkeypatch):
+    """frugal: ISS-548  Every test writes gate ledger lines to a temp file, never the tracked eval/benches/results/gates.jsonl."""
+    path = tmp_path / "gates.jsonl"
+    monkeypatch.setattr(gate_base, "GATES", path)
+    return path
+
+
+def _lines(path):
+    return [json.loads(ln) for ln in path.read_text().splitlines()] if path.exists() else []
 
 
 class _Quiet:
@@ -159,6 +173,40 @@ def test_identical_code_passes_without_timing(tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "identical", lambda a, b: True)
     monkeypatch.setattr(gate.pstat, "stat", lambda *a: pytest.fail("timed despite identical code"))
     assert gate.main(["reg", str(ra), str(rb)]) == 0
+
+
+# frugal: verifies ISS-548
+def test_gate_run_appends_one_ledger_line(tmp_path, monkeypatch, _ledger):
+    monkeypatch.setattr(gate.shutil, "which", lambda n: "/bin/perf")
+    monkeypatch.setattr(gate, "identical", lambda a, b: True)
+    assert gate.main(["reg", str(tmp_path / "a"), str(tmp_path / "b")]) == 0
+    (line,) = _lines(_ledger)
+    assert line["schema"] == "gate/1" and line["tool"] == "gate.py" and line["mode"] == "reg" and line["source"] == "run"
+    assert line["verdict"] == "PASS" and line["rows"] == [] and line["base"] == "a" and line["head"] == "b"
+    assert set(line["machine"]) == {"cpu_model", "cores", "os"} and line["ts"]
+    with pytest.raises(SystemExit):
+        gate.main(["--help"])
+    assert len(_lines(_ledger)) == 1  # --help writes nothing
+
+
+# frugal: verifies ISS-548
+def test_ledger_rows_carry_decision_ratios_and_pairs():
+    rows = _rows("reg")
+    measure, _ = _fake({"*": [1.0]})
+    assert gate.run_gate("reg", rows, measure, _Quiet, 5) == 0
+    out = gate.ledger_rows(rows)
+    assert len(out) == len(rows)
+    assert all(o["decision"] == "PASS" and o["cycles_ratio"] == 1.0 and o["instr_ratio"] == 1.0 and o["pairs"] == 3 for o in out)
+
+
+# frugal: verifies ISS-548
+def test_gate_ab_rows_auto_none_appends_pass_and_side_label_names_cmp_sha(_ledger):
+    head = gate_base.ROOT / "x/head"
+    assert gate_ab.main(["--base-sha", "abc1234", str(head), "--rows", "auto", "--changed", "docs/TESTING.md"]) == 0
+    (line,) = _lines(_ledger)
+    assert (line["tool"], line["mode"], line["base"], line["head"], line["verdict"]) == ("gate_ab.py", "runner", "abc1234", "x/head", "PASS")
+    assert gate_base.side_label(gate_base.ROOT / "build/cmp/def5678/build/x") == "def5678"
+    assert gate_base.side_label(gate_base.ROOT / "eval/x") == "eval/x"
 
 
 def test_copied_runners_in_one_tree_are_never_identical(tmp_path):

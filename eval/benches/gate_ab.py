@@ -24,7 +24,9 @@ ISS-376: the timed part holds build/meas/timing.lock EXCLUSIVE (no external floc
 sides are copied to equal-length temp paths before timing (runner file, or with --python the <tree>/python dir put on
 PYTHONPATH) and deleted after. --base-sha SHA: BASE is the reused tree eval/perf/gate_base.py base_tree builds (the python tree
 with --python).
-frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349, ISS-376, ISS-541
+ISS-548: every completed run appends one line to eval/benches/results/gates.jsonl (gate_base.record_gate): per row head/base
+msgs/s (msgs_ratio); decision and verdict null, since this tool prints numbers and the reader judges them.
+frugal: ISS-236, ISS-246, ISS-295, ISS-323, ISS-325, ISS-349, ISS-376, ISS-541, ISS-548
 """
 import argparse
 import contextlib
@@ -173,15 +175,18 @@ def main(argv=None):
     ap.add_argument("--corpus", nargs="*", default=["mixed", "vitals", "waveform"])
     a = ap.parse_args(argv)
     cfg = PY_CFG if a.python else CFG
+    if len(a.paths) != (1 if a.base_sha else 2):
+        ap.error("give BASE HEAD, or --base-sha SHA with HEAD only")
+    mode = "python" if a.python else "runner"   # frugal: ISS-548  ledger line
+    sides = (a.base_sha or gate_base.side_label(a.paths[0]), gate_base.side_label(a.paths[-1]))
     if a.rows:
         classes, why = rowmap.classify(rowmap.changed_files(a.changed))
         cfg = auto_cfg(cfg, a.python, classes)
         print(f"rows auto: {', '.join(n for n, _ in cfg) or 'none'}; {why}", flush=True)
         if not cfg:
             print("PASS: no row reaches the change; nothing timed")
+            gate_base.record_gate("gate_ab.py", mode, *sides, [], [], "PASS", note="rows auto: no row reaches the change")
             return 0
-    if len(a.paths) != (1 if a.base_sha else 2):
-        ap.error("give BASE HEAD, or --base-sha SHA with HEAD only")
     if a.base_sha:
         tree = gate_base.base_tree(a.base_sha, python=a.python)
         a.paths = [str(tree if a.python else tree / gate_base.RUNNER_REL), *a.paths]
@@ -196,6 +201,7 @@ def main(argv=None):
     q = Quiet(os.sched_getaffinity(0), a.core)
     print(f"core {a.core}, busy limit {q.limit:.1f} of {len(q.others)} other CPUs", flush=True)
     tmp = tempfile.TemporaryDirectory()  # the g1 prefix files; removed at exit
+    done, ledger = [], []   # frugal: ISS-548  corpora with a table, ledger rows
     for c, corpus in corpus_runs(a.corpus, a.python):
         res = {(n, b): [] for n, _ in cfg for b in bins}
         g1 = corpus
@@ -235,8 +241,14 @@ def main(argv=None):
                 sb, sh = best[(f"session {g}", "base")], best[(f"session {g}", "head")]
                 row += f" {best[(n, 'base')] / sb:.2f} | {best[(n, 'head')] / sh:.2f} |"
             print(row, flush=True)
+            ledger.append({"row": f"{c}/{n}", "decision": None, "msgs_ratio": round(best[(n, 'head')] / best[(n, 'base')], 4),
+                           "pairs": a.repeats, "reason": None})
+            if not a.python:   # the runner gate's criterion is head/Session (see above)
+                ledger[-1]["head_session"] = round(best[(n, 'head')] / sh, 4)
+        done.append(c)
     tmp.cleanup()
     stack.close()
+    gate_base.record_gate("gate_ab.py", mode, *sides, done, ledger, None)
 
 
 if __name__ == "__main__":
