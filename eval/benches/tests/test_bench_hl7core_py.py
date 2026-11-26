@@ -422,3 +422,25 @@ def test_version_probe_reads_package_version(monkeypatch):  # frugal: verifies I
     fake.__version__, fake.ABI_VERSION = "9.8.7", 7
     monkeypatch.setitem(sys.modules, "hl7core", fake)
     assert run_bench.contestant_version("hl7core-py") == "hl7core-py 9.8.7 abi7"
+
+
+def test_touch_skips_an_empty_batch_and_reads_a_full_one_through_buffers():
+    """frugal: verifies ISS-543  the sink touch adds nothing for a batch with no rows (no buffer is read: the C++ runner skips it too) and
+    for a batch with rows reads every buffer through one Batch.buffers() call."""
+    import numpy as np
+
+    class Raw:
+        def __init__(self, rows):
+            self.rows, self.calls = rows, 0
+
+        def buffers(self):
+            self.calls += 1
+            return [(None, None, np.arange(3, dtype=np.uint8))]
+
+    class B:
+        def __init__(self, rows):
+            self.raw, self._info = Raw(rows), [{"type": 1, "nullable": False}]
+
+    empty, full = B(0), B(2)
+    assert run_bench._touch_bytes(empty) == 0 and empty.raw.calls == 0
+    assert run_bench._touch_bytes(full) == 2 + 3 + 2 and full.raw.calls == 1  # rows + nbytes + last byte

@@ -406,6 +406,35 @@ NB_MODULE(_core, m) {
         }
         return l;
       })
+      // frugal: ISS-543  every top-level column's buffers in one call: (validity, offsets, data) per column, None where the column has
+      // none: validity only if nullable; offsets for string/bytes/list/extras; data(col) (list: data(col, 0); extras: None)
+      .def("buffers", [](nb::handle self) {
+        Batch& b = nb::cast<Batch&>(self);
+        nb::list out;
+        for (int32_t c = 0; c < hl7c_batch_column_count(b.b); ++c) {
+          hl7c_column_desc d;
+          check(hl7c_column_info(b.b, c, -1, &d), "buffers");
+          nb::object v = nb::none(), o = nb::none(), x = nb::none();
+          hl7c_span sp;
+          if (d.nullable) {
+            check(hl7c_column_validity(b.b, c, &sp), "buffers");
+            v = view(self, b, nb::dtype<uint8_t>(), sp);
+          }
+          if (d.type == HL7C_T_STRING || d.type == HL7C_T_BYTES || d.type == HL7C_T_LIST || d.type == HL7C_T_EXTRAS) {
+            check(hl7c_column_offsets(b.b, c, -1, &sp), "buffers");
+            o = view(self, b, nb::dtype<int64_t>(), sp);
+          }
+          if (d.type != HL7C_T_EXTRAS) {
+            const int32_t child = d.type == HL7C_T_LIST ? 0 : -1;
+            hl7c_column_desc dd = d;
+            if (child == 0) check(hl7c_column_info(b.b, c, 0, &dd), "buffers");
+            check(hl7c_column_data(b.b, c, child, &sp), "buffers");
+            x = view(self, b, dtype_for(dd.type), sp);
+          }
+          out.append(nb::make_tuple(v, o, x));
+        }
+        return out;
+      })
       .def("strings", &column_strings, nb::arg("col"), nb::arg("child") = -1, nb::arg("text") = false)
       .def("validity", [](nb::handle self, int col) {
         Batch& b = nb::cast<Batch&>(self);

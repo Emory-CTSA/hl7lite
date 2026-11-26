@@ -162,22 +162,25 @@ class Records:
         import pyarrow as pa
         n, arrays, names = self.rows, [], []
         raw = self.raw
+        bufs = raw.buffers()  # frugal: ISS-543  one call for every column's (validity, offsets, data)
         for c, d in enumerate(self._info):
             t = d["type"]
-            vb = pa.py_buffer(raw.validity(c)) if d["nullable"] else None
+            bv, boff, bdat = bufs[c]
+            vb = pa.py_buffer(bv) if bv is not None else None
             if t in (T.string, T.bytes):
                 a = pa.Array.from_buffers(pa.large_string() if t == T.string else pa.large_binary(), n,
-                                          [vb, pa.py_buffer(raw.offsets(c)), pa.py_buffer(raw.data(c))])
+                                          [vb, pa.py_buffer(boff), pa.py_buffer(bdat)])
             elif t == T.timestamp_ns:
-                a = pa.Array.from_buffers(pa.timestamp("ns", tz="UTC"), n, [vb, pa.py_buffer(raw.data(c))])
+                a = pa.Array.from_buffers(pa.timestamp("ns", tz="UTC"), n, [vb, pa.py_buffer(bdat)])
             elif t == T.list:
-                off, v = self.list_column(d["name"])
+                off, v = boff, bdat
                 child = pa.Array.from_buffers(pa.from_numpy_dtype(v.dtype), len(v), [None, pa.py_buffer(v)])
                 a = pa.Array.from_buffers(pa.large_list(child.type), n, [vb, pa.py_buffer(off)], children=[child])
             elif t == T.extras:
                 # frugal: ISS-390  extras = large_list<struct<children>>: the ABI gives offsets(c) (rows + 1) and one
                 # child column per field (column_info(c, k), data/offsets(c, k)), all `total` entries long
-                off, total = raw.offsets(c), int(raw.offsets(c)[-1])
+                off = boff
+                total = int(off[-1])
                 kids = []
                 for k in range(d["child_count"]):
                     kd = raw.column_info(c, k)
@@ -195,10 +198,10 @@ class Records:
                 s = pa.Array.from_buffers(st, total, [None], children=kids)
                 a = pa.Array.from_buffers(pa.large_list(pa.field("item", st, False)), n, [vb, pa.py_buffer(off)], children=[s])
             elif t == T.bool:
-                x = np.packbits(raw.data(c).astype(bool), bitorder="little")
+                x = np.packbits(bdat.astype(bool), bitorder="little")
                 a = pa.Array.from_buffers(pa.bool_(), n, [vb, pa.py_buffer(x)])
             else:
-                x = raw.data(c)
+                x = bdat
                 a = pa.Array.from_buffers(pa.from_numpy_dtype(x.dtype), n, [vb, pa.py_buffer(x)])
             arrays.append(a)
             names.append(d["name"])

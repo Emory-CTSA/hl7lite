@@ -810,6 +810,26 @@ def _make_hl7core_py_message(hc, task):
 _GLUE_NAME = [None]  # the glue contestant of this child (set by _child_run)
 
 
+def _touch_bytes(b):
+    """frugal: ISS-157, ISS-543  the C++ runner's sink (batch_bytes): rows, then per buffer its size and last data byte. An empty batch
+    (no rows) adds nothing and is not read (the runner skips it too). One Batch.buffers() call, not a view call per buffer."""
+    raw = b.raw
+    s = raw.rows
+    if not s:
+        return 0
+    import numpy as np
+    for d, (val, off, dat) in zip(b._info, raw.buffers()):
+        if d["type"] == 11:  # extras: sub-columns are not part of the top-level views
+            continue
+        if val is not None:
+            s += val.nbytes
+        if off is not None:
+            s += off.nbytes
+        if dat.nbytes:
+            s += dat.nbytes + int(dat.view(np.uint8)[-1])
+    return s
+
+
 def _make_hl7core_py(task):
     """hl7core Python binding (hl7core.Session, profiles/sites/emory.profile.json). parse/tokenize, get and validate (ISS-434, ISS-426) are
     _make_hl7core_py_message (Message / Validator). tokenize-scan = the old HL7C_SCAN_TOKENIZE that counts values in C++. extract-scan (ISS-157) = the C++
@@ -853,20 +873,8 @@ def _make_hl7core_py(task):
         fn.group, fn.batch = _GROUP[0], batch
         return fn
 
-    def touch(b):  # frugal: ISS-157  the C++ runner's sink (column_bytes): rows, then per buffer its size and last data byte
-        raw = b.raw
-        s = raw.rows
-        for c, d in enumerate(b._info):
-            if d["type"] == 11:  # extras: sub-columns are not part of the top-level views
-                continue
-            if d["nullable"]:
-                s += raw.validity(c).nbytes
-            if d["type"] in (7, 8, 10):
-                s += raw.offsets(c).nbytes
-            v = raw.data(c, 0) if d["type"] == 10 else raw.data(c)
-            if v.nbytes:
-                s += v.nbytes + int(v.view(np.uint8)[-1])
-        sink[0] += s
+    def touch(b):  # frugal: ISS-157, ISS-543
+        sink[0] += _touch_bytes(b)
 
     def flush():  # one add_list + one take of the pending group -> number of rejected messages (per-message outcomes)
         if not pend:

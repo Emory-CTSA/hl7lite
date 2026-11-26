@@ -294,6 +294,7 @@ double column_bytes(const hl7core::Column& c) {
     return s;
 }
 double batch_bytes(const hl7core::RecordBatch& b) {
+    if (b.rows() == 0) return 0;  // frugal: ISS-543  an empty batch is skipped (as in run_bench.py _touch_bytes)
     double s = double(b.rows());
     for (std::size_t i = 0; i < b.column_count(); ++i) s += column_bytes(b.column(i));
     return s;
