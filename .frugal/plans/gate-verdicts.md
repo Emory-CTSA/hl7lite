@@ -19,3 +19,13 @@ from the available history (owner: "reconstruct the gate verdict lines now with 
 
 ## Trace map
 - CAP-006 > REQ-032 > ISS-548 (feature)
+
+## Extension (owner 2026-11-26, ISS-549)
+- gate_ab.py stays numbers-only (verdict null unless a source states one).
+- The ledger also holds the other gate tools: `tool` may be `pstat.py` (screens, "best of 9" G-keep runs), `phase2.py`
+  (retired 2026-11-18), `block.py` / `mstat.py` (phase-E timing and ADT prototype rounds), `custom` (named in `note`).
+  Row fields as the tool reports them (instr, cycles median/spread, msgs/s); verdict only where the source states one.
+- Reconstruct those runs from the machine archive (`eval/benches/results/machines/i7-11850H-wsl2/{meas,tmp}-text.tar.xz`,
+  or the same files under build/meas and tmp/ while they exist), commits and items; the reconstruction scripts are kept
+  (tracked) in `eval/benches/results/machines/i7-11850H-wsl2/reconstruct/`.
+- Live writing for pstat.py screens (`eval/perf/pstat.py`) through the same `gate_base.record_gate` writer.
