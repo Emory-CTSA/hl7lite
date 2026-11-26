@@ -151,7 +151,7 @@ Optional, owner's choice: a REQ under CAP-002, "regex evaluation is linear in fi
 | Q5 | How the adversarial test shows linearity | (a) the 1 MiB / 256 KiB timing ratio; (b) a test-visible step counter on `Scratch` | (b). Deterministic, independent of hardware; it is test-only, so it needs your OK (no unasked options). |
 | Q6 | Is the count limit 1000 (RE2) acceptable as a documented policy constant under D10? | (a) yes, documented in PROFILES.md; (b) derive it from something | (a). It is a language rule, not tuning. |
 
-Paths: /home/tpan/src/hl7lite/core/parse/sites/{site.cpp,recipe.cpp,recipe_compile.cpp,site_loader.hpp}, /home/tpan/src/hl7lite/core/parse/sites/include/hl7core/parse/sites/{site.hpp,recipe.hpp}, /home/tpan/src/hl7lite/core/CMakeLists.txt, /home/tpan/src/hl7lite/eval/tests/core/{recipe_test.cpp,site_test.cpp,abi_surface_test.cpp,CMakeLists.txt}, /home/tpan/src/hl7lite/docs/PROFILES.md, /usr/include/c++/13/bits/regex.tcc (format reference), /usr/include/c++/13/bits/regex_executor.tcc:176 (repeat rule).
+Paths: core/parse/sites/{site.cpp,recipe.cpp,recipe_compile.cpp,site_loader.hpp}, core/parse/sites/include/hl7core/parse/sites/{site.hpp,recipe.hpp}, core/CMakeLists.txt, eval/tests/core/{recipe_test.cpp,site_test.cpp,abi_surface_test.cpp,CMakeLists.txt}, docs/PROFILES.md, /usr/include/c++/13/bits/regex.tcc (format reference), /usr/include/c++/13/bits/regex_executor.tcc:176 (repeat rule).
 
 I can record this plan as items (the DES above, plus the optional REQ) with the `frugal-capture` skill if you want.
 

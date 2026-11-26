@@ -195,11 +195,11 @@ Order: C1 before everything. C2 before C3 (I13 depends on D9). C4 needs C2 (the 
 | Q9 | Guard that core holds no splitting | a pytest that `core/` has no `RecordSplitter`/`split_buffer` / none | optional; your call |
 
 ## Files
-- Plan sources: `/home/tpan/src/hl7lite/.frugal/plans/review-2026-11-19-code.md`, `/home/tpan/src/hl7lite/docs/reviews/2026-11-19-code-review.md`
-- Code moving out: `/home/tpan/src/hl7lite/core/parse/framing/framing.cpp`, `/home/tpan/src/hl7lite/core/parse/framing/include/hl7core/parse/framing/framing.hpp`
-- C ABI: `/home/tpan/src/hl7lite/cabi/src/c_api.cpp`, `/home/tpan/src/hl7lite/cabi/include/hl7core/cabi/hl7core_c.h`
-- Checks that constrain the design: `/home/tpan/src/hl7lite/eval/tests/core/abi_surface_test.cpp`, `/home/tpan/src/hl7lite/eval/tests/python/test_cabi_wrapper.py`, `/home/tpan/src/hl7lite/eval/tests/python/packaging/clean_install_test.py`
-- Python: `/home/tpan/src/hl7lite/bindings/python/src/bindings.cpp`, `/home/tpan/src/hl7lite/bindings/python/src/testing.cpp`, `/home/tpan/src/hl7lite/eval/tests/support/python/hl7core_testing/files.py`
+- Plan sources: `.frugal/plans/review-2026-11-19-code.md`, `docs/reviews/2026-11-19-code-review.md`
+- Code moving out: `core/parse/framing/framing.cpp`, `core/parse/framing/include/hl7core/parse/framing/framing.hpp`
+- C ABI: `cabi/src/c_api.cpp`, `cabi/include/hl7core/cabi/hl7core_c.h`
+- Checks that constrain the design: `eval/tests/core/abi_surface_test.cpp`, `eval/tests/python/test_cabi_wrapper.py`, `eval/tests/python/packaging/clean_install_test.py`
+- Python: `bindings/python/src/bindings.cpp`, `bindings/python/src/testing.cpp`, `eval/tests/support/python/hl7core_testing/files.py`
 
 I can record this plan as items (a DES for "splitting is test/bench support in `tools/io`", the CON-010 exception, and the C1-C6 tasks under ISS-409/ISS-421) with the `frugal-capture` skill if you want.
 

@@ -8,7 +8,7 @@ Paste into every agent prompt; fill the `<...>` fields. Repeat the rules; an age
 ## Worktree (one per code agent; a read-only agent needs none)
 - The lead starts code agents with worktree isolation (Agent `isolation: "worktree"`; `.claude/settings.local.json` sets
   `worktree.baseRef = "head"`, so the worktree branches from the current phase branch). The agent's cwd is its worktree.
-- First step in the worktree: `/home/tpan/src/hl7lite/tools/agent_worktree.sh` (the main checkout's copy, no arguments, run
+- First step in the worktree: `~/src/hl7lite/tools/agent_worktree.sh` (the main checkout's copy, no arguments, run
   from the worktree; it reuses the existing worktree: links `.venv`, `eval/benches/data`, `eval/benches/corpus`, configures `build/` with the main build's options and
   the shared ccache, builds with a derived `-j`).
 - Without isolation (fallback): `git worktree add -b <NAME> .claude/worktrees/<NAME> <BASE>` (sandbox disabled), then the

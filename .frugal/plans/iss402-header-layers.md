@@ -4,7 +4,7 @@ Lead note: the planner's AGENTS.md stale-path finding is wrong (S8 already updat
 
 # ISS-402 plan: header layers (D2 in the 2026-11-19 code review)
 
-Read-only. Nothing was edited, built or tested. Paths are relative to `/home/tpan/src/hl7lite`, so the lead can save this as `.frugal/plans/iss402-header-layers.md`.
+Read-only. Nothing was edited, built or tested. Paths are relative to the repository root, so the lead can save this as `.frugal/plans/iss402-header-layers.md`.
 
 **Trace.** ISS-402 [accepted], part_of ISS-391, under OBJ-001. No requirement needs new `needs:` coverage. Add these markers:
 - `frugal: ISS-402` in the top comment of each new header.
@@ -180,7 +180,7 @@ No hardware-dependent constants are introduced. The only new regression test is 
 
 ## Other findings
 
-- **F1. Wrong paths in AGENTS.md.** What: the hl7lite rules section names `tools/test_matrix.sh`, `tools/slow_tests.cmd`, `tools/bench_tests.cmd`, `tools/packaging_test.cmd`. Where: `/home/tpan/src/hl7lite/AGENTS.md`. Impact: the close-out commands point to files that are not there. Cause: the files are in `eval/perf/`; `tools/` now holds only build.sh, codegen, io, pipeline and similar. Fix: change the four paths in your section of AGENTS.md.
+- **F1. Wrong paths in AGENTS.md.** What: the hl7lite rules section names `tools/test_matrix.sh`, `tools/slow_tests.cmd`, `tools/bench_tests.cmd`, `tools/packaging_test.cmd`. Where: `AGENTS.md`. Impact: the close-out commands point to files that are not there. Cause: the files are in `eval/perf/`; `tools/` now holds only build.sh, codegen, io, pipeline and similar. Fix: change the four paths in your section of AGENTS.md.
 - **F2. Gate may time too few rows for session.hpp edits.** What: `eval/perf/rowmap.py:17` marks `session.hpp` as "session" only, but `extract.hpp:42` includes it. Impact: today a session.hpp edit gets only the session rows timed, though it reaches every extractor row. Fix: step 5 makes the "session" label correct, because session.hpp then holds only class Session. Possible regression test, your call: a `test_tools_gate.py` case that `site_types.hpp` maps to "all".
 - **F3. Stale path in the review doc.** What: D1 and D2 in `docs/reviews/2026-11-19-code-review.md` cite `profile.hpp`, which ISS-361 renamed to `site.hpp`. Impact: the review sends readers to a file that no longer exists. Fix: leave the dated review as is, or add a note.
 
