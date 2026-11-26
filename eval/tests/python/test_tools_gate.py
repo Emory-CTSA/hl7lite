@@ -209,6 +209,45 @@ def test_gate_ab_rows_auto_none_appends_pass_and_side_label_names_cmp_sha(_ledge
     assert gate_base.side_label(gate_base.ROOT / "eval/x") == "eval/x"
 
 
+# frugal: verifies ISS-549
+def test_pstat_screen_appends_one_ledger_line(tmp_path, monkeypatch, _ledger):
+    synth = tmp_path / "synth"
+    synth.mkdir()
+    msg = "MSH|^~\\&|A|B|C|D|20250101120000+0000||ORU^R01|1|P|2.5\rPID|1||X\r"  # synthetic
+    for c in ("vitals", "mixed", "waveform"):
+        (synth / f"{c}.hl7").write_text(msg)
+
+    class Q:
+        limit, others = 2.0, {0}
+
+        def __init__(self, *a, **k):
+            pass
+
+        def reset(self):
+            pass
+
+        def wait(self, strict=False):
+            return True
+
+        def share(self):
+            return "1% run 0%"
+    monkeypatch.setattr(pstat, "SYNTH", synth)
+    monkeypatch.setattr(pstat.shutil, "which", lambda n: "/bin/perf")
+    monkeypatch.setattr(pstat, "engines", lambda r: {"new": [], "old": None})
+    monkeypatch.setattr(pstat, "has_flag", lambda r: False)
+    monkeypatch.setattr(pstat, "missing_tasks", lambda rs: ["get", "parse", "validate"])
+    monkeypatch.setattr(pstat, "build_tree", lambda r: None)
+    monkeypatch.setattr(pstat, "Quiet", Q)
+    monkeypatch.setattr(pstat, "stat", lambda core, runner, *a: (100.0, 50.0) if runner == "a" else (101.0, 49.0))
+    pstat.main(["a", "b", "1", "nog1"])
+    (line,) = _lines(_ledger)
+    assert (line["schema"], line["tool"], line["mode"], line["verdict"], line["source"]) == ("gate/1", "pstat.py", "screen", None, "run")
+    assert line["corpora"] == ["mixed", "vitals20", "waveform"] and line["note"] == "best of 1"
+    assert [r["row"] for r in line["rows"]] == [f"{c}/{n}" for c in ("vitals20", "mixed", "waveform") for n in ("new g100", "bed g100")]
+    r = line["rows"][0]
+    assert (r["a_instr"], r["b_instr"], r["instr_ratio"], r["cycles_ratio"], r["busy"]) == (100, 101, 1.01, 0.98, "1% run 0%")
+
+
 def test_copied_runners_in_one_tree_are_never_identical(tmp_path):
     """Regression: two runners copied under build/meas/... both walked up to build/ and compared it with itself."""
     (tmp_path / "core").mkdir()

@@ -20,7 +20,9 @@ no band -> no flag) gets "cycles: needs gate.py timed pairs" (a screen is not a 
 ISS-438: counts are per message per pass: perf counts the whole process, the runner's warm-up pass included (stat).
 ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
-frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545, ISS-546
+ISS-549: a completed screen appends one line (tool pstat.py, mode screen, no verdict) to eval/benches/results/gates.jsonl
+(gate_base.record_gate).
+frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545, ISS-546, ISS-549
 """
 import datetime
 import json
@@ -451,6 +453,7 @@ def main(argv=None):
     print(f"core {core}, busy limit {q.limit:.1f} of {len(q.others)} other CPUs, best of {n}", flush=True)
     print("| corpus | row | A instr | B instr | B/A | A cycles (spread) | B cycles (spread) | B/A | busy |\n"
           "|---|---|---|---|---|---|---|---|---|")
+    ledger = []   # frugal: ISS-549  one row per printed table row, appended to the gate ledger after the run
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         vitals20 = tmp / "vitals20.hl7"
@@ -475,6 +478,21 @@ def main(argv=None):
                 flag = cycles_check(tree, a, c, name, args, eng[0], bc / ac, core, cpus, tmp, path)   # frugal: ISS-545
                 print(f"| {c} | {name} | {ai:,.0f} | {bi:,.0f} | {bi / ai:.3f} | {ac:,.0f} ({asp:,.0f}) | {bc:,.0f} ({bsp:,.0f}) "
                       f"| {bc / ac:.3f} | {q.share()} |{' ' + flag if flag else ''}", flush=True)
+                ledger.append(ledger_row(c, name, (ai, bi), ((ac, asp), (bc, bsp)), q.share(), flag))
+    gate_base.record_gate("pstat.py", "screen", gate_base.side_label(a), gate_base.side_label(b),   # frugal: ISS-549
+                          sorted({r["row"].split("/")[0] for r in ledger}), ledger, None, note=f"best of {n}")
+
+
+def ledger_row(corpus, name, instr, cycles, busy, flag):
+    """frugal: ISS-549  One screen row for the gate ledger, as printed: best instructions per side, best cycles and spread per
+    side, the B/A ratios; no decision (a screen states no verdict)."""
+    (ai, bi), ((ac, asp), (bc, bsp)) = instr, cycles
+    row = {"row": f"{corpus}/{name}", "decision": None, "a_instr": round(ai), "b_instr": round(bi), "instr_ratio": round(bi / ai, 4),
+           "a_cycles": round(ac), "a_cycles_spread": round(asp), "b_cycles": round(bc), "b_cycles_spread": round(bsp),
+           "cycles_ratio": round(bc / ac, 4), "busy": busy}
+    if flag:
+        row["flag"] = flag
+    return row
 
 
 if __name__ == "__main__":

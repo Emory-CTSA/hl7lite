@@ -14,8 +14,9 @@
    (`ninja -t commands`, every in-tree archive rebuilt by `ar` in a seeded shuffled member order; seed 0 = archive order
    must reproduce the runner byte for byte); the gate times base vs each relink with its own pairs. Cached per (CPU
    model, tree, row) in build/meas/layout_band.json, remeasured when missing or older than the tree.
- - record_gate() (ISS-548): gate.py and gate_ab.py append one JSON line per completed run to eval/benches/results/gates.jsonl.
-frugal: ISS-376, ISS-367, ISS-548
+ - record_gate() (ISS-548): gate.py and gate_ab.py append one JSON line per completed run to eval/benches/results/gates.jsonl;
+   pstat.py screens too (ISS-549; the ledger's other tools, phase2.py / block.py / mstat.py / custom, are reconstructed only).
+frugal: ISS-376, ISS-367, ISS-548, ISS-549
 """
 import contextlib
 import fcntl
