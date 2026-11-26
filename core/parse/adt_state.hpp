@@ -469,8 +469,11 @@ class AdtState {
   std::uint32_t new_slot(KeyKind kind, const Key& k);
   Row& next();
   std::span<const Row> rows() const { return {rows_.data(), nrows_}; }
-  const Name* find_name(KeyKind kind, std::string_view t, K128* slot = nullptr) const;
-  Name& intern(KeyKind kind, std::string_view t);
+  // frugal: ISS-542  the _h forms take the text's hash (h = key_of(kind, t)): an observation hashes each text once
+  const Name* find_name(KeyKind kind, std::string_view t, K128* slot = nullptr) const { return find_name_h(key_of(kind, t), t, slot); }
+  const Name* find_name_h(K128 h, std::string_view t, K128* slot = nullptr) const;
+  Name& intern(KeyKind kind, std::string_view t) { return intern_h(kind, key_of(kind, t), t); }
+  Name& intern_h(KeyKind kind, K128 h, std::string_view t);
   Link link(const Name& n) const { return n.link; }
   void set_link(Name& n, const Link& l);
   AdtId key_of_name(const Name& n) const { return n.link.key; }

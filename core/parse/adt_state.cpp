@@ -40,8 +40,8 @@ void AdtState::chain_limit() { throw AdtChainLimit("adt state: a hash chain past
 
 // frugal: ISS-501  a name's table slot: its hash, else (a collision: another text there) the next one.
 // frugal: ISS-523  at most probe_bound() slots past the hash: else AdtChainLimit
-const AdtState::Name* AdtState::find_name(KeyKind kind, std::string_view t, K128* slot) const {
-  K128 h = key_of(kind, t);
+// frugal: ISS-542  h: the text's hash (key_of), computed once by the caller
+const AdtState::Name* AdtState::find_name_h(K128 h, std::string_view t, K128* slot) const {
   for (std::size_t n = 0;; ++n) {
     const auto it = names_.find(h);
     if (it == names_.end()) {
@@ -55,11 +55,10 @@ const AdtState::Name* AdtState::find_name(KeyKind kind, std::string_view t, K128
 }
 
 // frugal: ISS-501  a name, interned when new: a new entity (a slot of its kind, its identity the hash of this first ID), its
-// surviving and only name
-AdtState::Name& AdtState::intern(KeyKind kind, std::string_view t) {
+// surviving and only name. frugal: ISS-542  ident: the text's hash, computed once by the caller (not again for a new name)
+AdtState::Name& AdtState::intern_h(KeyKind kind, const K128 ident, std::string_view t) {
   K128 h;
-  if (const Name* n = find_name(kind, t, &h)) return const_cast<Name&>(*n);
-  const K128 ident = key_of(kind, t);
+  if (const Name* n = find_name_h(ident, t, &h)) return const_cast<Name&>(*n);
   if (!(h == ident)) ++collisions_;
   Name& n = names_.emplace(h, Name{std::string(t), Link{}}).first->second;
   if (kind != KeyKind::raw) {
@@ -358,56 +357,60 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
   // frugal: ISS-505  no change: the bed's occupant is this patient (its surviving ID is the text sent) under this visit (its surviving
   // ID is the text sent; none sent: the occupant's visit is the one the no-visit rule picks). Any merge, ID change, new visit or other
   // patient makes a text differ and takes the full path.
-  if (shortcut_)
-    if (const AdtId* ov = occ_.get(bk))
-      if (const Entry* e = place_.get(*ov); e && same(cur_text(e->patient), o.patient) &&
-                                            (sel.empty() || (!e->placeholder && same(cur_text(*ov), sel)))) {
-        ++c.unchanged;
-        ++st_.shortcut;
-        return rows();
-      }
+  // frugal: ISS-542  the bed's occupant (visit ov, placement oe) is looked up once: no edit happens before the G4 check below
+  const AdtId* ov = occ_.get(bk);
+  const Entry* oe = ov ? place_.get(*ov) : nullptr;
+  if (shortcut_ && oe && same(cur_text(oe->patient), o.patient) &&
+      (sel.empty() || (!oe->placeholder && same(cur_text(*ov), sel)))) {
+    ++c.unchanged;
+    ++st_.shortcut;
+    return rows();
+  }
+  // frugal: ISS-542  each name's hash once per observation (the stale check and intern share it)
+  const K128 hp = key_of(KeyKind::patient, o.patient);
+  const K128 hv = sel.empty() ? K128{} : key_of(KeyKind::visit, sel);
   // frugal: ISS-511  the common stale case first, with no visit lookup: another patient's observation older than the bed's
   // occupant from the same source (a replayed or late stream: every message would take the full path otherwise)
-  if (displace_on)
-    if (const AdtId* ov = occ_.get(bk))
-      if (const Entry* oe = place_.get(*ov); oe && older(o, *oe)) {
-        const Name* pn = find_name(KeyKind::patient, o.patient);
-        const Name* vn = sel.empty() ? nullptr : find_name(KeyKind::visit, sel);
-        if ((!pn || key_of_name(*pn) != oe->patient) && !(vn && key_of_name(*vn) == *ov)) {
-          ++c.stale;
-          return rows();
-        }
-      }
-  const AdtId pk = key_of_name(intern(KeyKind::patient, o.patient));
+  if (displace_on && oe && older(o, *oe)) {
+    const Name* pn = find_name_h(hp, o.patient);
+    const Name* vn = sel.empty() ? nullptr : find_name_h(hv, sel);
+    if ((!pn || key_of_name(*pn) != oe->patient) && !(vn && key_of_name(*vn) == *ov)) {
+      ++c.stale;
+      return rows();
+    }
+  }
+  const AdtId pk = key_of_name(intern_h(KeyKind::patient, hp, o.patient));
   AdtId vk{}, pv{};   // pv: the patient's placeholder visit, placed, that the real visit vk re-keys
   bool ph = false;    // vk is the patient's placeholder visit (none: not made yet, ISS-533)
+  const Entry* vp = nullptr;   // frugal: ISS-542  vk's placement (one lookup)
   if (!sel.empty()) {
-    vk = key_of_name(intern(KeyKind::visit, sel));
-    if (!place_.get(vk) && key(pk).n_open > 0)
+    vk = key_of_name(intern_h(KeyKind::visit, hv, sel));
+    vp = place_.get(vk);
+    if (!vp && key(pk).n_open > 0)
       if (const AdtId p = ph_peek(pk); has_id(p) && place_.get(p)) pv = p;
   } else {
     vk = visit_less(pk, bk);
     ph = !has_id(vk) || vk == ph_peek(pk);
+    if (has_id(vk)) vp = place_.get(vk);
   }
   // frugal: ISS-511  G4: an observation that would displace the bed's occupant but is older than the occupant's placement, from the
   // same source, is stale: no row, no state change (checked before any edit; across sources, or with a null time: arrival order)
   if (displace_on) {
     const AdtId at = has_id(pv) ? pv : vk;
-    const Entry* ep = has_id(at) ? place_.get(at) : nullptr;
+    const Entry* ep = has_id(pv) ? place_.get(pv) : vp;
     if (!(ep && ep->patient == pk && ep->bed == bk))
-      if (const AdtId* ov = occ_.get(bk); ov && *ov != at)
-        if (const Entry* oe = place_.get(*ov); oe && older(o, *oe)) {
-          ++c.stale;
-          return rows();
-        }
+      if (ov && *ov != at && oe && older(o, *oe)) {
+        ++c.stale;
+        return rows();
+      }
   }
   if (has_id(pv)) {   // a real visit for a patient placed under its placeholder: re-key it
     // frugal: ISS-527  F-I9: a late message of the same source that would move the placeholder stay is stale before the re-key
-    if (const Entry& pe = *place_.get(pv); pe.bed != bk && older(o, pe)) {
+    Entry e = *place_.get(pv);
+    if (e.bed != bk && older(o, e)) {
       ++c.stale;
       return rows();
     }
-    Entry e = *place_.get(pv);
     e.placeholder = false;
     place_.del(pv);
     place_.put(vk, e);
@@ -419,8 +422,8 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
     rename_row(vk, e, {});   // frugal: ISS-510  G11: the stay's rows so far carried no visit ID
   }
   std::optional<Entry> cur;
-  if (has_id(vk))
-    if (const Entry* ep = place_.get(vk)) cur = *ep;
+  if (has_id(pv)) vp = place_.get(vk);   // re-keyed above (ISS-542: else vp is vk's placement as looked up)
+  if (vp) cur = *vp;
   if (cur) {
     if (cur->patient == pk && cur->bed == bk) {
       ++c.unchanged;
