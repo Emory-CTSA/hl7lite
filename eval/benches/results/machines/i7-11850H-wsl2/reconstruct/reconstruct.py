@@ -336,11 +336,12 @@ def gate_log(src, rel, base=None, head=None, ts=None, ts_from="log mtime", **kw)
     for c, _ in table_rows(text):
         dec, _, reason = c[9].partition(": ")
         timed = bool(c[1])
-        # keep mode marks its target rows 'row (target)'; the ISS-548 lines carry the bare row name
+        # keep mode marks its target rows 'row (target)': the bare row name plus "target": true (as gate.py ledger_rows)
+        tgt = c[0].endswith(" (target)")
         rows.append({"row": c[0].removesuffix(" (target)"), "decision": None if dec == "None" else dec,
                      "instr_ratio": num(c[3]) if timed else None,
                      "cycles_ratio": float(re.search(r"\(([\d.]+)\)", c[6])[1]) if timed else None, "pairs": int(c[7]),
-                     "reason": reason})
+                     "reason": reason, **({"target": True} if tgt else {})})
     verdict = next(ln.split()[0] for ln in text.splitlines() if ln.startswith(("PASS", "FAIL", "INCONCLUSIVE")))
     tree = re.search(r"^base tree (\w+): ", text, re.M)
     mode = re.search(r"^(\w+): core ", text, re.M)[1]

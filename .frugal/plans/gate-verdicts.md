@@ -6,7 +6,7 @@ from the available history (owner: "reconstruct the gate verdict lines now with 
 
 ## Format (one line per gate run)
 `{"schema":"gate/1","ts","tool":"gate.py"|"gate_ab.py","mode","machine":{cpu_model,cores,os},"base","head","corpora",
-"rows":[{"row","decision","instr_ratio","cycles_ratio"|"msgs_ratio","pairs","reason"}],"verdict","source":"run"|"reconstructed",
+"rows":[{"row","decision","instr_ratio","cycles_ratio"|"msgs_ratio","pairs","reason","target" (keep mode: true on a targeted row, else absent)}],"verdict","source":"run"|"reconstructed",
 "evidence"}` — `evidence` (reconstructed only): the log path inside the machine archive, a commit sha or an item id.
 
 ## Scope

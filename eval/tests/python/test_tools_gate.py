@@ -197,6 +197,15 @@ def test_ledger_rows_carry_decision_ratios_and_pairs():
     out = gate.ledger_rows(rows)
     assert len(out) == len(rows)
     assert all(o["decision"] == "PASS" and o["cycles_ratio"] == 1.0 and o["instr_ratio"] == 1.0 and o["pairs"] == 3 for o in out)
+    assert not any("target" in o for o in out)  # reg mode: no target rows
+
+
+# frugal: verifies ISS-548
+def test_ledger_rows_mark_keep_mode_target_rows():
+    rows = _rows("reg")
+    rows[0].target = True
+    out = gate.ledger_rows(rows)
+    assert out[0]["target"] is True and all("target" not in o for o in out[1:])
 
 
 # frugal: verifies ISS-548

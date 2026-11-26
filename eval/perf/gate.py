@@ -263,7 +263,8 @@ def ledger_rows(rows):
         timed = bool(r.ratios)
         out.append({"row": r.key, "decision": r.decision,
                     "instr_ratio": round(min(r.instr[1]) / min(r.instr[0]), 4) if timed else None,
-                    "cycles_ratio": round(st.median(r.ratios), 4) if timed else None, "pairs": len(r.ratios), "reason": r.reason})
+                    "cycles_ratio": round(st.median(r.ratios), 4) if timed else None, "pairs": len(r.ratios), "reason": r.reason,
+                    **({"target": True} if r.target else {})})  # keep mode: a row the change targets
     return out
 
 
