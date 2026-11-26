@@ -1,0 +1,17 @@
+[
+ {"ref": "$a", "type": "issue", "tags": ["task"], "links": {"part_of": ["ISS-540"]},
+  "title": "gate_ab --python also runs synth_visits and synth_stays",
+  "body": "Python gate rows run synth_churn only (worst case); add synth_visits and synth_stays rows, same pass criteria (owner 2026-11-26).\n\nAcceptance: gate_ab --python reports rows for all three corpora; test covers the corpus list."},
+ {"ref": "$b", "type": "issue", "tags": ["task"], "links": {"part_of": ["ISS-540"]},
+  "title": "AdtState hashes each key once per observation",
+  "body": "~1/3 of Session.add's remaining delta is string-key hashing in AdtState maps (ISS-540 profile). Compute the hash once per observation and reuse it (core/parse/adt_state.cpp).\n\nAcceptance: ADT corpus pins unchanged; Session.add instructions drop on the ADT rows; no row above +0.2%."},
+ {"ref": "$c", "type": "issue", "tags": ["task"], "links": {"part_of": ["ISS-540"]},
+  "title": "Python batch buffers in one call; bench touch skips empty batches",
+  "body": "(a) one binding call per batch returns all column buffer views (bindings.cpp, hl7core/records.py, run_bench touch). (b) touch skips zero-row batches, equal work with the C++ runner.\n\nAcceptance: bindings test (same buffers as per-column views); bench test (empty batch skipped); g1 instructions drop."},
+ {"ref": "$d", "type": "issue", "tags": ["task"], "links": {"part_of": ["ISS-540"]},
+  "title": "Fresh batch runs open to pooled capacity (6e97056 g1 cycles)",
+  "body": "6e97056 sizes every run to the call's rows: g1 cycles +6.8%, L1D misses +18%. Open a fresh batch's runs to pooled capacity; keep right-sized runs for later calls (batch_runs.cpp, batch_pool.cpp).\n\nAcceptance: kept only if the exclusive timing run shows g1 cycles recovered and vitals new g1 instructions keep -2%."},
+ {"ref": "$e", "type": "issue", "tags": ["task"], "links": {"part_of": ["ISS-540"]},
+  "title": "Speed gate screen counts cycles as well as instructions",
+  "body": "6e97056 passed an instructions-only check while g1 got slower. The screen also measures cycles:u and fails a row whose cycles rise beyond its noise band (eval/perf/gate.py, gate_base.py, pstat.py).\n\nAcceptance: test_tools_gate.py case: equal instructions, higher cycles beyond the band -> FAIL."}
+]
