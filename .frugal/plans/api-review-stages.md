@@ -29,3 +29,4 @@ Phase E (review fixes, validate, ISS-390) started 2026-11-19 on branch `phase-e`
 | Python slowdown since f1e5bcf (phase E timing 2026-11-25) | ISS-540 | python-slowdown-items.json; cause eval/benches/results/iss540-cause.md, final eval/benches/results/iss540-final.md |
 | ISS-540 follow-ups (owner 2026-11-26) | ISS-541, ISS-542, ISS-543, ISS-544, ISS-545 | plan iss540-fixes.md; ISS-544 retired (owner criterion failed) |
 | Screen cycles band lookup (owner 2026-11-26) | ISS-546 | iss545-band-items.json |
+| Phase F queue (owner 2026-11-26; after phase E closes) | ISS-263, ISS-276, ISS-278, ISS-279, ISS-460, REQ-047, ISS-547 | un-deferred: S-series speed refactors (S5-R5, S4, S6, S7; instruction screen + cycles check each), NTE ownership from generated message structures (design first), runtime CPU dispatch; free-threaded CPython opt-in (retires ISS-121) |

@@ -1,0 +1,5 @@
+[
+ {"ref": "$ft", "type": "issue", "tags": ["feature"], "links": {"part_of": ["ISS-390"]},
+  "title": "Python bindings opt into free-threaded CPython (nanobind FREE_THREADED) when available",
+  "body": "Owner 2026-11-26 (retires ISS-121): free-threaded CPython is supported since 3.14 (PEP 779); 3.15 adds the abi3t stable ABI. nanobind >= 2.2 builds a free-threading-safe module with nanobind_add_module(... FREE_THREADED) (ignored on GIL builds); without it, importing _core re-enables the GIL for the whole process.\n\nWork: pass FREE_THREADED in bindings/python/CMakeLists.txt; audit binding globals/statics for thread safety (NB_FREE_THREADED branches or nb::lock_self where an object can be shared); document the contract (one Session/extractor per thread; shared objects not supported unless locked); wheel targets for free-threaded builds (cp314t, abi3t on 3.15) with ISS-486; run the threading tests and TSan under a free-threaded interpreter.\n\nAcceptance: on a free-threaded interpreter, importing hl7core keeps the GIL disabled (sys._is_gil_enabled() is False); threading tests pass under TSan; GIL builds unchanged (benchmark rows within noise)."}
+]
