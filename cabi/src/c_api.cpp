@@ -346,7 +346,7 @@ int32_t hl7c_batch_column_count(const hl7c_batch* b) { return guard([&]() -> int
 hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl7c_column_desc* out) {
   return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
-  const Column* c;
+  const Column* c = nullptr;
   if (auto s = resolve(b, col, child, c); s.code) return s;
   out->name = c->desc.name;
   out->type = c->desc.type;
@@ -362,7 +362,7 @@ hl7c_status hl7c_column_info(const hl7c_batch* b, int32_t col, int32_t child, hl
 hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* out) {
   return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 2);
-  const Column* c;
+  const Column* c = nullptr;
   if (auto s = resolve(b, col, -1, c); s.code) return s;
   const bool has = c->desc.nullable;
   // frugal: ISS-273  logical lengths: a column with an open run keeps buffers sized to their capacity
@@ -374,7 +374,7 @@ hl7c_status hl7c_column_validity(const hl7c_batch* b, int32_t col, hl7c_span* ou
 hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out) {
   return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
-  const Column* c;
+  const Column* c = nullptr;
   if (auto s = resolve(b, col, child, c); s.code) return s;
   const hl7c_type t = c->desc.type;
   if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) *out = {nullptr, 0, 0};
@@ -387,7 +387,7 @@ hl7c_status hl7c_column_data(const hl7c_batch* b, int32_t col, int32_t child, hl
 hl7c_status hl7c_column_offsets(const hl7c_batch* b, int32_t col, int32_t child, hl7c_span* out) {
   return guard([&]() -> hl7c_status {
   if (!out) return err(HL7C_E_ARG, 3);
-  const Column* c;
+  const Column* c = nullptr;
   if (auto s = resolve(b, col, child, c); s.code) return s;
   // frugal: ISS-273  length + 1 offsets (none for a fixed-width column)
   *out = {c->offsets.data(), c->offsets.empty() ? 0 : c->length + 1, 8};

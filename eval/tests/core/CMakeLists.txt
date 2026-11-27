@@ -10,6 +10,11 @@ add_executable(hl7core_tests batch_test.cpp canonical_test.cpp
 target_link_libraries(hl7core_tests PRIVATE hl7core hl7core_split hl7core_c hl7core_testing hl7core_coding_compile Catch2::Catch2WithMain Threads::Threads)
 target_include_directories(hl7core_tests PRIVATE ${PROJECT_SOURCE_DIR}/core/parse/sites)   # matcher.hpp (ISS-392)
 set_source_files_properties(simd_parity_test.cpp PROPERTIES COMPILE_DEFINITIONS HL7CORE_TEST_MARCH="${HL7CORE_MARCH}")
+# GCC 15 at -O2 -march=x86-64-v3 warns -Warray-bounds on short literals passed to for_each_number_f64: it cannot carry the
+# `end - p >= 32` window guard across the walk loop, so it flags the 32-byte lock loads that never run on them (asan-avx2 clean).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
+    set_source_files_properties(text_test.cpp PROPERTIES COMPILE_OPTIONS -Wno-array-bounds)
+endif()
 include(Catch)
 # One ctest entry per TEST_CASE (hl7core_catch_tests, core/CMakeLists.txt: prefix + name, '_' for ' '); frugal: implements ISS-248
 hl7core_catch_tests(hl7core_tests "core:")
