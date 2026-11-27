@@ -55,6 +55,8 @@ if [ ! -x .venv/bin/python ]; then
 fi
 pyv="$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 [ "$pyv" = 3.12 ] || echo "WARNING: .venv is Python $pyv; requirements.txt is pinned for 3.12 (remove .venv and rerun to recreate it)"
+# uv's --seed adds only pip on 3.12; frugal (setuptools backend) and any sdist requirement need setuptools/wheel to build
+.venv/bin/pip install -q --upgrade setuptools wheel
 .venv/bin/pip install -q -r requirements.txt
 FRUGAL_SRC="${FRUGAL_SRC:-$HOME/src/frugal}"
 [ -d "$FRUGAL_SRC" ] || { echo "frugal source not at $FRUGAL_SRC; copy it there or set FRUGAL_SRC, then rerun"; exit 1; }
