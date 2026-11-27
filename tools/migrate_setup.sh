@@ -39,8 +39,12 @@ catch2_cfg="$(find /usr /usr/local "$HOME/.local" \( -name Catch2Config.cmake -o
 [ "$missing" = 0 ] || { echo "install the missing tools (or rerun without --no-apt), then rerun"; exit 1; }
 git config user.name >/dev/null && git config user.email >/dev/null || echo "NOTE: set git user.name / user.email before committing"
 
-say "3/12 git worktrees (drop entries for trees that were not copied)"
+say "3/12 git worktrees and index (drop entries for trees that were not copied; refresh the index the copy invalidated)"
 git worktree prune -v
+# rsync changes inode/ctime/owner, so git re-reads every tracked file once; doing it here keeps frugal's 60 s git guard
+# (step 9's tree-state check) from timing out
+git update-index --refresh -q >/dev/null || true
+echo "tracked files differing from HEAD after the copy: $(git status --porcelain --untracked-files=no | wc -l)"
 
 say "4/12 Python 3.12 venv (uv)"
 UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
