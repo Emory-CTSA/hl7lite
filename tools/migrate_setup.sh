@@ -23,6 +23,8 @@ CORE="git build-essential cmake ninja-build pkg-config libyaml-cpp-dev catch2 py
 EXTRA=""; [ "$BENCH" = 1 ] && EXTRA="$EXTRA golang-go default-jdk"; [ "$PERF" = 1 ] && EXTRA="$EXTRA linux-tools-common linux-tools-generic"
 if [ "$APT" = 1 ]; then
   $SUDO apt-get update -q
+  # Ubuntu 26.04: the catch2 package holds only docs; the headers and CMake config are in libcatch2-dev
+  if apt-cache show libcatch2-dev >/dev/null 2>&1; then CORE="${CORE/catch2/libcatch2-dev}"; fi
   # shellcheck disable=SC2086
   $SUDO apt-get install -y -q $CORE $EXTRA
   if [ "$PERF" = 1 ]; then $SUDO apt-get install -y -q "linux-tools-$(uname -r)" 2>/dev/null || echo "no linux-tools-$(uname -r) (host kernel): using the generic perf"; fi
