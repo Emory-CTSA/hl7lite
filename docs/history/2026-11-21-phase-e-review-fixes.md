@@ -5,7 +5,7 @@ DRAFT: the lead finalises this record after the timing results (placeholders mar
 Branch `phase-e`, commits `f09ea83..a274391` (about 130 commits; f09ea83 is the phase D close). Plans:
 `.frugal/plans/review-2026-11-19-code.md`, `review-2026-11-19-ops.md`, `abi8-nanobind.md`, `api-review-stages.md` (open work).
 Reviews: `docs/reviews/2026-11-19-*.md`; frugal issues seen: `docs/reviews/2026-11-21-frugal-issues.md`.
-frugal usage phase label: TBD.
+frugal usage phase label: `phase-e` (176 tasks, 561,718,339 tokens; collected 2026-11-27, from dbb2c66 at 2026-11-20T01:40Z).
 
 ## Scope and owner decisions
 - Phase E starts from phase D f09ea83 on a new branch (owner, 2026-11-19); starting commit dbb2c66 (REQ-077).
@@ -103,7 +103,7 @@ Gate outcome after the timing batch: TBD.
 | ISS-436 instruction A/B, parse/get/validate | TBD |
 | ISS-415 cycle gate | TBD |
 | tree/4 and hl7core-py rows rerun | TBD |
-| test_matrix.sh (7 presets), slow, bench, packaging | TBD |
+| test_matrix.sh (7 presets), slow, bench, packaging | 2026-11-27 on the Xeon E3-1230 v5 LXC machine, GCC 15.2, cores 0-3: matrix 7/7 PASS (scalar, sse2, x86-64-v2, asan, tsan 720; asan-avx2 721; test-avx2 684, after the GCC 15 false-positive fixes in c9c7754); full suite 2226 passed; slow pytest 13 passed, slow ctest 6/6; bench 923 passed, 1 failed (`test_records_row_carries_the_checksum[java]`, passes alone: load-sensitive at `--budget 0.05`); packaging PASS; `--remap-due` done |
 
 ## Process lessons
 - An agent wrote into the main checkout after the shell cwd reset between Bash calls; use absolute worktree paths only
