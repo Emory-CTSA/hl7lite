@@ -32,8 +32,8 @@ say "2/12 tool check"
 missing=0
 for t in git python3 cmake ninja c++ pkg-config curl; do command -v "$t" >/dev/null || { echo "missing: $t"; missing=1; }; done
 pkg-config --exists yaml-cpp || { echo "missing: yaml-cpp (apt: libyaml-cpp-dev)"; missing=1; }
-ls /usr/lib/cmake/Catch2/Catch2Config.cmake /usr/lib/*/cmake/Catch2/Catch2Config.cmake /usr/local/lib/cmake/Catch2/Catch2Config.cmake \
-   "$HOME"/.local/lib/cmake/Catch2/Catch2Config.cmake >/dev/null 2>&1 || { echo "missing: Catch2 v3 (apt: catch2)"; missing=1; }
+catch2_cfg="$(find /usr /usr/local "$HOME/.local" \( -name Catch2Config.cmake -o -name catch2-config.cmake \) 2>/dev/null | head -1)"
+[ -n "$catch2_cfg" ] || { echo "missing: Catch2 v3 (apt: catch2)"; missing=1; }
 [ "$missing" = 0 ] || { echo "install the missing tools (or rerun without --no-apt), then rerun"; exit 1; }
 git config user.name >/dev/null && git config user.email >/dev/null || echo "NOTE: set git user.name / user.email before committing"
 
