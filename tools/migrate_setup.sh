@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Set up a copied hl7lite checkout on a new machine (owner 2026-11-26). Run from anywhere: tools/migrate_setup.sh [--bench]
-# Needs: git, python3 (3.12), cmake, ninja, a C++ compiler, pkg-config + yaml-cpp; frugal's source at $FRUGAL_SRC (default ~/src/frugal).
+# Needs: git, python3 (3.12), cmake, ninja, a C++ compiler, pkg-config + yaml-cpp, Catch2 v3; frugal's source at $FRUGAL_SRC (default ~/src/frugal).
+# Ubuntu: apt install git build-essential cmake ninja-build pkg-config libyaml-cpp-dev catch2 python3-venv python3-dev
 # Idempotent: each step skips what already exists. Never overwrites ~/AGENTS.md or existing Claude memory files.
 #   --bench  also build the release runner and every benchmark runner (needs eval/benches/third_party; Rust needs cargo)
 set -euo pipefail
@@ -13,7 +14,9 @@ say() { printf '\n== %s\n' "$*"; }
 say "1/9 tools"
 missing=0
 for t in git python3 cmake ninja c++ pkg-config; do command -v "$t" >/dev/null || { echo "missing: $t"; missing=1; }; done
-pkg-config --exists yaml-cpp || { echo "missing: yaml-cpp (pkg-config)"; missing=1; }
+pkg-config --exists yaml-cpp || { echo "missing: yaml-cpp (pkg-config; apt: libyaml-cpp-dev)"; missing=1; }
+ls /usr/lib/cmake/Catch2/Catch2Config.cmake /usr/lib/*/cmake/Catch2/Catch2Config.cmake /usr/local/lib/cmake/Catch2/Catch2Config.cmake \
+   "$HOME"/.local/lib/cmake/Catch2/Catch2Config.cmake >/dev/null 2>&1 || { echo "missing: Catch2 v3 (apt: catch2)"; missing=1; }
 [ "$missing" = 0 ] || { echo "install the missing tools, then rerun"; exit 1; }
 
 say "2/9 git worktrees (drop entries for trees that were not copied)"
