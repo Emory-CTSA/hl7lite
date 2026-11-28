@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hl7core {
@@ -74,5 +75,27 @@ struct AdtSnapshot {
   };
   std::vector<Top> tops;   // per source (adt, pid, obx)
 };
+
+// frugal: REQ-084
+// frugal: DES-059  a shared store behind an adapter (plan design 2): checkpoints per feed and the merge groups all feeds share. Core
+// calls it synchronously, on the thread that calls Session::add (or adt_checkpoint / adt_load); the store makes itself thread safe
+// when sessions on several threads share it. It must outlive its attachment (Session::attach_adt_store; nullptr detaches).
+//   save / load: the feed's checkpoint (load: false when the feed has none; `s` is then unspecified).
+//   find_group (a reader, on a miss): the group of `text` (a name of the kind, surviving or alias) into `g` (kind, surviving,
+//   aliases); false when the store knows no group of it.
+//   put_merge (the writer, after a committed message that merged): the whole group as it now is (the surviving name, every
+//   alias); the store replaces what it holds for these names.
+// An exception from any of them goes to the caller (Session::attach_adt_store says when the message is rolled back).
+class AdtStore {
+ public:
+  virtual ~AdtStore() = default;
+  virtual void save(std::string_view feed, const AdtSnapshot& s) = 0;
+  virtual bool load(std::string_view feed, AdtSnapshot& s) = 0;
+  virtual bool find_group(AdtSnapshot::Kind kind, std::string_view text, AdtSnapshot::Group& g) = 0;
+  virtual void put_merge(AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) = 0;
+};
+
+// frugal: REQ-084  one writer of merge groups per store (it calls put_merge); readers call find_group on a miss
+enum class AdtStoreRole : std::uint8_t { writer = 0, reader = 1 };
 
 }  // namespace hl7core

@@ -93,6 +93,25 @@ class Session {
   // or an inconsistent snapshot (the state is then left cleared, or as it was when the version checks fail). Between messages.
   void adt_export(AdtSnapshot& out) const;
   void adt_import(const AdtSnapshot& in);
+  // frugal: REQ-084
+  // frugal: DES-059  a shared ADT store (hl7core/parse/adt_snapshot.hpp: AdtStore) for this session's feed; nullptr detaches. The store
+  // must outlive the attachment; it is called synchronously from add / adt_checkpoint / adt_load.
+  //   reader: a patient, visit or account ID the state does not know is looked up once (find_group) before it counts as new; a group
+  //   found joins the state before the message goes on (its rows carry the surviving ID; no merge row: the writer's session wrote
+  //   them). A miss is remembered (no second lookup of that ID) until the state's sweep, a hit, reset_adt_state or a reload.
+  //   writer: the groups a message's merges leave are sent with put_merge after the message commits; a rolled-back message sends
+  //   nothing. The writer never calls find_group.
+  //   checkpoint_every: a save (feed, the snapshot adt_export gives) after every that many committed messages since the last save
+  //   (0: none; adt_checkpoint and adt_load start the count again).
+  // Errors: a find_group that throws fails the message (rolled back, the exception to the caller, as any exception inside add). A
+  // put_merge or save that throws (after the commit) goes to the caller of add with the message committed: its rows are stored and
+  // the state has moved on; the merges not sent are dropped (the next checkpoint carries the groups) and a checkpoint that was due
+  // is tried again at the next commit.
+  // adt_checkpoint: a save now. adt_load: load the feed's checkpoint and adt_import it; false (state unchanged) when the store has
+  // none. Both throw std::logic_error with no store attached. Between messages.
+  void attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every = 0);
+  void adt_checkpoint();
+  bool adt_load();
   // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off
   void set_debug_log(void (*fn)(void* user, const char* line), void* user);
   SessionOutputs take();       // the batches so far; the session starts new ones

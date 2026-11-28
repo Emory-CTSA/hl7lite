@@ -5792,3 +5792,273 @@ TEST_CASE("adt state: roll_back of a message that closed or reopened a stay rest
   CHECK(rows[0].start_time == std::optional<std::int64_t>(10));   // the reopened stay's start
   st.commit();
 }
+
+// ---- REQ-084 (ISS-496 step 3): the store hooks (reader on a miss, writer after commit, checkpoints)
+
+namespace {
+// an in-memory AdtStore: checkpoints per feed, every name of a group mapped to its group; each call counted (find_group's texts kept)
+struct FakeStore : AdtStore {
+  std::map<string, AdtSnapshot> ck;
+  std::map<std::pair<int, string>, AdtSnapshot::Group> groups;
+  int saves = 0, loads = 0, finds = 0, puts = 0;
+  std::vector<string> found;
+  bool throw_find = false, throw_put = false;
+  void save(std::string_view feed, const AdtSnapshot& s) override {
+    ++saves;
+    ck[string(feed)] = s;
+  }
+  bool load(std::string_view feed, AdtSnapshot& s) override {
+    ++loads;
+    const auto it = ck.find(string(feed));
+    if (it == ck.end()) return false;
+    s = it->second;
+    return true;
+  }
+  bool find_group(AdtSnapshot::Kind k, std::string_view t, AdtSnapshot::Group& g) override {
+    ++finds;
+    found.emplace_back(t);
+    if (throw_find) throw std::runtime_error("store: find_group");
+    const auto it = groups.find({k, string(t)});
+    if (it == groups.end()) return false;
+    g = it->second;
+    return true;
+  }
+  void put_merge(AdtSnapshot::Kind k, std::string_view s, const std::vector<string>& a) override {
+    ++puts;
+    if (throw_put) throw std::runtime_error("store: put_merge");
+    const AdtSnapshot::Group g{static_cast<std::uint8_t>(k), string(s), a};
+    groups[{k, g.surviving}] = g;
+    for (const string& x : a) groups[{k, x}] = g;
+  }
+};
+}  // namespace
+
+// frugal: verifies REQ-084  a reader that meets an ID it does not know asks the store once; the writer's group joins its state before
+// the message goes on, so its rows carry the surviving ID (and later messages under either name are the same entity)
+TEST_CASE("adt store: a reader's miss installs the group the writer stored", "[bed_rows][req084]") {
+  const auto site = emory();
+  FakeStore st;
+  Session w(site), r(site);
+  w.attach_adt_store(&st, "feed-w", AdtStoreRole::writer);
+  r.attach_adt_store(&st, "feed-r", AdtStoreRole::reader);
+  REQUIRE(w.add(adt_at("A01", "P1", kBedX, "V1", "202401020300")).err == SessionErr::ok);
+  CHECK(st.puts == 0);
+  REQUIRE(w.add(adt_at("A40", "P1", "", "", "202401020400", "P0^^^^MR")).err == SessionErr::ok);   // P0 joins P1
+  CHECK(st.puts == 1);
+  REQUIRE(st.groups.count({AdtSnapshot::patient, "P0"}) == 1);
+  CHECK(st.groups[{AdtSnapshot::patient, "P0"}].surviving == "P1");
+  CHECK(st.finds == 0);   // the writer never looks up
+  // the reader's feed: P0 placed in another bed (the other ward's ADT): one lookup of P0 (a hit), one of V9 (a miss)
+  REQUIRE(r.add(adt_at("A01", "P0", kBedY, "V9", "202401020410")).err == SessionErr::ok);
+  CHECK(st.found == std::vector<string>{"P0", "V9"});
+  CHECK(v2b_lines(r) == std::vector<string>{"0 P1 V9 -"});
+  const auto& rs = detail::adt_state_of(r);
+  CHECK(rs.patient("P0") == "P1");
+  CHECK(rs.patient("P1") == "P1");
+  CHECK(r.report().adt_aliases == 1);
+  // the survivor's own name is the same entity: no lookup (it was installed with the group), an end row as P1
+  REQUIRE(r.add(adt_at("A03", "P1", "", "V9", "202401020500")).err == SessionErr::ok);
+  CHECK(st.finds == 2);
+  const std::vector<string> l = v2b_lines(r);
+  REQUIRE(l.size() == 2);
+  CHECK(l[1].rfind("2 P1 V9 ", 0) == 0);
+  CHECK(st.puts == 1);   // a reader never sends a merge
+}
+
+// frugal: verifies REQ-084  the negative memo: an ID the store has no group of is looked up once (an observation interns it; an end of
+// an unknown patient is remembered in the memo); the sweep clears the memo, so it is looked up again after one
+TEST_CASE("adt store: one lookup per new ID (the negative memo)", "[bed_rows][req084]") {
+  FakeStore st;
+  Session r(emory());
+  r.attach_adt_store(&st, "feed-r", AdtStoreRole::reader);
+  r.add(adt_at("A01", "Q1", kBedX, "V1", "202401020300"));
+  CHECK(st.found == std::vector<string>{"Q1", "V1"});
+  r.add(adt_at("A08", "Q1", kBedX, "V1", "202401020310"));   // unchanged: no lookup
+  r.add(adt_at("A02", "Q1", kBedY, "V1", "202401020320"));   // a move: known IDs, no lookup
+  CHECK(st.finds == 2);
+  r.add(adt_at("A03", "Z9", "", "", "202401020330"));   // an unknown patient's end: looked up, not interned (memo)
+  CHECK(st.finds == 3);
+  auto& state = const_cast<detail::AdtState&>(detail::adt_state_of(r));
+  CHECK(state.store_misses() >= 1);
+  r.add(adt_at("A03", "Z9", "", "", "202401020340"));   // the memo: no second lookup
+  r.add(adt_at("A03", "Z9", "", "", "202401020350"));
+  CHECK(st.finds == 3);
+  AdtStateTest::sweep(state);   // the sweep clears the memo
+  CHECK(state.store_misses() == 0);
+  r.add(adt_at("A03", "Z9", "", "", "202401020400"));
+  CHECK(st.finds == 4);
+  CHECK(st.found.back() == "Z9");
+  r.reset_adt_state();   // so does a reset (and a reload)
+  CHECK(state.store_misses() == 0);
+}
+
+// frugal: verifies REQ-084  a writer's merges go to the store only when the message commits: a message rolled back after its merge (a
+// hash chain past the probe bound in its visit ID: a counted reject) sends nothing; the same merge committed sends one group
+TEST_CASE("adt store: a rolled-back message sends no merge", "[bed_rows][req084][iss504]") {
+  FakeStore st;
+  Session w(emory());
+  w.attach_adt_store(&st, "feed-w", AdtStoreRole::writer);
+  REQUIRE(w.add(adt_at("A01", "P1", kBedX, "V1", "202401020300")).err == SessionErr::ok);
+  AdtStateTest::plant_chain(const_cast<detail::AdtState&>(detail::adt_state_of(w)), detail::KeyKind::visit, "VX", 16);
+  const string before = AdtStateTest::dump(detail::adt_state_of(w));
+  // the merge (MRG before the pair's observation), then the observation interns VX: AdtChainLimit, the message rolled back
+  CHECK(w.add(adt_at("A40", "P1", kBedY, "VX", "202401020400", "P0^^^^MR")).err == SessionErr::adt_chain_limit);
+  CHECK(st.puts == 0);
+  CHECK(AdtStateTest::dump(detail::adt_state_of(w)) == before);
+  CHECK(detail::adt_state_of(w).patient("P0") == "P0");
+  REQUIRE(w.add(adt_at("A40", "P1", "", "", "202401020410", "P0^^^^MR")).err == SessionErr::ok);
+  CHECK(st.puts == 1);
+  CHECK(st.groups[{AdtSnapshot::patient, "P0"}].aliases == std::vector<string>{"P0"});
+  REQUIRE(w.add(adt_at("A08", "P1", kBedX, "V1", "202401020420")).err == SessionErr::ok);   // no merge: nothing sent
+  CHECK(st.puts == 1);
+}
+
+// frugal: verifies REQ-084  checkpoint_every N: a save after every N committed messages since the last save (adt_checkpoint starts
+// the count again); the checkpoint carries the committed message's position
+TEST_CASE("adt store: checkpoint_every saves on the right commits", "[bed_rows][req084]") {
+  FakeStore st;
+  Session s(emory());
+  s.attach_adt_store(&st, "feed-a", AdtStoreRole::writer, 3);
+  std::vector<int> saves;
+  std::vector<string> ts;
+  for (int i = 0; i < 7; ++i) {
+    ts.push_back("2024010203" + std::to_string(10 + i));
+    REQUIRE(s.add(adt_at(i == 0 ? "A01" : "A08", "P1", kBedX, "V1", ts.back())).err == SessionErr::ok);
+    saves.push_back(st.saves);
+  }
+  CHECK(saves == std::vector<int>{0, 0, 1, 1, 1, 2, 2});
+  REQUIRE(st.ck.count("feed-a") == 1);
+  CHECK(st.ck["feed-a"].position.control_id == "C" + ts[5]);
+  CHECK(st.ck["feed-a"].placements.size() == 1);
+  s.adt_checkpoint();   // explicit: a save now, the count starts again
+  CHECK(st.saves == 3);
+  CHECK(st.ck["feed-a"].position.control_id == "C" + ts[6]);
+  for (int i = 0; i < 3; ++i) {
+    s.add(adt_at("A08", "P1", kBedX, "V1", "2024010204" + std::to_string(10 + i)));
+    CHECK(st.saves == (i < 2 ? 3 : 4));
+  }
+  s.attach_adt_store(&st, "feed-a", AdtStoreRole::writer);   // checkpoint_every 0: none
+  for (int i = 0; i < 4; ++i) s.add(adt_at("A08", "P1", kBedX, "V1", "2024010205" + std::to_string(10 + i)));
+  CHECK(st.saves == 4);
+  s.attach_adt_store(nullptr, "", AdtStoreRole::writer);   // detached: no store call
+  CHECK_THROWS_AS(s.adt_checkpoint(), std::logic_error);
+  CHECK_THROWS_AS(s.adt_load(), std::logic_error);
+}
+
+// frugal: verifies REQ-084  adt_checkpoint, then adt_load in a fresh session attached to the same store and feed: the fresh session fed
+// the messages after the checkpoint stores the rows the first one stored for them; a feed with no checkpoint loads nothing
+TEST_CASE("adt store: adt_checkpoint and adt_load continue with the same rows", "[bed_rows][req084]") {
+  const auto site = emory();
+  FakeStore st;
+  Session a(site);
+  a.attach_adt_store(&st, "feed-a", AdtStoreRole::writer);
+  a.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+  a.add(adt_at("A40", "P1", "", "", "202401020310", "P0^^^^MR"));
+  a.add(adt_at("A01", "P2", kBedY, "V2", "202401020320"));
+  a.adt_checkpoint();
+  REQUIRE(st.saves == 1);
+  const std::size_t r0 = v2b_lines(a).size();
+  const std::vector<string> more = {adt_at("A08", "P0", kBedX, "V1", "202401020330"),   // the alias in its bed: unchanged
+                                    adt_at("A02", "P0", kBedZ, "V1", "202401020340"),   // a move, as P1
+                                    adt_at("A03", "P2", "", "V2", "202401020350")};     // an end
+  for (const string& m : more) REQUIRE(a.add(m).err == SessionErr::ok);
+  std::vector<string> ra = v2b_lines(a);
+  ra.erase(ra.begin(), ra.begin() + static_cast<std::ptrdiff_t>(r0));
+  REQUIRE(ra.size() == 2);
+  Session b(site);
+  b.attach_adt_store(&st, "feed-a", AdtStoreRole::writer);
+  CHECK(b.adt_load());
+  CHECK(st.loads == 1);
+  AdtSnapshot pos;
+  b.adt_export(pos);
+  CHECK(pos.position.control_id == "C202401020320");
+  for (const string& m : more) REQUIRE(b.add(m).err == SessionErr::ok);
+  CHECK(v2b_lines(b) == ra);
+  CHECK(restored_dump(b) == restored_dump(a));
+  Session c(site);
+  c.attach_adt_store(&st, "feed-none", AdtStoreRole::reader);
+  CHECK_FALSE(c.adt_load());
+  CHECK(c.report().adt_placements == 0);
+}
+
+// frugal: verifies REQ-084  roles: a reader merges in its own state but never sends a merge; a writer never looks a group up
+TEST_CASE("adt store: a reader never calls put_merge, a writer never calls find_group", "[bed_rows][req084]") {
+  const auto site = emory();
+  const std::vector<string> msgs = {adt_at("A01", "P1", kBedX, "V1", "202401020300"), adt_at("A40", "P1", "", "", "202401020310", "P0^^^^MR"),
+                                    adt_at("A42", "P1", kBedX, "V2", "202401020320", "P1^^^^MR||||V1"),
+                                    adt_at("A01", "P0", kBedY, "", "202401020330")};
+  FakeStore rs, ws;
+  Session r(site), w(site);
+  r.attach_adt_store(&rs, "feed", AdtStoreRole::reader);
+  w.attach_adt_store(&ws, "feed", AdtStoreRole::writer);
+  for (const string& m : msgs) {
+    REQUIRE(r.add(m).err == SessionErr::ok);
+    REQUIRE(w.add(m).err == SessionErr::ok);
+  }
+  CHECK(rs.puts == 0);
+  CHECK(rs.finds > 0);
+  CHECK(detail::adt_state_of(r).patient("P0") == "P1");   // merged in the reader's own state
+  CHECK(ws.finds == 0);
+  CHECK(ws.puts == 2);   // the patient merge and the visit merge
+  CHECK(ws.groups.count({AdtSnapshot::visit, "V1"}) == 1);
+  CHECK(v2b_lines(r) == v2b_lines(w));
+}
+
+// frugal: verifies REQ-084  with no store attached (never, or detached), or with an empty store in either role, the rows are the rows of
+// a session without the hooks
+TEST_CASE("adt store: no store attached (or an empty one) gives the same rows", "[bed_rows][req084]") {
+  const auto site = emory();
+  const std::vector<string> msgs = {adt_at("A01", "P1", kBedX, "V1", "202401020300"), adt_at("A01", "P2", kBedY, "", "202401020305"),
+                                    adt_at("A40", "P1", "", "", "202401020310", "P0^^^^MR"),
+                                    adt_at("A02", "P0", kBedZ, "V1", "202401020320"), adt_at("A13", "P2", kBedY, "", "202401020325"),
+                                    adt_at("A03", "P2", "", "", "202401020330"), adt_at("A03", "Z1", "", "", "202401020335"),
+                                    adt_at("A01", "P3", kBedX, "V3", "202401020340")};
+  const auto run = [&](AdtStore* store, AdtStoreRole role, bool detach) {
+    Session s(site);
+    if (store) s.attach_adt_store(store, "feed", role);
+    if (detach) s.attach_adt_store(nullptr, "", role);
+    for (const string& m : msgs) REQUIRE(s.add(m).err == SessionErr::ok);
+    return std::make_pair(canon_of(s.outputs()), restored_dump(s));
+  };
+  FakeStore e1, e2, e3;
+  const auto ref = run(nullptr, AdtStoreRole::writer, false);
+  CHECK(run(&e1, AdtStoreRole::writer, true) == ref);
+  CHECK(e1.finds + e1.puts + e1.saves == 0);
+  CHECK(run(&e2, AdtStoreRole::reader, false) == ref);
+  CHECK(e2.finds > 0);
+  CHECK(run(&e3, AdtStoreRole::writer, false) == ref);
+  CHECK(e3.puts == 1);
+}
+
+// frugal: verifies REQ-084  errors: a find_group that throws fails the message (rolled back, the exception to the caller); a put_merge
+// that throws after the commit goes to the caller with the message committed (its rows stored)
+TEST_CASE("adt store: a throwing find_group rolls the message back, a throwing put_merge leaves it committed", "[bed_rows][req084][iss465]") {
+  const auto site = emory();
+  FakeStore st;
+  Session r(site);
+  r.attach_adt_store(&st, "feed-r", AdtStoreRole::reader);
+  r.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+  const string out0 = canon_of(r.outputs()), dump0 = restored_dump(r);
+  const std::uint64_t msgs0 = r.report().messages;
+  st.throw_find = true;
+  CHECK_THROWS_AS(r.add(adt_at("A01", "P7", kBedY, "V7", "202401020310")), std::runtime_error);
+  CHECK(canon_of(r.outputs()) == out0);
+  CHECK(restored_dump(r) == dump0);
+  CHECK(r.report().messages == msgs0);
+  st.throw_find = false;
+  REQUIRE(r.add(adt_at("A01", "P7", kBedY, "V7", "202401020310")).err == SessionErr::ok);
+  CHECK(v2b_lines(r).size() == 2);
+
+  FakeStore ws;
+  Session w(site);
+  w.attach_adt_store(&ws, "feed-w", AdtStoreRole::writer);
+  w.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+  ws.throw_put = true;
+  CHECK_THROWS_AS(w.add(adt_at("A40", "P1", kBedX, "V1", "202401020310", "P0^^^^MR")), std::runtime_error);
+  CHECK(w.report().messages == 2);   // committed
+  CHECK(w.outputs().adt_events.rows() == 2);
+  CHECK(detail::adt_state_of(w).patient("P0") == "P1");
+  ws.throw_put = false;
+  REQUIRE(w.add(adt_at("A08", "P1", kBedX, "V1", "202401020320")).err == SessionErr::ok);
+  CHECK(ws.puts == 1);   // the merge not sent was dropped (no retry)
+}

@@ -59,6 +59,11 @@ const AdtState::Name* AdtState::find_name_h(K128 h, std::string_view t, K128* sl
 AdtState::Name& AdtState::intern_h(KeyKind kind, const K128 ident, std::string_view t) {
   K128 h;
   if (const Name* n = find_name_h(ident, t, &h)) return const_cast<Name&>(*n);
+  // frugal: REQ-084  a reader asks the store before the text counts as new (an install may take the slot: looked up again)
+  if (reader_ && kind <= KeyKind::account) [[unlikely]] {
+    if (const Name* n = store_find(kind, ident, t)) return const_cast<Name&>(*n);
+    find_name_h(ident, t, &h);
+  }
   if (!(h == ident)) ++collisions_;
   Name& n = names_.emplace(h, Name{std::string(t), Link{}}).first->second;
   if (kind != KeyKind::raw) {
@@ -117,6 +122,7 @@ void AdtState::set_cur(AdtId k, const Name* n) {
   if (K.cur == n) return;
   K.cur = n;
   kput(k, K);
+  merged(k);   // frugal: REQ-084  only merges change a surviving name
 }
 
 // frugal: ISS-503  every name of `from` maps to `to` (one table lookup per ID afterwards, no chain); `to`'s surviving name is `survivor`.
@@ -151,6 +157,7 @@ AdtId AdtState::remap(AdtId from, AdtId to, const Name* survivor, bool either) {
   F = Key{};
   kput(from, F);
   kput(to, T);
+  merged(to);   // frugal: REQ-084
   return to;
 }
 
@@ -373,8 +380,8 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
   // frugal: ISS-511  the common stale case first, with no visit lookup: another patient's observation older than the bed's
   // occupant from the same source (a replayed or late stream: every message would take the full path otherwise)
   if (displace_on && oe && older(o, *oe)) {
-    const Name* pn = find_name_h(hp, o.patient);
-    const Name* vn = sel.empty() ? nullptr : find_name_h(hv, sel);
+    const Name* pn = find_live_h(KeyKind::patient, hp, o.patient);   // frugal: REQ-084  a reader: the store on a miss
+    const Name* vn = sel.empty() ? nullptr : find_live_h(KeyKind::visit, hv, sel);
     if ((!pn || key_of_name(*pn) != oe->patient) && !(vn && key_of_name(*vn) == *ov)) {
       ++c.stale;
       return rows();
@@ -478,13 +485,13 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
 std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
   nrows_ = 0;
   note(o);   // frugal: ISS-521
-  const Name* pn = find_name(KeyKind::patient, o.patient);
+  const Name* pn = find_live(KeyKind::patient, o.patient);   // frugal: REQ-084  find_live: a reader asks the store on a miss
   const std::string_view sel = visit_id(o);
   AdtId vk{};
   // frugal: ISS-525  F-I2: a visit ID names the stay whatever PID-3 says (a dropped, never-placed PID-3 is no reason to keep it: the
   // rows are the same in every sweep mode); the patient is needed only without a visit ID and for the by-bed rule
   if (!sel.empty()) {
-    if (const Name* vn = find_name(KeyKind::visit, sel)) vk = key_of_name(*vn);
+    if (const Name* vn = find_live(KeyKind::visit, sel)) vk = key_of_name(*vn);
   } else if (pn) {
     AdtId bk{};
     if (!o.bed.none()) bk = bed_lookup(o.bed)->bid;
@@ -522,7 +529,7 @@ std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
 }
 
 void AdtState::reindex(std::string_view patient) {
-  const Name* pn = find_name(KeyKind::patient, patient);
+  const Name* pn = find_live(KeyKind::patient, patient);
   if (!pn) return;
   visits_of(key_of_name(*pn));
   for (const AdtId v : scratch_)
@@ -538,7 +545,7 @@ std::span<const AdtState::Row> AdtState::swap_end(std::span<const std::string> s
     if (!ep || ep->bed != bk) continue;   // moved by the swap's other pair, or ended
     bool in_swap = false;
     for (const std::string& s : swapped)
-      if (const Name* n = find_name(KeyKind::patient, s); n && key_of_name(*n) == ep->patient) in_swap = true;
+      if (const Name* n = find_live(KeyKind::patient, s); n && key_of_name(*n) == ep->patient) in_swap = true;
     if (in_swap) continue;
     const Entry e = *ep;
     end_row(v, e, Change::end_inferred, true);
@@ -701,14 +708,14 @@ std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_pat
   nrows_ = 0;
   if (prior_patient.empty() || survivor.empty() || prior_patient == survivor) return rows();
   if (!account.empty() && !new_account.empty()) merge_account_rows(account, new_account);
-  const Name* pn = find_name(KeyKind::patient, prior_patient);
+  const Name* pn = find_live(KeyKind::patient, prior_patient);
   if (!pn) return rows();
   const AdtId k0 = key_of_name(*pn);
   const AdtId k1 = key_of_name(intern(KeyKind::patient, survivor));
   if (k0 == k1) return rows();
   AdtId ak{};
   if (!account.empty()) {
-    const Name* an = find_name(KeyKind::account, account);
+    const Name* an = find_live(KeyKind::account, account);
     if (!an) return rows();
     ak = key_of_name(*an);
   }
@@ -745,6 +752,7 @@ void AdtState::mark() {
   nrows_ = 0;
   held_.clear();
   etime_.reset();   // frugal: REQ-084  the message sets its time (msg_time)
+  mbuf_.clear();    // frugal: REQ-084  the previous message's merges were drained after its commit (or dropped: a store throw)
 }
 
 // ---- the sweep (design .frugal/plans/adt-prune.md)
@@ -759,6 +767,7 @@ void AdtState::mark() {
 void AdtState::sweep(bool names, bool beds) {
   const auto t0 = std::chrono::steady_clock::now();
   prune_closed();   // frugal: REQ-084  first: what is left pins its names and beds
+  miss_.clear();    // frugal: REQ-084  a reader asks the store again for a text it saw new before (the writer may have merged it)
   try {
     if (names) sweep_pass();
     if (beds) sweep_beds();
@@ -916,6 +925,7 @@ void AdtState::roll_back() noexcept {
   st_ = st_mark_;
   nrows_ = 0;
   held_.clear();
+  mbuf_.clear();   // frugal: REQ-084  a rolled-back message sends no merge
 }
 
 void AdtState::clear() {
@@ -930,6 +940,7 @@ void AdtState::clear() {
   held_.clear();
   sweep_at_ = bsweep_at_ = sweep_start();
   top_ = {}, top_ep_ = {};   // frugal: ISS-521
+  miss_.clear(), mbuf_.clear();   // frugal: REQ-084  the store stays attached
 }
 
 // ---- closed stays and the snapshot (REQ-084, DES-059; plan .frugal/plans/concurrent-humming-giraffe.md, design 1)
@@ -1036,12 +1047,17 @@ void AdtState::import_snapshot(const AdtSnapshot& s) {
     bad_snapshot("another visit_id_sources than the site's");
   if (s.tops.size() > kSources) bad_snapshot("more tops than sources");
   clear();
+  AdtStore* const r = reader_;   // frugal: REQ-084  the snapshot's names are not looked up in the store, its merges not sent
+  reader_ = nullptr;
   try {
     import_into(s);
   } catch (...) {
+    reader_ = r;
     clear();
     throw;
   }
+  reader_ = r;
+  mbuf_.clear();
 }
 
 // frugal: REQ-084  the message ordinal a restored placement gets. The stale rule asks only whether its time was set by its source's newest
@@ -1120,6 +1136,70 @@ void AdtState::import_into(const AdtSnapshot& s) {
   st_.aliases = aliases;
   st_mark_ = st_;
   commit();   // the import's records dropped: nothing to roll back to
+}
+
+// ---- the store hooks (REQ-084, DES-059; plan .frugal/plans/concurrent-humming-giraffe.md, design 2)
+
+static_assert(static_cast<int>(KeyKind::patient) == AdtSnapshot::patient && static_cast<int>(KeyKind::visit) == AdtSnapshot::visit &&
+                  static_cast<int>(KeyKind::account) == AdtSnapshot::account,
+              "AdtSnapshot::Kind numbers the entity kinds as KeyKind");
+
+// frugal: REQ-084
+// frugal: DES-059  a reader's miss: a text in the negative memo is new; else find_group once. No group: memo (cleared past kMissCap).
+// A group: installed (its names are not looked up again while it is), the memo cleared (the store has changed), the text found again.
+// Inside a message: the install's edits are logged, so a message that fails takes it back; a find_group that throws fails the message.
+const AdtState::Name* AdtState::store_find(KeyKind kind, K128 h, std::string_view t) {
+  if (miss_.count(h)) return nullptr;
+  grp_.kind = static_cast<std::uint8_t>(kind);
+  grp_.surviving.clear(), grp_.aliases.clear();
+  if (!reader_->find_group(static_cast<AdtSnapshot::Kind>(kind), t, grp_)) {
+    if (miss_.size() >= kMissCap) miss_.clear();
+    miss_.insert(h);
+    return nullptr;
+  }
+  AdtStore* const r = reader_;   // the install's own interns are not looked up
+  reader_ = nullptr;
+  try {
+    install_group(kind, grp_);
+  } catch (...) {
+    reader_ = r;
+    throw;
+  }
+  reader_ = r;
+  miss_.clear();
+  return find_name_h(h, t);
+}
+
+// frugal: REQ-084  an entity a placement or a closed stay holds by its id (its slot must stay)
+bool AdtState::held(KeyKind kind, AdtId k) const {
+  if (kind == KeyKind::patient) return key(k).n_open != 0;
+  if (kind == KeyKind::visit) return place_.get(k) != nullptr || closed_.get(k) != nullptr;
+  bool on = false;
+  place_.each([&](AdtId, const Entry& e) { on = on || e.account == k; });
+  return on;
+}
+
+// frugal: REQ-084
+// frugal: DES-059  the store's group joins the state as import_snapshot builds one (no row: the writer's session wrote the merge rows).
+// The kept entity is the survivor's when a placement holds it, else the first alias entity one holds, else the survivor's; every other
+// entity of the group joins it (remap). Two entities that placements hold stay apart (a conflict the writer resolved with rows this
+// session never saw): the second keeps its names and placements.
+void AdtState::install_group(KeyKind kind, const AdtSnapshot::Group& g) {
+  if (g.kind != static_cast<std::uint8_t>(kind) || g.surviving.empty()) bad_snapshot("store group of another kind, or with no surviving name");
+  Name& sn = intern(kind, g.surviving);
+  AdtId to = key_of_name(sn);
+  bool kept = held(kind, to);
+  for (const std::string& a : g.aliases) {
+    if (a.empty()) bad_snapshot("store group with an empty alias");
+    const AdtId ka = key_of_name(intern(kind, a));
+    if (!kept && held(kind, ka)) to = ka, kept = true;
+  }
+  if (const AdtId ks = key_of_name(sn); ks != to) remap(ks, to, &sn);
+  for (const std::string& a : g.aliases) {
+    const AdtId ka = key_of_name(*find_name(kind, a));
+    if (ka != to && !held(kind, ka)) remap(ka, to, &sn);
+  }
+  set_cur(to, &sn);
 }
 
 }  // namespace hl7core::detail

@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "hash128.hpp"
@@ -400,6 +401,41 @@ class AdtState {
   std::size_t closed_stays() const { return closed_.size(); }   // closed stays kept (the sweep drops those past the window)
   static constexpr std::int64_t kClosedWindowNs = 24LL * 3600 * 1000000000;   // owner 2026-11-28: 24 h of message time
 
+  // frugal: REQ-084
+  // frugal: DES-059  the store hooks (plan design 2; the extractor owns the store calls after commit). nullptr: none (the parse path
+  // then tests one pointer, only where a name lookup misses). A reader: a patient, visit or account text not in the name tables is
+  // looked up with find_group once before it counts as new; a hit installs the group (install_group) and the lookup is retried; a
+  // miss goes in the negative memo (cleared by the sweep, a hit, clear() and set_store). A writer: the entities a merge touches are
+  // noted (mbuf_, logged like nothing else: mark() and roll_back() drop them), drain_merges() gives their groups after commit().
+  void set_store(AdtStore* s, bool writer) {
+    reader_ = writer ? nullptr : s;
+    writer_ = s != nullptr && writer;
+    miss_.clear(), mbuf_.clear();
+  }
+  // frugal: REQ-084  the groups the committed message's merges left (each entity once; an entity with one name left out), then none
+  template <class F>
+  void drain_merges(F&& f) {
+    if (mbuf_.empty()) return;
+    std::sort(mbuf_.begin(), mbuf_.end());
+    mbuf_.erase(std::unique(mbuf_.begin(), mbuf_.end()), mbuf_.end());
+    for (const AdtId k : mbuf_) {
+      const Key* K = kget(k);
+      if (!K || !K->cur || !K->head || !K->head->link.next) continue;
+      galias_.clear();
+      for (const Name* n = K->head; n; n = n->link.next)
+        if (n != K->cur) galias_.push_back(n->text);
+      f(static_cast<AdtSnapshot::Kind>(k >> 30), std::string_view(K->cur->text), static_cast<const std::vector<std::string>&>(galias_));
+    }
+    mbuf_.clear();
+  }
+  bool merges_pending() const { return !mbuf_.empty(); }
+  std::size_t store_misses() const { return miss_.size(); }   // test access: the negative memo's size
+  // frugal: REQ-084  the surviving identifier of a patient id as patient(), but a reader looks a text it does not know up first
+  std::string_view patient_live(std::string_view id) {
+    const Name* n = find_live(KeyKind::patient, id);
+    return n ? cur_text(key_of_name(*n)) : id;
+  }
+
  private:
   friend struct AdtStateTest;
   struct Stats {   // test access (AdtStateTest)
@@ -547,6 +583,27 @@ class AdtState {
   AdtId import_stay(const std::string& patient, const std::string& visit, const std::string& account, const AdtSnapshot::Bed& bed,
                     bool placeholder, Entry& e);
   std::uint32_t synth_msg(const Entry& e) const;
+  // frugal: REQ-084  the store hooks (set_store)
+  AdtStore* reader_ = nullptr;
+  bool writer_ = false;
+  std::vector<AdtId> mbuf_;                                  // a writer: the entities this message's merges kept
+  std::vector<std::string> galias_;                          // drain_merges' alias list (reused)
+  std::unordered_set<K128, K128Hash> miss_;                  // a reader: texts (their hash) the store has no group of
+  static constexpr std::size_t kMissCap = std::size_t{1} << 16;   // the memo is cleared past it (a stream of new IDs between sweeps)
+  AdtSnapshot::Group grp_;                                   // find_group's answer (reused)
+  void merged(AdtId k) {   // a writer notes an entity a merge kept
+    if (writer_) [[unlikely]] mbuf_.push_back(k);
+  }
+  // a name of an entity kind, looked up; a reader asks the store on a miss
+  const Name* find_live_h(KeyKind kind, K128 h, std::string_view t) {
+    const Name* n = find_name_h(h, t);
+    if (!n && reader_) [[unlikely]] n = store_find(kind, h, t);
+    return n;
+  }
+  const Name* find_live(KeyKind kind, std::string_view t) { return find_live_h(kind, key_of(kind, t), t); }
+  [[gnu::cold, gnu::noinline]] const Name* store_find(KeyKind kind, K128 h, std::string_view t);
+  void install_group(KeyKind kind, const AdtSnapshot::Group& g);
+  bool held(KeyKind kind, AdtId k) const;
 };
 
 // frugal: ISS-523  a name or bed hash chain past AdtState's probe bound (crafted collisions): the message fails and is rolled back

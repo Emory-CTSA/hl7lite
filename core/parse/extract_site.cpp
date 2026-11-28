@@ -332,6 +332,14 @@ struct ParsePlanExtractor::SiteLayer {
   std::vector<Pair> pairs_;   // frugal: ISS-474  the ADT message's pair list (adt_pairs; reused)
   detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
   AdtSnapshot::Position pos_;   // frugal: REQ-084  the last committed message (adt_export's resume position)
+  // frugal: REQ-084
+  // frugal: DES-059  the attached store (attach_adt_store; none: nullptr), its feed and role, checkpoint_every and the commits since
+  // the last save, the checkpoint's buffer (reused)
+  AdtStore* store_ = nullptr;
+  std::string feed_;
+  bool writer_ = false;
+  std::uint64_t every_ = 0, since_ = 0;
+  AdtSnapshot ck_;
   std::int32_t v2b_seq_ = 0;  // frugal: ISS-476  the next visit_to_bed row ordinal of the message in hand
   std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
   Header swap_h_;                      // frugal: ISS-529  the last A17 pair's header (swap_end's rows)
@@ -985,8 +993,8 @@ struct ParsePlanExtractor::SiteLayer {
       case AdtAction::merge_visit:
         rows = state_.merge_visit(nul(comp(first_rep(rep, m.field(h.mrg, 5)), 1, m.separators().comp)), h.pv119, c);
         break;
-      case AdtAction::move_account:   // the patients are live ids: their surviving forms
-        rows = state_.move_account(state_.patient(h.mrg_mrn), acc, state_.patient(h.mrn), h.visit18, c);
+      case AdtAction::move_account:   // the patients are live ids: their surviving forms (frugal: REQ-084  a reader: the store's)
+        rows = state_.move_account(state_.patient_live(h.mrg_mrn), acc, state_.patient_live(h.mrn), h.visit18, c);
         break;
       default: break;
     }
@@ -1522,7 +1530,26 @@ struct ParsePlanExtractor::SiteLayer {
     }
     gauges();
     snap.diff(rep_, o.err, o.warn, o.visit_to_bed);  // frugal: ISS-242 ISS-294
+    if (store_) [[unlikely]] after_commit();   // frugal: REQ-084  outside the try: the message is committed
     return o;
+  }
+  // frugal: REQ-084
+  // frugal: DES-059  after a committed message: a writer sends the groups its merges left (put_merge), then the checkpoint when this
+  // commit reaches checkpoint_every. A throw goes to the caller of add with the message committed (its rows stay); the merges not sent
+  // are dropped (the next checkpoint carries the groups), and a checkpoint that was due is tried again at the next commit.
+  [[gnu::cold, gnu::noinline]] void after_commit() {
+    const bool due = every_ && ++since_ >= every_;
+    if (writer_)
+      state_.drain_merges([this](AdtSnapshot::Kind k, std::string_view surviving, const std::vector<std::string>& aliases) {
+        store_->put_merge(k, surviving, aliases);
+      });
+    if (due) checkpoint();
+  }
+  void checkpoint() {
+    state_.export_snapshot(ck_);
+    ck_.position = pos_;
+    store_->save(feed_, ck_);
+    since_ = 0;
   }
   // frugal: REQ-084  the committed message's offset, MSH-10 and MSH-7: the resume position a checkpoint carries
   void note_position(std::int64_t source_offset) {
@@ -1771,6 +1798,33 @@ void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
   }
   site_->pos_ = in.position;
   site_->gauges();
+}
+// frugal: REQ-084
+// frugal: DES-059  the store hooks (plan design 2): the state's reader / writer hooks, and checkpoints here (after commit)
+void ParsePlanExtractor::attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every) {
+  if (!site_) {
+    if (store) throw std::logic_error("site: attach_adt_store needs a site extractor");
+    return;
+  }
+  SiteLayer& s = *site_;
+  s.store_ = store;
+  s.feed_ = store ? std::move(feed) : std::string();
+  s.writer_ = store && role == AdtStoreRole::writer;
+  s.every_ = store ? checkpoint_every : 0;
+  s.since_ = 0;
+  s.state_.set_store(store, s.writer_);
+}
+void ParsePlanExtractor::adt_checkpoint() {
+  if (!site_ || !site_->store_) throw std::logic_error("site: adt_checkpoint needs an attached ADT store");
+  site_->checkpoint();
+}
+bool ParsePlanExtractor::adt_load() {
+  if (!site_ || !site_->store_) throw std::logic_error("site: adt_load needs an attached ADT store");
+  AdtSnapshot s;
+  if (!site_->store_->load(site_->feed_, s)) return false;
+  adt_import(s);
+  site_->since_ = 0;
+  return true;
 }
 const Site& ParsePlanExtractor::site() const {
   assert(site_);   // frugal: ISS-539
