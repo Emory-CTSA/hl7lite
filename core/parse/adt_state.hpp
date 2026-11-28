@@ -7,6 +7,8 @@
 //   (entity slot -> its surviving name, its names, a patient's open placements), place_ (visit id -> placement), occ_ (bed id ->
 //   visit id). Strings only in names_, beds_ and bmemo_. Interning a new name or bed is a memo: not rolled back.
 //   The sweep (ISS-515, between messages) drops what an ID text re-derives: unpinned single entities, raw names, emptied keys.
+//   Single assigning authority (owner 2026-11-28): the identity hashes the ID text only, never CX.4/CX.6; one ID space per
+//   deployment (docs/HL7CORE_PY.md, visit_to_bed join key).
 // frugal: ISS-476
 #pragma once
 

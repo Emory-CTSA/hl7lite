@@ -358,7 +358,7 @@ one real stay shows as two with a false end at the A03 time; A12 (cancel transfe
 rule, on `event_code`: a start row with event A13 for a visit whose latest row is a closing row reopens that stay (drop the
 closing row's end); a move row with event A12 restores the bed of the earlier row. Revisit with real A13 counts. Join key:
 `visit_id` follows `options.visit_id_sources` (null for a stay with no visit ID); after a merge, join a row's earlier IDs
-through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier rows carried). `visit_to_bed.obs` counts the
+through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier rows carried). Single assigning authority (owner 2026-11-28, ISS-496): the ADT state identifies a patient, account or visit by its ID text only (the CX.1 component of PID-3, PID-18 or PV1-19); the assigning authority (CX.4) and the assigning facility (CX.6) are not part of the identity. A deployment assumes one ID space: every feed it reads shares one MRN, account and visit numbering. Two issuers that reuse an ID text for different people would share one identity, so feeds from separate ID spaces need separate deployments (separate state and store). The rule is frozen once identities are persisted. `visit_to_bed.obs` counts the
 observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.placements` (the open placements;
 ISS-531, was `adt_state.patients`), `adt_state.aliases` (the alias names: names that are not their patient's, visit's or account's
 surviving name, one per merge of two entities; ISS-531) and `adt_state.beds` (the beds the state knows: the sweep drops the ones no
