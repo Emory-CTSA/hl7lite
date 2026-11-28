@@ -106,6 +106,15 @@ Gate outcome after the timing batch: TBD.
 | test_matrix.sh (7 presets), slow, bench, packaging | 2026-11-27 on the Xeon E3-1230 v5 LXC machine, GCC 15.2, cores 0-3: matrix 7/7 PASS (scalar, sse2, x86-64-v2, asan, tsan 720; asan-avx2 721; test-avx2 684, after the GCC 15 false-positive fixes in c9c7754); full suite 2226 passed; slow pytest 13 passed, slow ctest 6/6; bench 923 passed, 1 failed (`test_records_row_carries_the_checksum[java]`, passes alone: load-sensitive at `--budget 0.05`); packaging PASS; `--remap-due` done |
 
 ## Process lessons
+- Machine move (2026-11-27, Xeon E3-1230 v5 LXC, Ubuntu 26.04, GCC 15.2): GCC 15 raised two false-positive warnings that
+  `-Werror` made fatal in the test-avx2 preset (`-Wmaybe-uninitialized` on `resolve()` out-pointers, `-Warray-bounds` on short
+  literals in `text_test.cpp`); fixed in c9c7754. A new compiler is a matrix run before anything else.
+- The memory copy in `tools/migrate_setup.sh` went to `~/.claude` while the session read another config dir (`CLAUDE_CONFIG_DIR`),
+  so the working rules were missing until restored by hand; the script now copies into every Claude config dir.
+- In the LXC container `/proc/stat` is the host's, so the 10 s idle check sees the whole host (load 4 to 10 during the
+  close-out); the owner limits work to cores 0-3 (`taskset -c 0-3`). Timing runs wait for a quiet host
+  (`eval/benches/results/machines/Xeon-E3-1230-v5-lxc-libvirt/profile.md`).
+- `test_records_row_carries_the_checksum[java]` failed once under that load and passed alone (`--budget 0.05`); filed as ISS-553 (under ISS-171).
 - An agent wrote into the main checkout after the shell cwd reset between Bash calls; use absolute worktree paths only
   (2080c2e) and the write guard proposed as frugal issue 13.
 - Builds were started twice after a `sleep` returned while the first still ran; wait for the completion notice (AGENTS.md rule).

@@ -1,26 +1,28 @@
 #!/usr/bin/env bash
 # Set up a copied hl7lite checkout on a new machine (Ubuntu 24.04/26.04, also an LXC container; owner 2026-11-26).
-#   tools/migrate_setup.sh [--bench] [--perf] [--no-apt]
+#   tools/migrate_setup.sh [--bench] [--perf] [--store] [--no-apt]
 #   --bench   also install the benchmark toolchains (Go, JDK, Rust via rustup, Node 22 via nvm) and build every runner
 #   --perf    also install perf (linux-tools) and check that hardware counters work (containers: the host must allow them)
+#   --store   also install the ADT store libraries (ISS-496): libsqlite3-dev (apt) and the DuckDB C library (pinned release zip
+#             into ~/.local: no Ubuntu package); needed for HL7CORE_BUILD_STORE
 #   --no-apt  skip apt (no sudo); the tool check then reports what is missing
 # Needs: frugal's source at $FRUGAL_SRC (default ~/src/frugal). Idempotent: every step skips what already exists; never overwrites
 # ~/AGENTS.md or existing Claude memory files; never uses snap (snapd cannot run in an unprivileged LXC container).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-BENCH=0; PERF=0; APT=1
+BENCH=0; PERF=0; STORE=0; APT=1
 for a in "$@"; do
-  case "$a" in --bench) BENCH=1 ;; --perf) PERF=1 ;; --no-apt) APT=0 ;; *) echo "unknown option: $a"; exit 2 ;; esac
+  case "$a" in --bench) BENCH=1 ;; --perf) PERF=1 ;; --store) STORE=1 ;; --no-apt) APT=0 ;; *) echo "unknown option: $a"; exit 2 ;; esac
 done
 J="$(nproc)"
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
 FACTS=.frugal/sessions/migrate/new-machine-facts.txt
 say() { printf '\n== %s\n' "$*"; }
 
-say "1/12 system packages (apt)"
+say "1/13 system packages (apt)"
 CORE="git build-essential cmake ninja-build pkg-config libyaml-cpp-dev catch2 python3 python3-venv python3-dev ccache xz-utils curl ca-certificates rsync"
-EXTRA=""; [ "$BENCH" = 1 ] && EXTRA="$EXTRA golang-go default-jdk"; [ "$PERF" = 1 ] && EXTRA="$EXTRA linux-tools-common linux-tools-generic"
+EXTRA=""; [ "$BENCH" = 1 ] && EXTRA="$EXTRA golang-go default-jdk"; [ "$PERF" = 1 ] && EXTRA="$EXTRA linux-tools-common linux-tools-generic"; [ "$STORE" = 1 ] && EXTRA="$EXTRA libsqlite3-dev unzip"
 if [ "$APT" = 1 ]; then
   $SUDO apt-get update -q
   # Ubuntu 26.04: the catch2 package holds only docs; the headers and CMake config are in libcatch2-dev
@@ -30,7 +32,7 @@ if [ "$APT" = 1 ]; then
   if [ "$PERF" = 1 ]; then $SUDO apt-get install -y -q "linux-tools-$(uname -r)" 2>/dev/null || echo "no linux-tools-$(uname -r) (host kernel): using the generic perf"; fi
 else echo "skipped (--no-apt)"; fi
 
-say "2/12 tool check"
+say "2/13 tool check"
 missing=0
 for t in git python3 cmake ninja c++ pkg-config curl; do command -v "$t" >/dev/null || { echo "missing: $t"; missing=1; }; done
 pkg-config --exists yaml-cpp || { echo "missing: yaml-cpp (apt: libyaml-cpp-dev)"; missing=1; }
@@ -39,14 +41,14 @@ catch2_cfg="$(find /usr /usr/local "$HOME/.local" \( -name Catch2Config.cmake -o
 [ "$missing" = 0 ] || { echo "install the missing tools (or rerun without --no-apt), then rerun"; exit 1; }
 git config user.name >/dev/null && git config user.email >/dev/null || echo "NOTE: set git user.name / user.email before committing"
 
-say "3/12 git worktrees and index (drop entries for trees that were not copied; refresh the index the copy invalidated)"
+say "3/13 git worktrees and index (drop entries for trees that were not copied; refresh the index the copy invalidated)"
 git worktree prune -v
 # rsync changes inode/ctime/owner, so git re-reads every tracked file once; doing it here keeps frugal's 60 s git guard
 # (step 9's tree-state check) from timing out
 git update-index --refresh -q >/dev/null || true
 echo "tracked files differing from HEAD after the copy: $(git status --porcelain --untracked-files=no | wc -l)"
 
-say "4/12 Python 3.12 venv (uv)"
+say "4/13 Python 3.12 venv (uv)"
 UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
 if [ ! -x .venv/bin/python ]; then
   [ -x "$UV" ] || { curl -LsSf https://astral.sh/uv/install.sh | sh; UV="$HOME/.local/bin/uv"; }
@@ -63,35 +65,46 @@ FRUGAL_SRC="${FRUGAL_SRC:-$HOME/src/frugal}"
 .venv/bin/pip install -q -e "$FRUGAL_SRC"
 .venv/bin/frugal --version
 
-say "5/12 frugal project install (skills, agents, hooks, permissions, per-machine mode/sandbox) and git hooks"
+say "5/13 frugal project install (skills, agents, hooks, permissions, per-machine mode/sandbox) and git hooks"
 .venv/bin/frugal install --items instructions,agents,skills,hook,permissions,state
 .venv/bin/frugal git-setup --apply
 
-say "6/12 Claude memory and global instructions"
+say "6/13 Claude memory and global instructions"
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-MEM="$CFG/projects/$(printf '%s' "$ROOT" | tr '/' '-')/memory"
 SRC=.frugal/sessions/migrate
+# every Claude config dir on this machine gets the memory: a session may run with CLAUDE_CONFIG_DIR set to another dir
+# (2026-11-27: the copy went to ~/.claude while the session read ~/.claude-bmi, so the rules were missing)
 if [ -d "$SRC/memory" ]; then
-  mkdir -p "$MEM"
-  for f in "$SRC"/memory/*.md; do [ -e "$MEM/$(basename "$f")" ] || cp "$f" "$MEM/"; done
-  echo "memory: $MEM ($(ls "$MEM" | wc -l) files)"
+  for cfg in "$CFG" "$HOME"/.claude-*; do
+    [ -d "$cfg" ] || continue
+    MEM="$cfg/projects/$(printf '%s' "$ROOT" | tr '/' '-')/memory"
+    mkdir -p "$MEM"
+    for f in "$SRC"/memory/*.md; do
+      b="$(basename "$f")"
+      if [ "$b" = MEMORY.md ] && [ -e "$MEM/MEMORY.md" ]; then
+        # keep this machine's index lines and add the migrated ones it lacks
+        while IFS= read -r line; do grep -qxF -- "$line" "$MEM/MEMORY.md" || printf '%s\n' "$line" >> "$MEM/MEMORY.md"; done < "$f"
+      else [ -e "$MEM/$b" ] || cp "$f" "$MEM/"; fi
+    done
+    echo "memory: $MEM ($(ls "$MEM" | wc -l) files)"
+  done
 else echo "no $SRC/memory (skipped)"; fi
 if [ ! -e "$HOME/AGENTS.md" ] && [ -f "$SRC/home/AGENTS.md" ]; then cp "$SRC/home/AGENTS.md" "$HOME/AGENTS.md"; echo "installed ~/AGENTS.md"
 else echo "~/AGENTS.md exists (left as is; compare with $SRC/home/AGENTS.md)"; fi
 if [ ! -e "$CFG/CLAUDE.md" ]; then mkdir -p "$CFG"; printf '# Global instructions\n\nSee `~/AGENTS.md` for the working rules and token-saving policies that apply to all projects.\n' > "$CFG/CLAUDE.md"; echo "wrote $CFG/CLAUDE.md"; fi
 
-say "7/12 frugal index"
+say "7/13 frugal index"
 .venv/bin/frugal index --verify | tail -1
 
-say "8/12 dev build (configure calibrates kJump/kLinearMax on this host)"
+say "8/13 dev build (configure calibrates kJump/kLinearMax on this host)"
 cmake --preset dev | grep -E "calibrat" || true
 cmake --build build -j "$J" | tail -1
 
-say "9/12 precheck and dev tests"
+say "9/13 precheck and dev tests"
 .venv/bin/frugal test --cmd-file eval/perf/precheck.cmd | tail -2
 .venv/bin/frugal test | tail -3
 
-say "10/12 benchmark toolchains and runners"
+say "10/13 benchmark toolchains and runners"
 if [ "$BENCH" = 1 ]; then
   if ! command -v cargo >/dev/null; then
     [ -x "$HOME/.cargo/bin/cargo" ] || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -119,7 +132,29 @@ for r in json.load(open("eval/benches/runners/manifest.json"))["runners"]:
 EOF
 else echo "skipped (rerun with --bench before benchmark or gate work)"; fi
 
-say "11/12 perf"
+say "11/13 ADT store libraries (--store: SQLite dev package, DuckDB C library)"
+DUCKDB_VERSION=v1.4.1   # pinned; bump deliberately (the store adapter is tested against this version)
+if [ "$STORE" = 1 ]; then
+  pkg-config --exists sqlite3 && echo "sqlite3 $(pkg-config --modversion sqlite3)" || echo "missing: sqlite3 (apt: libsqlite3-dev)"
+  if [ -f "$HOME/.local/include/duckdb.h" ] && [ -f "$HOME/.local/lib/libduckdb.so" ]; then
+    echo "duckdb: present in ~/.local ($(cat "$HOME/.local/lib/duckdb.version" 2>/dev/null || echo unknown version))"
+  else
+    case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) echo "duckdb: no release zip for $(uname -m)"; arch="" ;; esac
+    if [ -n "$arch" ]; then
+      tmp="$(mktemp -d)"
+      curl -fsSL -o "$tmp/libduckdb.zip" "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/libduckdb-linux-$arch.zip"
+      unzip -q -o "$tmp/libduckdb.zip" -d "$tmp/x"
+      mkdir -p "$HOME/.local/include" "$HOME/.local/lib"
+      cp "$tmp/x/duckdb.h" "$HOME/.local/include/"; [ -f "$tmp/x/duckdb.hpp" ] && cp "$tmp/x/duckdb.hpp" "$HOME/.local/include/"
+      cp "$tmp/x/libduckdb.so" "$HOME/.local/lib/"
+      echo "$DUCKDB_VERSION" > "$HOME/.local/lib/duckdb.version"
+      rm -rf "$tmp"
+      echo "duckdb $DUCKDB_VERSION installed into ~/.local/{include,lib}"
+    fi
+  fi
+else echo "skipped (rerun with --store before building the ADT store adapters, HL7CORE_BUILD_STORE)"; fi
+
+say "12/13 perf"
 if [ "$PERF" = 1 ]; then
   if ! perf --version >/dev/null 2>&1; then
     p="$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | sort -V | tail -1 || true)"
@@ -130,7 +165,7 @@ if [ "$PERF" = 1 ]; then
   perf stat -e instructions:u,cycles:u true 2>&1 | grep -E "instructions|cycles|not supported|not counted|Permission" || true
 else echo "skipped (rerun with --perf before timing work)"; fi
 
-say "12/12 machine facts for the next session (machines/<cpu-os>/profile.md)"
+say "13/13 machine facts for the next session (machines/<cpu-os>/profile.md)"
 {
   echo "# new machine facts, $(date -u +%FT%TZ)"
   lscpu | grep -E '^Model name|^CPU\(s\)|^Thread|^Core'
