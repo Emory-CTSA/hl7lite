@@ -62,7 +62,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "HL7CORE_BUILD_TESTS": "ON",
-        "HL7CORE_WERROR": "ON"
+        "HL7CORE_WERROR": "ON",
+        "HL7CORE_BUILD_STORE": "ON"
       }
     },
     {
