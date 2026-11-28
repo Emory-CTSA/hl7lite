@@ -538,7 +538,7 @@ def check_records_row_carries_the_checksum(name, tmp_path):
     lst = tmp_path / "edge.lst"
     lst.write_text(str(REC_EDGE) + "\n")
     out = tmp_path / "row.json"
-    _rec_run(name, cmd, ["--task", "records", "--corpus-list", str(lst), "--out", str(out), "--threads", "1", "--budget", "0.05"])
+    _rec_run(name, cmd, ["--task", "records", "--corpus-list", str(lst), "--out", str(out), "--threads", "1", "--budget", "0", "--min-passes", "1"])  # frugal: ISS-553  no time stop: one whole pass under any load
     (row,) = [run_bench.stamp(r, name) for r in json.loads(out.read_text())]
     assert row["task"] == "records" and row["messages"] == 7 and row["errors"] == 4
     # prefix and passes count the same set: the 3 accepted messages
