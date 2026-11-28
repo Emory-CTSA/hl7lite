@@ -7,8 +7,10 @@ the first message for an already occupied bed emits a second `visit_to_bed` star
 - Identity: the hash of the ID text only. One assigning authority per deployment (documented in cbcf37c).
 - Persist: open placements, merge groups, the ID text beside each identity, the resume position, and stays closed in the last
   24 h (message time). Closed stays are kept so that a corrected ADT (A13 cancel discharge) can reopen a stay, across a restart too.
-- Store: a shared store behind an adapter. The C ABI gets a store vtable; a new optional library ships a DuckDB adapter first,
-  then SQLite. PostgreSQL, a TSDB etc. can be added later as adapters.
+- Store: a shared store behind an adapter. The C ABI gets a store vtable; a new optional library ships both a DuckDB and a SQLite
+  adapter (owner 2026-11-28): feeds in one process use DuckDB (one process may read and write a DuckDB file; feeds share it
+  across threads); feeds in separate processes use SQLite in WAL mode (one writer and concurrent readers across processes).
+  PostgreSQL, a TSDB etc. can be added later as adapters.
 - Saving: a checkpoint (snapshot plus resume position) on request or every N messages. After a restart: load the checkpoint,
   then the caller re-feeds messages after the position.
 - Merge groups: one writer (one session writes groups to the store); readers reread the store on a miss.
@@ -64,7 +66,8 @@ uninterrupted session, for every k sampled on the corpus files.
   `adt_group_name(kind, text, surviving, PK(kind, text))` (shared by all feeds), `adt_placement(feed, ...)`,
   `adt_closed_stay(feed, ..., end_time_ns)`, `adt_stale_top(feed, source, t1, t2)`. A save replaces the feed's rows in one
   transaction; groups are upserted by the writer only.
-- `DuckDbAdtStore` (DuckDB C API), then `SqliteAdtStore` (sqlite3 C API), each implementing the C vtable and the C++
+- `DuckDbAdtStore` (DuckDB C API; feeds in one process, one connection shared by their sessions) and `SqliteAdtStore`
+  (sqlite3 C API, WAL mode, busy timeout; feeds in separate processes), each implementing the C vtable and the C++
   interface. Found with `find_package`/`pkg_check_modules` inside `tools/store/CMakeLists.txt` only.
 - `tools/migrate_setup.sh --store`: apt `libsqlite3-dev`; DuckDB `libduckdb` from the pinned GitHub release zip into
   `~/.local` (no Ubuntu package).
@@ -102,7 +105,8 @@ uninterrupted session, for every k sampled on the corpus files.
   uninterrupted run byte for byte; `dump()` of the two states equal.
 - Unit tests: groups survive restore (aliases resolve to the survivor); collision text checked on import; closed-stay window
   pruning; A13 reopen within and after 24 h; reader miss installs a writer's group; rollback sends no merge.
-- Store tests (when `HL7CORE_BUILD_STORE`): DuckDB and SQLite round trip, two sessions (writer and reader) on one file,
+- Store tests (when `HL7CORE_BUILD_STORE`): DuckDB and SQLite round trip; DuckDB: writer and reader sessions on two threads of one
+  process; SQLite: writer and reader in two processes on one file;
   save atomicity (failed save leaves the previous checkpoint).
 - C ABI: abi_surface, compat baselines, a C client test through the vtable. Python: restart round trip, store extras.
 - `frugal test --changed` per stage, full suite before commit, `eval/perf/test_matrix.sh stage`; all runs on cores 0-3.
