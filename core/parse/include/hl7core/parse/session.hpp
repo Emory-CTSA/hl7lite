@@ -54,6 +54,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hl7core/parse/adt_snapshot.hpp"
 #include "hl7core/parse/site_types.hpp"
 
 namespace hl7core {
@@ -86,6 +87,12 @@ class Session {
   // cleared, so each patient's next observation is a start row. take(), reset_stream() and reset_report() keep the state: it
   // belongs to one ordered stream of messages (one Session per stream; plan adt-mrg 3.4, 3.5)
   void reset_adt_state();
+  // frugal: REQ-084  a checkpoint of the ADT state (hl7core/parse/adt_snapshot.hpp): groups, open placements, stays closed in the last
+  // 24 h, stale-rule times and the last committed message's position. adt_import clears the state and rebuilds it from one; the caller
+  // then re-feeds the messages after the position. std::invalid_argument for another format_version, hash_rule or visit_id_sources
+  // or an inconsistent snapshot (the state is then left cleared, or as it was when the version checks fail). Between messages.
+  void adt_export(AdtSnapshot& out) const;
+  void adt_import(const AdtSnapshot& in);
   // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off
   void set_debug_log(void (*fn)(void* user, const char* line), void* user);
   SessionOutputs take();       // the batches so far; the session starts new ones

@@ -84,10 +84,10 @@ inline std::uint64_t le64(const unsigned char* p) {
 
 // The identity of an ID text of one kind (the rule above): the kind namespaces the hash through the seed.
 enum class KeyKind : std::uint8_t { patient = 1, visit = 2, account = 3, bed = 4, raw = 5, placeholder = 6 };
+constexpr std::uint64_t kKeySeed = 0x686c37636f726531ULL;   // "hl7core1"; frugal: REQ-084  AdtSnapshot::kHashRule names it
 // frugal: ISS-501
 [[gnu::always_inline]] inline K128 key_of(KeyKind kind, std::string_view s) {
-  constexpr std::uint64_t kSeed = 0x686c37636f726531ULL;   // "hl7core1"
-  return murmur3_128(s.data(), s.size(), kSeed + static_cast<std::uint64_t>(kind));
+  return murmur3_128(s.data(), s.size(), kKeySeed + static_cast<std::uint64_t>(kind));
 }
 
 }  // namespace hl7core::detail

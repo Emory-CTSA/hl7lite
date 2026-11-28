@@ -124,6 +124,8 @@ const Session::Outcome& Session::add(std::string_view msg, std::int64_t source_o
 }
 void Session::reset_stream() { s_->ex.reset_stream(); }
 void Session::reset_adt_state() { s_->ex.reset_adt_state(); }   // frugal: ISS-476  a forwarder (Session is a thin wrapper)
+void Session::adt_export(AdtSnapshot& out) const { s_->ex.adt_export(out); }   // frugal: REQ-084  forwarders
+void Session::adt_import(const AdtSnapshot& in) { s_->ex.adt_import(in); }
 // frugal: ISS-514  test access: the session's ADT state
 const detail::AdtState& detail::adt_state_of(const Session& s) { return adt_state_of(s.s_->ex); }
 // frugal: ISS-269

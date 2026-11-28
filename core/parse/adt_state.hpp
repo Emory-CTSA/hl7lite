@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "hash128.hpp"
+#include "hl7core/parse/adt_snapshot.hpp"
 #include "hl7core/parse/site_types.hpp"
 
 namespace hl7core::detail {
@@ -129,6 +130,11 @@ class UndoTab {
   template <class F>
   void each(F&& f) const {
     for (const auto& [k, v] : m_) f(k, v);
+  }
+  // frugal: REQ-084  drops the entries `p` names, outside a message (no record live: commit() came first); not logged
+  template <class P>
+  void erase_if(P&& p) {
+    for (auto it = m_.begin(); it != m_.end();) it = p(it->first, it->second) ? m_.erase(it) : std::next(it);
   }
   std::size_t size() const { return m_.size(); }
   std::size_t records() const { return n_; }   // test access: the message's records
@@ -332,6 +338,7 @@ class AdtState {
     std::string_view account, visit;   // as sent (PID-18 recipe, PV1-19.1); the visit ID: visit_id() (options.visit_id_sources)
     std::optional<std::int64_t> time;
     std::uint8_t source = 0;
+    bool reopen = false;   // frugal: REQ-084  an A13 (cancel discharge): a new placement may reopen the visit's closed stay
   };
 
   std::span<const Row> observe(const Obs& o, Counts& c, bool displace = true);
@@ -379,6 +386,20 @@ class AdtState {
   std::size_t beds() const { return beds_.size(); }   // frugal: ISS-524  beds known (the sweep drops the unplaced ones)
   std::size_t bed_cache_size() const { return bmemo_.size(); }
 
+  // frugal: REQ-084
+  // frugal: DES-059  the state as plain data (hl7core/parse/adt_snapshot.hpp; position left empty: the extractor fills it) and back.
+  // import_snapshot: clear(), then the groups, placements, closed stays and stale-rule times; std::invalid_argument for another
+  // format_version, hash_rule or visit_id_sources, or an inconsistent snapshot; AdtChainLimit as interning does. A failed import
+  // leaves the state cleared. Between messages only.
+  void export_snapshot(AdtSnapshot& s) const;
+  void import_snapshot(const AdtSnapshot& s);
+  // frugal: REQ-084  the message's time (MSH-7), set once per parsed message before any state call (mark() resets it): the end
+  // time of the stays it closes
+  void msg_time(std::optional<std::int64_t> t) { etime_ = t; }
+  std::optional<std::int64_t> msg_time() const { return etime_; }
+  std::size_t closed_stays() const { return closed_.size(); }   // closed stays kept (the sweep drops those past the window)
+  static constexpr std::int64_t kClosedWindowNs = 24LL * 3600 * 1000000000;   // owner 2026-11-28: 24 h of message time
+
  private:
   friend struct AdtStateTest;
   struct Stats {   // test access (AdtStateTest)
@@ -401,6 +422,14 @@ class AdtState {
   UndoTab<Entry, AdtId, std::hash<AdtId>> place_{&lep_.cur};   // visit id -> placement (open placements only; X9)
   std::array<std::vector<std::uint32_t>, 4> free_;  // freed slots per kind, reused by the next new id
   UndoVec<AdtId> occ_{&lep_.cur};    // bed id -> visit id
+  // frugal: REQ-084  visit id -> its stay as it closed (the latest), with the closing message's time; a stay closed within
+  // kClosedWindowNs of the newest message time can be reopened by an A13. The sweep drops the others and pins what these hold.
+  struct Closed {
+    Entry e;
+    std::int64_t end = 0;
+  };
+  UndoTab<Closed, AdtId, std::hash<AdtId>> closed_{&lep_.cur};
+  std::optional<std::int64_t> etime_;   // frugal: REQ-084  msg_time()
   std::vector<AdtId> ph_;            // patient slot -> its placeholder visit id (memo)
   std::uint32_t nbeds_ = 0;
   std::vector<AdtId> bfree_;         // frugal: ISS-524  bed ids the sweep freed, reused by the next new bed
@@ -506,6 +535,18 @@ class AdtState {
   void set_cur(AdtId k, const Name* n);
   void visits_of(AdtId pk);
   void renamed_rows(AdtId pk, const Name* old);
+  // frugal: REQ-084  closed stays: recorded where a closing row is written; an A13's new placement reopens one (cold paths)
+  [[gnu::noinline]] void stay_closed(AdtId vk, const Entry& e);
+  [[gnu::cold, gnu::noinline]] void reopen(AdtId vk, Entry& ne);
+  std::optional<std::int64_t> newest() const;   // the newest message time the stale rule has seen (adt and pid sources: MSH-7)
+  bool in_window(const Closed& c) const;
+  bool closed_live(AdtId vk, const Closed& c) const;   // in the window, and its patient and visit still name it
+  void prune_closed();
+  // frugal: REQ-084  import_snapshot's steps (AdtStateTest calls import_into on a state it planted names in)
+  void import_into(const AdtSnapshot& s);
+  AdtId import_stay(const std::string& patient, const std::string& visit, const std::string& account, const AdtSnapshot::Bed& bed,
+                    bool placeholder, Entry& e);
+  std::uint32_t synth_msg(const Entry& e) const;
 };
 
 // frugal: ISS-523  a name or bed hash chain past AdtState's probe bound (crafted collisions): the message fails and is rolled back

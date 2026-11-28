@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1530,21 +1531,31 @@ struct hl7core::detail::AdtStateTest {
     return l;
   }
   // every entry of an ADT state, one sorted line each: the entity view; a memo entry (a name alone under its own id, a bed, a
-  // placeholder id) is not state and is left out
-  static string dump(const AdtState& st) {
+  // placeholder id) is not state and is left out. frugal: REQ-084  the closed stays an A13 can reach (closed_live).
+  // order false (a restored state, REQ-084): a group's name order and the history counters (placeholders, re-keys) left out
+  static string dump(const AdtState& st, bool order = true) {
     std::vector<string> l;
     const auto cur = [&](AdtId k) { return string(st.cur_text(k)); };
     const auto vis = [&](AdtId v, const AdtState::Entry& e) { return e.placeholder ? "ph:" + cur(e.patient) : cur(v); };
     const auto key_line = [&](AdtId k, const AdtState::Key& K) {
-      if (K.n_open || (K.cur && K.head && K.cur != K.head))
-        l.push_back("key " + cur(k) + " head " + (K.head ? K.head->text : "-") + " open " + std::to_string(K.n_open));
+      if (K.n_open || (K.cur && K.head && (order ? K.cur != K.head : K.head->link.next != nullptr)))
+        l.push_back("key " + cur(k) + (order ? " head " + (K.head ? K.head->text : string("-")) : string()) + " open " + std::to_string(K.n_open));
     };
     for (const auto& [h, n] : st.names_) {
       const AdtState::Link lk = st.link(n);
       if (!has_id(lk.key)) continue;   // a raw location text
       const AdtState::Key* K = st.kget(lk.key);
-      if (K && (K->cur != &n || K->head != &n || lk.next)) l.push_back("name " + n.text + " -> " + cur(lk.key) + " next " + (lk.next ? lk.next->text : "-"));
+      if (K && (K->cur != &n || K->head != &n || lk.next))
+        l.push_back("name " + n.text + " -> " + cur(lk.key) + (order ? " next " + (lk.next ? lk.next->text : string("-")) : string()));
     }
+    st.closed_.each([&](AdtId v, const AdtState::Closed& c) {
+      if (!st.closed_live(v, c)) return;
+      const AdtState::Entry& e = c.e;
+      const string acc = has_id(e.account) ? cur(e.account) : string();
+      l.push_back("closed " + vis(v, e) + " " + cur(e.patient) + "|" + (acc.empty() ? "-" : acc) + "|" + e.bed3->key + "|" +
+                  (e.raw ? e.raw->text : "-") + "|" + (e.time ? std::to_string(*e.time) : "-") + "|" + std::to_string(c.end) + "|" +
+                  std::to_string(e.source));
+    });
     for (const auto& kv : st.keys_) kv.each(key_line);
     st.place_.each([&](AdtId v, const AdtState::Entry& e) {
       l.push_back("place " + vis(v, e) + " " + cur(e.patient) + "|" + (has_id(e.account) ? cur(e.account) : "-") + "|" + e.bed3->key + "|" +
@@ -1554,12 +1565,16 @@ struct hl7core::detail::AdtStateTest {
       const AdtState::Entry* e = st.place_.get(v);
       l.push_back("occ " + (e ? e->bed3->key + " " + vis(v, *e) : string("dangling")));
     });
-    l.push_back("stats " + std::to_string(st.st_.aliases) + " " + std::to_string(st.st_.placeholders) + " " + std::to_string(st.st_.rekeys));
+    if (order) l.push_back("stats " + std::to_string(st.st_.aliases) + " " + std::to_string(st.st_.placeholders) + " " + std::to_string(st.st_.rekeys));
+    else l.push_back("stats " + std::to_string(st.st_.aliases));
     std::sort(l.begin(), l.end());
     string s;
     for (const string& x : l) s += x + "\n";
     return s;
   }
+  // frugal: REQ-084  import_snapshot's build step on a state as it is (no clear: names planted first stay); closed stays kept
+  static void import_into(AdtState& st, const AdtSnapshot& s) { st.import_into(s); }
+  static std::size_t closed(const AdtState& st) { return st.closed_.size(); }
 };
 using detail::AdtStateTest;
 using detail::SweepMode;
@@ -5414,4 +5429,366 @@ TEST_CASE("adt state: a placed patient's new visit ID or visit-less repeat alloc
   CHECK(AdtStateTest::slots(st, KeyKind::visit) == slots + 1);
   CHECK(obs("", "X3") == 1);     // no stay in that bed: the placeholder becomes a stay's visit (made now)
   CHECK(AdtStateTest::slots(st, KeyKind::visit) == slots + 2);
+}
+
+// ---- REQ-084 (ISS-496): the ADT state's snapshot (export / import) and the closed stays
+
+namespace {
+// an ADT message as adt_mrg, at MSH-7 / EVN-2 `ts` (yyyymmddhhmm, -05:00)
+string adt_at(const string& ev, const string& pid3, const string& bed, const string& pv119, const string& ts, const string& mrg = "") {
+  string m = msh("ADT^" + ev, "2.6", ts + "00-0500", "C" + ts) + "EVN|" + ev + "|" + ts + "00-0500\r" + "PID|1||" + pid3 +
+             "^^^^MR||DOE^JANE||19800101|F\r";
+  if (!mrg.empty()) m += "MRG|" + mrg + "\r";
+  if (!bed.empty() || !pv119.empty()) m += "PV1|1|I|" + bed + string(16, '|') + pv119 + "\r";
+  return m;
+}
+string restored_dump(const Session& s) { return AdtStateTest::dump(detail::adt_state_of(s), false); }
+// a snapshot as sorted text lines (the export's order is the hash tables' order)
+string snap_text(const AdtSnapshot& s) {
+  std::vector<string> l;
+  const auto t = [](const std::optional<std::int64_t>& v) { return v ? std::to_string(*v) : string("-"); };
+  const auto bed = [](const AdtSnapshot::Bed& b) { return b.hospital + "^" + b.unit + "^" + b.id + "|" + b.raw; };
+  for (const AdtSnapshot::Group& g : s.groups) {
+    std::vector<string> a = g.aliases;
+    std::sort(a.begin(), a.end());
+    string x = "group " + std::to_string(g.kind) + " " + g.surviving;
+    for (const string& n : a) x += " " + n;
+    l.push_back(x);
+  }
+  for (const AdtSnapshot::Placement& p : s.placements)
+    l.push_back("place " + p.visit + "|" + p.patient + "|" + p.account + "|" + bed(p.bed) + "|" + t(p.time_ns) + "|" +
+                std::to_string(p.source) + std::to_string(p.placeholder) + std::to_string(p.indexed));
+  for (const AdtSnapshot::ClosedStay& c : s.closed)
+    l.push_back("closed " + c.visit + "|" + c.patient + "|" + c.account + "|" + bed(c.bed) + "|" + t(c.start_time_ns) + "|" +
+                std::to_string(c.end_time_ns) + "|" + std::to_string(c.source) + std::to_string(c.placeholder));
+  for (const AdtSnapshot::Top& p : s.tops) l.push_back("top " + t(p.t1) + " " + t(p.t2));
+  std::sort(l.begin(), l.end());
+  string r = std::to_string(s.format_version) + " " + std::to_string(s.hash_rule) + " pos " + t(s.position.source_offset) + " " +
+             s.position.control_id + " " + t(s.position.msh_time_ns) + "\n";
+  for (const string& x : l) r += x + "\n";
+  return r;
+}
+// the visit_to_bed rows of a session, one line each (change, patient, visit, start_time_ns)
+std::vector<string> v2b_lines(const Session& s) {
+  std::vector<string> l;
+  for (const V2bRow& r : v2b_of(s.outputs().visit_to_bed))
+    l.push_back(std::to_string(r.change) + " " + r.patient + " " + r.visit + " " + (r.start ? std::to_string(*r.start) : "-"));
+  return l;
+}
+}  // namespace
+
+// REQ-084 acceptance: for each corpus file, a session restored from the checkpoint at message k (the first, every 97th, the last) and fed
+// the messages after k stores the same rows of every output, byte for byte, as the uninterrupted session (compared per stretch between
+// two checkpoints), and its state dump and snapshot are the same where it stops (the next checkpoint; the first one: the end of the
+// file). Slow: hidden, ctest core:adt_restore (label slow); no corpus: skipped.
+// frugal: verifies REQ-084
+TEST_CASE("adt restore: a session restored at sampled messages stores the uninterrupted rows on the 9 corpus files", "[.][adt_restore]") {
+  const auto site = emory();
+  std::size_t files = 0;
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* c : {"vitals", "adt", "mixed"}) {
+      const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + c + ".hl7";
+      if (!std::ifstream(file).good()) continue;
+      ++files;
+      INFO(file);
+      const string text = golden::slurp(file);
+      std::vector<std::pair<std::string_view, std::int64_t>> msgs;
+      RecordSplitter sp(text);
+      for (std::string_view r; sp.next(r);) msgs.emplace_back(r, static_cast<std::int64_t>(r.data() - text.data()));
+      const std::size_t n = msgs.size();
+      REQUIRE(n > 1);
+      std::vector<std::size_t> ks{1};
+      for (std::size_t k = 97; k < n; k += 97) ks.push_back(k);
+      ks.push_back(n);
+      const auto hash = [](const SessionOutputs& o) { return std::hash<string>{}(canon_of(o)); };
+      std::vector<AdtSnapshot> snap(ks.size());
+      std::vector<string> dumps(ks.size()), texts(ks.size());
+      std::vector<std::size_t> chunk(ks.size());   // the outputs of the messages (ks[j-1], ks[j]]
+      Session a(site);
+      for (std::size_t i = 1, j = 0; i <= n; ++i) {
+        a.add(msgs[i - 1].first, msgs[i - 1].second);
+        if (i != ks[j]) continue;
+        a.adt_export(snap[j]);
+        texts[j] = snap_text(snap[j]);
+        dumps[j] = restored_dump(a);
+        chunk[j++] = hash(a.take());
+      }
+      // Each restored session runs to the next checkpoint (its rows, then its dump and its own snapshot equal the uninterrupted ones
+      // there: from then on it is the session restored at that checkpoint, which is checked in turn); the first checkpoint runs to the
+      // end of the file. Quadratic otherwise: the mixed files have 50000 messages (and the ASan build runs this too).
+      constexpr std::size_t kHorizon = 1;
+      std::size_t bad = 0, bad_state = 0, closed = 0, groups = 0, fed = 0;
+      string first_bad;
+      for (std::size_t j = 0; j < ks.size(); ++j) {
+        const AdtSnapshot& s = snap[j];
+        CHECK(s.position.source_offset == msgs[ks[j] - 1].second);
+        closed += s.closed.size(), groups += s.groups.size();
+        const bool full = j == 0;
+        const std::size_t last = full ? ks.size() - 1 : std::min(ks.size() - 1, j + kHorizon);
+        Session b(site);
+        b.adt_import(s);
+        for (std::size_t i = ks[j] + 1, jj = j + 1; i <= ks[last]; ++i) {
+          b.add(msgs[i - 1].first, msgs[i - 1].second);
+          ++fed;
+          if (i != ks[jj]) continue;
+          if (hash(b.take()) != chunk[jj] && bad++ == 0) first_bad = "restored at " + std::to_string(ks[j]) + ": rows differ by " + std::to_string(i);
+          ++jj;
+        }
+        AdtSnapshot e;
+        b.adt_export(e);
+        if ((restored_dump(b) != dumps[last] || snap_text(e) != texts[last]) && bad_state++ == 0 && first_bad.empty()) {
+          first_bad = "restored at " + std::to_string(ks[j]) + ": state differs at " + std::to_string(ks[last]);
+          const auto diff = [](const string& x, const string& y) {   // the first lines in one and not the other
+            std::istringstream a(x), b(y);
+            std::vector<string> la, lb, o;
+            for (string l; std::getline(a, l);) la.push_back(l);
+            for (string l; std::getline(b, l);) lb.push_back(l);
+            std::set_symmetric_difference(la.begin(), la.end(), lb.begin(), lb.end(), std::back_inserter(o));
+            string r;
+            for (std::size_t i = 0; i < o.size() && i < 12; ++i) r += o[i] + "\n";
+            return r;
+          };
+          first_bad += "\nDUMP\n" + diff(restored_dump(b), dumps[last]) + "SNAP\n" + diff(snap_text(e), texts[last]);
+        }
+      }
+      WARN(set << " " << c << ": " << n << " messages, " << ks.size() << " checkpoints, " << fed << " messages fed to restored sessions (groups "
+               << groups << ", closed stays " << closed << " summed) | " << first_bad);
+      CHECK(bad == 0);
+      CHECK(bad_state == 0);
+    }
+  if (files == 0) SKIP("no corpus present");
+}
+
+// frugal: verifies REQ-084  merge groups survive a restore: an alias still resolves to the surviving ID, in rows and in the state
+TEST_CASE("adt snapshot: merge groups survive a restore", "[bed_rows][req084]") {
+  const auto site = emory();
+  Session a(site);
+  a.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+  a.add(adt_at("A40", "P1", "", "", "202401020400", "P0^^^^MR"));     // P0 joins P1 (P1 placed)
+  a.add(adt_at("A40", "Q2", "", "", "202401020410", "Q1^^^^MR"));     // a group with no placement
+  a.add(adt_at("A01", "P1", kBedY, "V2", "202401020420"));   // row 1
+  AdtSnapshot s;
+  a.adt_export(s);
+  CHECK(s.format_version == AdtSnapshot::kFormatVersion);
+  CHECK(s.hash_rule == AdtSnapshot::kHashRule);
+  REQUIRE(s.groups.size() == 2);
+  CHECK(s.placements.size() == 2);
+  Session b(site);
+  b.adt_import(s);
+  CHECK(restored_dump(b) == restored_dump(a));
+  CHECK(detail::adt_state_of(b).patient("P0") == "P1");
+  CHECK(detail::adt_state_of(b).patient("Q1") == "Q2");
+  CHECK(b.report().adt_placements == 2);
+  CHECK(b.report().adt_aliases == a.report().adt_aliases);
+  const std::vector<string> more = {adt_at("A08", "P0", kBedX, "V1", "202401020500"),    // the alias in its bed: unchanged
+                                    adt_at("A01", "Q1", kBedZ, "V9", "202401020510"),    // the other group's alias: a start as Q2
+                                    adt_at("A03", "P0", "", "V2", "202401020520")};      // an end as P1
+  const std::size_t r0 = v2b_lines(a).size();
+  for (const string& m : more) {
+    REQUIRE(a.add(m).err == SessionErr::ok);
+    REQUIRE(b.add(m).err == SessionErr::ok);
+  }
+  std::vector<string> ra = v2b_lines(a);
+  ra.erase(ra.begin(), ra.begin() + static_cast<std::ptrdiff_t>(r0));
+  CHECK(ra == v2b_lines(b));
+  CHECK(ra == std::vector<string>{"0 Q2 V9 -", "2 P1 V2 " + std::to_string(*i64(a.outputs().visit_to_bed, "time_ns", 1))});
+  CHECK(restored_dump(b) == restored_dump(a));
+}
+
+// frugal: verifies REQ-084  import interns every ID text as interning does: a hash collision is told apart by the text (ISS-523), and a
+// crafted chain past the probe bound fails (AdtChainLimit)
+TEST_CASE("adt snapshot: import compares the ID text on a hash collision", "[bed_rows][req084][iss523]") {
+  using detail::KeyKind;
+  AdtSnapshot s;
+  s.groups.push_back({AdtSnapshot::patient, "A", {"B"}});
+  AdtSnapshot::Placement p;
+  p.patient = "A", p.visit = "V1", p.bed = {"H", "U", "1", "H^U^1"}, p.time_ns = 100;
+  s.placements.push_back(p);
+  s.tops.push_back({100, std::nullopt});
+  detail::AdtState st;
+  AdtStateTest::plant(st, KeyKind::patient, "X", "A");   // "X" in the slot of "A": a stand-in for two texts with one hash
+  AdtStateTest::import_into(st, s);
+  CHECK(AdtStateTest::collisions(st) >= 1);
+  REQUIRE(AdtStateTest::name_at(st, KeyKind::patient, "A") != nullptr);
+  CHECK(AdtStateTest::name_at(st, KeyKind::patient, "A")->text == "X");   // the planted entity kept its slot
+  CHECK(st.patient("B") == "A");                                         // the alias joined A, not X
+  CHECK(AdtStateTest::ident(st, KeyKind::patient, "B") == key_of(KeyKind::patient, "A"));   // A's entity: A's identity
+  CHECK(AdtStateTest::open_keys(st) == std::vector<string>{"V1|A"});
+  detail::AdtState chain;
+  AdtStateTest::plant_chain(chain, KeyKind::patient, "A", 12);
+  CHECK_THROWS_AS(AdtStateTest::import_into(chain, s), detail::AdtChainLimit);
+  // through the public import: a fresh state, the same rows as a state that saw the messages
+  detail::AdtState fresh;
+  fresh.import_snapshot(s);
+  CHECK(fresh.patient("B") == "A");
+  CHECK(AdtStateTest::collisions(fresh) == 0);
+}
+
+// frugal: verifies REQ-084  a snapshot of another format or hash rule, another visit ID rule or an inconsistent one is rejected
+TEST_CASE("adt snapshot: another format_version, hash_rule or visit_id_sources is rejected", "[bed_rows][req084]") {
+  const auto site = emory();
+  Session a(site);
+  a.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+  AdtSnapshot s;
+  a.adt_export(s);
+  Session b(site);
+  b.add(adt_at("A01", "P2", kBedY, "V2", "202401020300"));
+  const string before = restored_dump(b);
+  for (int bad = 0; bad < 3; ++bad) {
+    INFO("case " << bad);
+    AdtSnapshot t = s;
+    if (bad == 0) t.format_version = AdtSnapshot::kFormatVersion + 1;
+    if (bad == 1) t.hash_rule = AdtSnapshot::kHashRule + 1;
+    if (bad == 2) t.visit_id_sources = {9};
+    CHECK_THROWS_AS(b.adt_import(t), std::invalid_argument);
+    CHECK(restored_dump(b) == before);   // checked before anything is cleared
+  }
+  AdtSnapshot two = s;   // inconsistent: two placements of one visit; the state is left cleared
+  two.placements.push_back(two.placements[0]);
+  CHECK_THROWS_AS(b.adt_import(two), std::invalid_argument);
+  CHECK(b.report().adt_placements == 0);
+  AdtSnapshot none = s;
+  none.placements[0].patient.clear();
+  CHECK_THROWS_AS(b.adt_import(none), std::invalid_argument);
+  b.adt_import(s);   // the good one still loads
+  CHECK(restored_dump(b) == restored_dump(a));
+  AdtSnapshot back;
+  b.adt_export(back);
+  CHECK(back.position.source_offset == s.position.source_offset);
+  CHECK(back.position.control_id == "C202401020300");
+  CHECK(back.position.msh_time_ns == s.position.msh_time_ns);
+  CHECK(s.position.msh_time_ns.has_value());
+}
+
+// frugal: verifies REQ-084  closed stays are kept for 24 h of message time behind the newest message: export and the sweep drop the older
+TEST_CASE("adt snapshot: closed stays past the 24 h window are pruned", "[bed_rows][req084]") {
+  Session a(emory());
+  a.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+  a.add(adt_at("A03", "P1", "", "V1", "202401020500"));
+  a.add(adt_at("A01", "P2", kBedY, "", "202401020510"));
+  a.add(adt_at("A01", "P3", kBedY, "", "202401020520"));   // P2's placeholder stay displaced (an inferred end)
+  AdtSnapshot s;
+  a.adt_export(s);
+  REQUIRE(s.closed.size() == 2);
+  for (const AdtSnapshot::ClosedStay& c : s.closed) {
+    INFO(c.patient);
+    CHECK(c.placeholder == (c.patient == "P2"));
+    CHECK(c.visit == (c.patient == "P2" ? "" : "V1"));
+    CHECK(c.start_time_ns < c.end_time_ns);
+  }
+  auto& st = const_cast<detail::AdtState&>(detail::adt_state_of(a));
+  CHECK(AdtStateTest::closed(st) == 2);
+  a.add(adt_at("A08", "P3", kBedY, "", "202401030500"));   // 24 h after the first end: still in the window
+  a.adt_export(s);
+  CHECK(s.closed.size() == 2);
+  a.add(adt_at("A08", "P3", kBedY, "", "202401030430"));   // older: the window does not move back
+  a.add(adt_at("A08", "P3", kBedY, "", "202401030515"));   // past the first end + 24 h
+  a.adt_export(s);
+  REQUIRE(s.closed.size() == 1);
+  CHECK(s.closed[0].patient == "P2");
+  CHECK(AdtStateTest::closed(st) == 2);   // kept until the sweep
+  AdtStateTest::sweep(st);
+  CHECK(AdtStateTest::closed(st) == 1);
+  Session b(emory());
+  b.adt_import(s);
+  CHECK(restored_dump(b) == restored_dump(a));
+}
+
+// frugal: verifies REQ-084  an A13 within 24 h of the discharge reopens the stay: its next closing row carries the start it would have
+// had with no discharge; the A13's own row is the start row it was (ISS-517); past the window, or into another bed, as before
+TEST_CASE("adt state: an A13 reopens a stay closed within the window", "[bed_rows][req084]") {
+  const auto site = emory();
+  const auto run = [&](const std::vector<string>& msgs) {
+    Session s(site);
+    for (const string& m : msgs) REQUIRE(s.add(m).err == SessionErr::ok);
+    return v2b_lines(s);
+  };
+  const string a01 = adt_at("A01", "P1", kBedX, "V1", "202401020300");
+  const std::vector<string> plain = run({a01, adt_at("A03", "P1", "", "V1", "202401020700")});
+  REQUIRE(plain.size() == 2);
+  const std::vector<string> cancelled = run({a01, adt_at("A03", "P1", "", "V1", "202401020500"),
+                                             adt_at("A13", "P1", kBedX, "V1", "202401020600"), adt_at("A03", "P1", "", "V1", "202401020700")});
+  REQUIRE(cancelled.size() == 4);
+  CHECK(cancelled[3] == plain[1]);   // the final closing row: A01's start
+  CHECK(cancelled[2] == "0 P1 V1 -");   // the A13's row: a start, as before
+  // a placeholder stay (no visit ID) too, and across a restore between the A03 and the A13
+  {
+    Session a(site);
+    a.add(adt_at("A01", "P1", kBedX, "", "202401020300"));
+    a.add(adt_at("A03", "P1", "", "", "202401020500"));
+    AdtSnapshot s;
+    a.adt_export(s);
+    Session b(site);
+    b.adt_import(s);
+    for (Session* x : {&a, &b}) {
+      x->add(adt_at("A13", "P1", kBedX, "", "202401020600"));
+      x->add(adt_at("A03", "P1", "", "", "202401020700"));
+    }
+    const std::vector<string> la = v2b_lines(a), lb = v2b_lines(b);
+    REQUIRE(la.size() == 4);
+    CHECK(la[3] == la[1]);
+    CHECK(lb == std::vector<string>(la.begin() + 2, la.end()));
+  }
+  // past the window: the A13's start, as before
+  const std::vector<string> late = run({a01, adt_at("A03", "P1", "", "V1", "202401020500"), adt_at("A13", "P1", kBedX, "V1", "202401030501"),
+                                        adt_at("A03", "P1", "", "V1", "202401030700")});
+  const std::vector<string> late_ref = run({adt_at("A01", "P1", kBedX, "V1", "202401030501"), adt_at("A03", "P1", "", "V1", "202401030700")});
+  REQUIRE(late.size() == 4);
+  CHECK(late[3] == late_ref[1]);
+  // another bed: the A13's start (a move had there been no discharge)
+  const std::vector<string> moved = run({a01, adt_at("A03", "P1", "", "V1", "202401020500"), adt_at("A13", "P1", kBedY, "V1", "202401020600"),
+                                         adt_at("A03", "P1", "", "V1", "202401020700")});
+  const std::vector<string> moved_ref = run({adt_at("A01", "P1", kBedY, "V1", "202401020600"), adt_at("A03", "P1", "", "V1", "202401020700")});
+  REQUIRE(moved.size() == 4);
+  CHECK(moved[3] == moved_ref[1]);
+  // A12 unchanged: an observation (a move back), no reopen
+  const std::vector<string> a12 = run({a01, adt_at("A03", "P1", "", "V1", "202401020500"), adt_at("A12", "P1", kBedX, "V1", "202401020600"),
+                                       adt_at("A03", "P1", "", "V1", "202401020700")});
+  const std::vector<string> a12_ref = run({adt_at("A01", "P1", kBedX, "V1", "202401020600"), adt_at("A03", "P1", "", "V1", "202401020700")});
+  REQUIRE(a12.size() == 4);
+  CHECK(a12[3] == a12_ref[1]);
+}
+
+// frugal: verifies REQ-084  the closed stays take part in the message undo: a message that closed a stay (or reopened one), rolled back,
+// leaves the table as before; committed, as a state that never failed
+TEST_CASE("adt state: roll_back of a message that closed or reopened a stay restores the closed stays", "[bed_rows][req084][iss504]") {
+  SessionReport::V2b c;
+  const auto obs = [&](detail::AdtState& st, const char* p, const char* v, const char* b, std::int64_t t, bool reopen = false) {
+    detail::AdtState::Obs o;
+    o.patient = p, o.visit = v, o.bed = {b, "H", "U", b, b}, o.time = t, o.reopen = reopen;
+    st.msg_time(t);
+    return st.observe(o, c);
+  };
+  const auto end = [&](detail::AdtState& st, const char* p, const char* v, std::int64_t t) {
+    detail::AdtState::Obs o;
+    o.patient = p, o.visit = v, o.time = t;
+    st.msg_time(t);
+    return st.end(o, c);
+  };
+  detail::AdtState st;
+  st.mark(), obs(st, "P1", "V1", "X", 10), st.commit();
+  st.mark(), obs(st, "P2", "V2", "Y", 11), st.commit();
+  const string start = AdtStateTest::dump(st);
+  st.mark();
+  end(st, "P1", "V1", 20);
+  obs(st, "P3", "V3", "Y", 20);   // displaces P2: a second closed stay
+  CHECK(AdtStateTest::closed(st) == 2);
+  st.roll_back();
+  CHECK(AdtStateTest::closed(st) == 0);
+  CHECK(AdtStateTest::dump(st) == start);
+  st.mark(), end(st, "P1", "V1", 20), st.commit();
+  CHECK(AdtStateTest::closed(st) == 1);
+  const string closed = AdtStateTest::dump(st);
+  st.mark();
+  REQUIRE(obs(st, "P1", "V1", "X", 30, true).size() == 1);   // the A13: reopened (the closed stay leaves)
+  CHECK(AdtStateTest::closed(st) == 0);
+  st.roll_back();
+  CHECK(AdtStateTest::closed(st) == 1);
+  CHECK(AdtStateTest::dump(st) == closed);
+  st.mark(), obs(st, "P1", "V1", "X", 30, true), st.commit();
+  st.mark();
+  const auto rows = end(st, "P1", "V1", 40);
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0].start_time == std::optional<std::int64_t>(10));   // the reopened stay's start
+  st.commit();
 }

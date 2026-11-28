@@ -242,6 +242,10 @@ set_tests_properties(core:adt_corpus_rows PROPERTIES LABELS "slow" TIMEOUT 900 S
 # ISS-514: the replay invariant over the 9 corpus files (hidden test, slow): the visit_to_bed rows alone give the open placements
 add_test(NAME core:adt_replay COMMAND hl7core_tests "[adt_replay]")
 set_tests_properties(core:adt_replay PROPERTIES LABELS "slow" TIMEOUT 900 SKIP_RETURN_CODE 4)
+# REQ-084 (ISS-496): a session restored from a checkpoint at sampled messages of the 9 corpus files stores the uninterrupted rows
+add_test(NAME core:adt_restore COMMAND hl7core_tests "[adt_restore]")
+# (about 2.5 passes over the corpus: some 20 s here, about 16 min in the ASan build of test_matrix.sh)
+set_tests_properties(core:adt_restore PROPERTIES LABELS "slow" TIMEOUT 1800 SKIP_RETURN_CODE 4)
 add_custom_target(adt_pins_update COMMAND ${CMAKE_COMMAND} -E env HL7CORE_UPDATE_HASHES=1 $<TARGET_FILE:hl7core_tests> "[adt_corpus],[perf_hash]"
                   DEPENDS hl7core_tests
                   COMMENT "Rewrite eval/tests/core/adt_corpus_hashes.txt and perf_hashes.txt (review the diff)")

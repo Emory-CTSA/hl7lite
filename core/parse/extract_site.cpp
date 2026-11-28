@@ -159,6 +159,7 @@ enum class AdtAction : std::uint8_t {
   end,             // A03 discharge, A11 cancel admit: the stay ends
   planned,         // A05 A14 A15 A16 and their cancels A38 A27 A25 A26: planned beds, no state step (Q3)
   swap,            // A17: two pairs observed without displacing each other
+  reopen,          // frugal: REQ-084  A13 cancel discharge: observed; a new placement may reopen the visit's closed stay
   merge_patient,   // frugal: ISS-477  A34 A40 A47: MRG-1 -> PID-3
   merge_both,      // A36: MRG-1 -> PID-3 and MRG-3 -> PID-18
   merge_account,   // A35 A41: MRG-3 -> PID-18
@@ -180,6 +181,7 @@ AdtAction adt_action(std::string_view e) {
     case 3: case 11: return AdtAction::end;
     case 5: case 14: case 15: case 16: case 25: case 26: case 27: case 38: return AdtAction::planned;
     case 17: return AdtAction::swap;
+    case 13: return AdtAction::reopen;
     case 34: case 40: case 47: return AdtAction::merge_patient;
     case 36: return AdtAction::merge_both;
     case 35: case 41: return AdtAction::merge_account;
@@ -329,6 +331,7 @@ struct ParsePlanExtractor::SiteLayer {
   std::vector<Obr> obrs_;
   std::vector<Pair> pairs_;   // frugal: ISS-474  the ADT message's pair list (adt_pairs; reused)
   detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
+  AdtSnapshot::Position pos_;   // frugal: REQ-084  the last committed message (adt_export's resume position)
   std::int32_t v2b_seq_ = 0;  // frugal: ISS-476  the next visit_to_bed row ordinal of the message in hand
   std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
   Header swap_h_;                      // frugal: ISS-529  the last A17 pair's header (swap_end's rows)
@@ -795,6 +798,7 @@ struct ParsePlanExtractor::SiteLayer {
     const bool r0 = m.has_rep(0);
     hx_->begin(m);
     h.msh_time = dtime(0, 7);
+    state_.msg_time(h.msh_time.ns);   // frugal: REQ-084  the end time of the stays the message closes; the resume position's MSH-7
     h.hl7_type = m.field(0, 9);
     h.control_id = first_rep(r0, m.field(0, 10));  // errors.shape (the control_id text item stores the same repetition)
     h.processing_id = comp(first_rep(r0, m.field(0, 11)), 1, cs);  // errors.shape (processing_id is the MSH-11.1 text item)
@@ -894,6 +898,7 @@ struct ParsePlanExtractor::SiteLayer {
     o.visit = pat ? pat->visit.value_or(std::string_view()) : h.pv119;
     o.time = t.ns;
     o.source = static_cast<std::uint8_t>(src);
+    o.reopen = act == AdtAction::reopen;   // frugal: REQ-084
     const auto rows = act == AdtAction::end ? state_.end(o, c) : state_.observe(o, c, act != AdtAction::swap);
     for (const detail::AdtState::Row& r : rows) v2b_row(h, src, pat, cand, t, r);
   }
@@ -1508,6 +1513,7 @@ struct ParsePlanExtractor::SiteLayer {
       // frugal: ISS-269  the message's end (a reject: nothing); frugal: ISS-499  inside the try: a throwing debug sink rolls the message back
       tres_.take_counts(rep_.time.data(), static_cast<std::size_t>(rep_.messages - 1));
       state_.commit();   // frugal: ISS-504  the message's end: after its last step that may throw
+      note_position(source_offset);
     } catch (...) {
       tres_.rollback(mk);
       roll_back();
@@ -1517,6 +1523,12 @@ struct ParsePlanExtractor::SiteLayer {
     gauges();
     snap.diff(rep_, o.err, o.warn, o.visit_to_bed);  // frugal: ISS-242 ISS-294
     return o;
+  }
+  // frugal: REQ-084  the committed message's offset, MSH-10 and MSH-7: the resume position a checkpoint carries
+  void note_position(std::int64_t source_offset) {
+    pos_.source_offset = source_offset;
+    pos_.control_id.assign(out_.control_id);
+    pos_.msh_time_ns = state_.msg_time();
   }
   void gauges() {   // frugal: ISS-476  the ADT state gauges of the report
     rep_.adt_placements = state_.placements();   // frugal: ISS-531  adt_state.placements
@@ -1545,6 +1557,7 @@ struct ParsePlanExtractor::SiteLayer {
       count(o.err);
       put_message(fixed_out(kOutError), msg, source_offset, o.err, true);
       state_.commit();
+      note_position(source_offset);
     } catch (...) {
       roll_back();
       throw;
@@ -1736,6 +1749,27 @@ void ParsePlanExtractor::reset_site_report() {
 void ParsePlanExtractor::reset_adt_state() {
   if (!site_) return;   // frugal: ISS-535  no site: nothing to reset
   site_->state_.clear();
+  site_->gauges();
+}
+// frugal: REQ-084
+// frugal: DES-059  the ADT state and the resume position as plain data, and back (AdtState::export_snapshot / import_snapshot)
+void ParsePlanExtractor::adt_export(AdtSnapshot& out) const {
+  if (!site_) {   // no site: no state
+    out = AdtSnapshot{};
+    return;
+  }
+  site_->state_.export_snapshot(out);
+  out.position = site_->pos_;
+}
+void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
+  if (!site_) throw std::logic_error("site: adt_import needs a site extractor");
+  try {
+    site_->state_.import_snapshot(in);
+  } catch (...) {
+    site_->gauges();   // a failed import leaves the state cleared (a rejected snapshot: as it was)
+    throw;
+  }
+  site_->pos_ = in.position;
   site_->gauges();
 }
 const Site& ParsePlanExtractor::site() const {

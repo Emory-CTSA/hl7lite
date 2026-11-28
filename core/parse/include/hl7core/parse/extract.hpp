@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "hl7core/parse/adt_snapshot.hpp"
 #include "hl7core/parse/records/batch.hpp"
 #include "hl7core/parse/dispatch/engines/code.hpp"
 #include "hl7core/parse/dispatch/engines/registry.hpp"
@@ -855,6 +856,10 @@ class ParsePlanExtractor {
   const Site& site() const;   // site extractors only (precondition)
   void reset_stream();
   void reset_adt_state();       // frugal: ISS-476  clear the ADT state (visit-to-bed map, aliases)
+  // frugal: REQ-084  the ADT state and the last committed message's position as plain data (no site: an empty snapshot), and a state
+  // rebuilt from one (Session::adt_import says what it checks); between messages
+  void adt_export(AdtSnapshot& out) const;
+  void adt_import(const AdtSnapshot& in);
   void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)
   void site_debug_log(void (*fn)(void* user, const char* line), void* user);
 };

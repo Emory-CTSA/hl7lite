@@ -95,7 +95,7 @@ void AdtState::set_link(Name& n, const Link& l) {
 void AdtState::reset_stamps() noexcept {   // the epoch wrapped (once in 2^32 commits)
   for (auto& [h, n] : names_) n.ep = 0;
   for (UndoVec<Key>& k : keys_) k.reset_stamps();
-  place_.reset_stamps(), occ_.reset_stamps();
+  place_.reset_stamps(), occ_.reset_stamps(), closed_.reset_stamps();
 }
 // frugal: ISS-529  an A17 pair's bed whose other occupant stays (checked by swap_end)
 void AdtState::hold(AdtId bk, AdtId vk) {
@@ -305,6 +305,7 @@ void AdtState::end_row(AdtId vk, const Entry& e, Change ch, bool no_pid) {
   r.prior_bed_raw = e.raw ? std::string_view(e.raw->text) : std::string_view();
   r.visit_id = vid(vk, e);
   r.start_time = e.time;   // frugal: ISS-508  the time of the row that opened or last moved the stay
+  stay_closed(vk, e);      // frugal: REQ-084
 }
 
 AdtState::Row& AdtState::merge_row(AdtId vk, const Entry& e, std::string_view patient, std::string_view prior) {
@@ -457,6 +458,7 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
   ne.msg = msg_;   // frugal: ISS-521
   ne.source = o.source;
   if (!moved) ne.placeholder = ph;
+  if (o.reopen && !moved) [[unlikely]] reopen(vk, ne);   // frugal: REQ-084  an A13
   place_.put(vk, ne);
   if (!moved) {
     open(pk, vk);
@@ -515,6 +517,7 @@ std::span<const AdtState::Row> AdtState::end(const Obs& o, Counts& c) {
   r.start_time = e.time;     // frugal: ISS-508
   unindex(e.bed, vk);
   close(vk, e);
+  stay_closed(vk, e);   // frugal: REQ-084
   return rows();
 }
 
@@ -741,6 +744,7 @@ void AdtState::mark() {
   st_mark_ = st_;
   nrows_ = 0;
   held_.clear();
+  etime_.reset();   // frugal: REQ-084  the message sets its time (msg_time)
 }
 
 // ---- the sweep (design .frugal/plans/adt-prune.md)
@@ -754,6 +758,7 @@ void AdtState::mark() {
 // ones at every name sweep would look them up again)
 void AdtState::sweep(bool names, bool beds) {
   const auto t0 = std::chrono::steady_clock::now();
+  prune_closed();   // frugal: REQ-084  first: what is left pins its names and beds
   try {
     if (names) sweep_pass();
     if (beds) sweep_beds();
@@ -775,6 +780,7 @@ void AdtState::sweep_beds() {
   bfree_.reserve(bfree_.size() + beds_.size());
   place_.each([&](AdtId, const Entry& e) { bpin_[e.bed] = 1; });
   occ_.each([&](AdtId b, const AdtId&) { bpin_[b] = 1; });
+  closed_.each([&](AdtId, const Closed& c) { bpin_[c.e.bed] = 1; });   // frugal: REQ-084
   bool dropped = false;
   for (auto it = beds_.begin(); it != beds_.end();) {
     const Bed3& b = it->second;
@@ -805,11 +811,17 @@ void AdtState::sweep_pass() {
     pin_[kind].assign(keys_[kind].slots(), 0);
   }
   rawpin_.clear();
-  rawpin_.reserve(place_.size());
+  rawpin_.reserve(place_.size() + closed_.size());
   place_.each([&](AdtId v, const Entry& e) {
     pin_[2][v & kSeqMask] = 1;
     if (has_id(e.account)) pin_[3][e.account & kSeqMask] = 1;
     if (e.raw) rawpin_.push_back(e.raw);
+  });
+  closed_.each([&](AdtId v, const Closed& c) {   // frugal: REQ-084  a closed stay holds its visit, patient, account and raw name
+    pin_[2][v & kSeqMask] = 1;
+    pin_[1][c.e.patient & kSeqMask] = 1;
+    if (has_id(c.e.account)) pin_[3][c.e.account & kSeqMask] = 1;
+    if (c.e.raw) rawpin_.push_back(c.e.raw);
   });
   occ_.each([&](AdtId, const AdtId& v) { pin_[2][v & kSeqMask] = 1; });
   const std::less<const Name*> lt;
@@ -827,7 +839,7 @@ void AdtState::sweep_pass() {
       const Key* K = kget(k);
       const std::size_t kind = k >> 30, s = k & kSeqMask;
       keep = !K || K->head != &n || n.link.next ||                // a group's name
-             (kind == 1 ? K->n_open != 0 || (s < ph_.size() && ph_[s] && pin_[2][ph_[s] & kSeqMask])
+             (kind == 1 ? K->n_open != 0 || pin_[1][s] || (s < ph_.size() && ph_[s] && pin_[2][ph_[s] & kSeqMask])
                         : pin_[kind][s] != 0);                     // held by an open placement
       if (!keep) own = K->ident;
     }
@@ -888,7 +900,7 @@ void AdtState::note(const Obs& o) noexcept {
 void AdtState::commit() {
   next_epoch();
   for (UndoVec<Key>& k : keys_) k.commit();
-  place_.commit(), occ_.commit();
+  place_.commit(), occ_.commit(), closed_.commit();
   nl_ = 0;
 }
 
@@ -900,7 +912,7 @@ void AdtState::roll_back() noexcept {
     if (top_ep_[i] == msg_) top_[i] = top_save_[i], top_ep_[i] = 0;
   next_epoch();
   for (UndoVec<Key>& k : keys_) k.revert();
-  place_.revert(), occ_.revert();
+  place_.revert(), occ_.revert(), closed_.revert();
   st_ = st_mark_;
   nrows_ = 0;
   held_.clear();
@@ -910,7 +922,7 @@ void AdtState::clear() {
   for (UndoVec<Key>& k : keys_) k.clear();
   for (auto& f : free_) f.clear();
   ph_.clear(), nbeds_ = 0, bfree_.clear();
-  place_.clear(), occ_.clear();
+  place_.clear(), occ_.clear(), closed_.clear(), etime_.reset();
   names_.clear(), beds_.clear(), bmemo_.clear();
   lrec_.clear(), nl_ = 0;
   st_ = st_mark_ = {};
@@ -918,6 +930,196 @@ void AdtState::clear() {
   held_.clear();
   sweep_at_ = bsweep_at_ = sweep_start();
   top_ = {}, top_ep_ = {};   // frugal: ISS-521
+}
+
+// ---- closed stays and the snapshot (REQ-084, DES-059; plan .frugal/plans/concurrent-humming-giraffe.md, design 1)
+
+static_assert(AdtSnapshot::kHashRule == kKeySeed, "AdtSnapshot::kHashRule names the identity seed of hash128.hpp");
+
+// frugal: REQ-084  a stay that closed (a closing row): kept with the closing message's time (none: not kept, no window to judge)
+void AdtState::stay_closed(AdtId vk, const Entry& e) {
+  if (etime_) closed_.put(vk, Closed{e, *etime_});
+}
+
+// frugal: REQ-084  the newest MSH-7 the stale rule has seen (adt, pid sources; the obx source carries the OBR time)
+std::optional<std::int64_t> AdtState::newest() const {
+  std::optional<std::int64_t> n;
+  for (std::size_t s = 0; s < 2; ++s)
+    if (top_[s].m1 && (!n || top_[s].t1 > *n)) n = top_[s].t1;
+  return n;
+}
+bool AdtState::in_window(const Closed& c) const {
+  const std::optional<std::int64_t> n = newest();
+  return !n || c.end >= *n - kClosedWindowNs;
+}
+// frugal: REQ-084  a closed stay an A13 can still reach: in the window, its patient not merged away, its visit still named (a placeholder:
+// still its patient's placeholder)
+bool AdtState::closed_live(AdtId vk, const Closed& c) const {
+  if (!in_window(c)) return false;
+  const Key* P = kget(c.e.patient);
+  if (!P || !P->cur) return false;
+  if (c.e.placeholder) return ph_peek(c.e.patient) == vk;
+  const Key* V = kget(vk);
+  return V && V->cur;
+}
+void AdtState::prune_closed() {
+  closed_.erase_if([&](AdtId vk, const Closed& c) { return !closed_live(vk, c); });
+}
+
+// frugal: REQ-084  an A13 places a visit whose stay closed within the window, in the same bed, for the same patient: the stay is reopened
+// (its time, the message that set it and its source come back), so its next closing row carries the start it would have had without the
+// discharge. The A13's own row is unchanged (a start row: the ISS-517 consumer rule). Another bed: a move had there been no discharge, so
+// today's start.
+void AdtState::reopen(AdtId vk, Entry& ne) {
+  const Closed* c = closed_.get(vk);
+  if (!c || c->e.patient != ne.patient || c->e.bed != ne.bed || c->e.placeholder != ne.placeholder || !in_window(*c)) return;
+  ne.time = c->e.time, ne.msg = c->e.msg, ne.source = c->e.source;
+  closed_.del(vk);
+}
+
+namespace {
+void bed_out(const AdtState::Bed3& b3, const std::string* raw, AdtSnapshot::Bed& o) {
+  o.hospital = b3.hospital, o.unit = b3.unit, o.id = b3.id;
+  o.raw = raw ? *raw : std::string();
+}
+[[noreturn]] void bad_snapshot(const char* what) { throw std::invalid_argument(std::string("adt snapshot: ") + what); }
+}  // namespace
+
+// frugal: REQ-084
+// frugal: DES-059  groups (2+ names), open placements, live closed stays, the stale-rule times; ids become texts
+void AdtState::export_snapshot(AdtSnapshot& s) const {
+  s = AdtSnapshot{};
+  s.visit_id_sources.assign(vsrc_.begin(), vsrc_.begin() + static_cast<std::ptrdiff_t>(nvsrc_));
+  for (std::uint8_t kind = 1; kind < 4; ++kind)
+    keys_[kind].each([&](AdtId, const Key& K) {
+      if (!K.head || !K.head->link.next || !K.cur) return;
+      AdtSnapshot::Group& g = s.groups.emplace_back();
+      g.kind = kind;
+      g.surviving = K.cur->text;
+      for (const Name* n = K.head; n; n = n->link.next)
+        if (n != K.cur) g.aliases.push_back(n->text);
+    });
+  place_.each([&](AdtId vk, const Entry& e) {
+    AdtSnapshot::Placement& p = s.placements.emplace_back();
+    p.visit = std::string(visit_text(vk, e));
+    p.patient = std::string(cur_text(e.patient));
+    if (has_id(e.account)) p.account = std::string(cur_text(e.account));
+    bed_out(*e.bed3, e.raw ? &e.raw->text : nullptr, p.bed);
+    p.time_ns = e.time, p.source = e.source, p.placeholder = e.placeholder;
+    const AdtId* ov = occ_.get(e.bed);
+    p.indexed = ov && *ov == vk;
+  });
+  closed_.each([&](AdtId vk, const Closed& c) {
+    if (!closed_live(vk, c)) return;   // pruned on export as in the sweep
+    const Entry& e = c.e;
+    AdtSnapshot::ClosedStay& p = s.closed.emplace_back();
+    p.visit = std::string(visit_text(vk, e));
+    p.patient = std::string(cur_text(e.patient));
+    if (has_id(e.account)) p.account = std::string(cur_text(e.account));
+    bed_out(*e.bed3, e.raw ? &e.raw->text : nullptr, p.bed);
+    p.start_time_ns = e.time, p.end_time_ns = c.end, p.source = e.source, p.placeholder = e.placeholder;
+  });
+  for (const SrcTop& t : top_) {
+    AdtSnapshot::Top& o = s.tops.emplace_back();
+    if (t.m1) o.t1 = t.t1;
+    if (t.m2) o.t2 = t.t2;
+  }
+}
+
+// frugal: REQ-084
+// frugal: DES-059
+void AdtState::import_snapshot(const AdtSnapshot& s) {
+  if (s.format_version != AdtSnapshot::kFormatVersion) bad_snapshot("another format_version");
+  if (s.hash_rule != AdtSnapshot::kHashRule) bad_snapshot("another hash_rule (identity seed)");
+  if (!s.visit_id_sources.empty() &&
+      !std::equal(s.visit_id_sources.begin(), s.visit_id_sources.end(), vsrc_.begin(), vsrc_.begin() + static_cast<std::ptrdiff_t>(nvsrc_)))
+    bad_snapshot("another visit_id_sources than the site's");
+  if (s.tops.size() > kSources) bad_snapshot("more tops than sources");
+  clear();
+  try {
+    import_into(s);
+  } catch (...) {
+    clear();
+    throw;
+  }
+}
+
+// frugal: REQ-084  the message ordinal a restored placement gets. The stale rule asks only whether its time was set by its source's newest
+// message (confirmed() then needs the second newest); that message is the only one whose time can exceed the second newest's, so the
+// answer is the time test below. The source's newest message becomes ordinal 2, the second newest 1, any other 0; msg_ continues at 3.
+std::uint32_t AdtState::synth_msg(const Entry& e) const {
+  if (!e.time || e.source >= kSources) return 0;
+  const SrcTop& t = top_[e.source];
+  return t.m1 && (!t.m2 || *e.time > t.t2) ? 2u : 0u;
+}
+
+// frugal: REQ-084  a placement's or closed stay's ids from its texts: names interned (ID text compared on a hash collision, ISS-523 bound
+// kept), a placeholder visit made for its patient, the bed looked up by its recipe triple / raw text
+AdtId AdtState::import_stay(const std::string& patient, const std::string& visit, const std::string& account,
+                            const AdtSnapshot::Bed& bed, bool placeholder, Entry& e) {
+  if (patient.empty()) bad_snapshot("a stay with no patient");
+  if (placeholder != visit.empty()) bad_snapshot("a visit ID on a placeholder stay, or none on another");
+  const BedView v{bed.raw, bed.hospital, bed.unit, bed.id, {}};
+  if (v.none()) bad_snapshot("a stay with no bed");
+  e.patient = key_of_name(intern(KeyKind::patient, patient));
+  const AdtId vk = placeholder ? placeholder_of(e.patient) : key_of_name(intern(KeyKind::visit, visit));
+  if (!account.empty()) e.account = key_of_name(intern(KeyKind::account, account));
+  e.bed3 = bed_lookup(v);
+  e.bed = e.bed3->bid;
+  e.raw = bed.raw.empty() ? nullptr : &intern(KeyKind::raw, bed.raw);
+  e.placeholder = placeholder;
+  return vk;
+}
+
+void AdtState::import_into(const AdtSnapshot& s) {
+  for (std::size_t i = 0; i < s.tops.size(); ++i) {   // first: the placements' ordinals follow them
+    SrcTop& t = top_[i];
+    if (s.tops[i].t1) t.t1 = *s.tops[i].t1, t.m1 = 2;
+    if (s.tops[i].t2) {
+      if (!t.m1) bad_snapshot("a source's second newest time without its newest");
+      t.t2 = *s.tops[i].t2, t.m2 = 1;
+    }
+  }
+  msg_ = 2;
+  top_ep_ = {};
+  for (const AdtSnapshot::Group& g : s.groups) {   // as remap builds them: every alias's entity joins the survivor's
+    if (g.kind < 1 || g.kind > 3 || g.surviving.empty()) bad_snapshot("a group of no entity kind, or with no surviving name");
+    const KeyKind kind = static_cast<KeyKind>(g.kind);
+    Name& sn = intern(kind, g.surviving);
+    if (key(key_of_name(sn)).names > 1) bad_snapshot("a name in two groups");
+    for (const std::string& a : g.aliases) {
+      if (a.empty()) bad_snapshot("an empty alias");
+      const AdtId ka = key_of_name(intern(kind, a)), ks = key_of_name(sn);
+      if (ka == ks) continue;
+      if (key(ka).names > 1) bad_snapshot("a name in two groups");
+      remap(ka, ks, &sn);
+    }
+  }
+  for (const AdtSnapshot::Placement& p : s.placements) {
+    Entry e;
+    const AdtId vk = import_stay(p.patient, p.visit, p.account, p.bed, p.placeholder, e);
+    e.time = p.time_ns, e.source = p.source;
+    e.msg = synth_msg(e);
+    if (place_.get(vk)) bad_snapshot("two placements of one visit");
+    place_.put(vk, e);
+    open(e.patient, vk);
+    if (p.indexed) {
+      if (occ_.get(e.bed)) bad_snapshot("two placements indexed in one bed");
+      occ_.put(e.bed, vk);
+    }
+  }
+  for (const AdtSnapshot::ClosedStay& c : s.closed) {
+    Entry e;
+    const AdtId vk = import_stay(c.patient, c.visit, c.account, c.bed, c.placeholder, e);
+    e.time = c.start_time_ns, e.source = c.source;
+    e.msg = synth_msg(e);
+    closed_.put(vk, Closed{e, c.end_time_ns});
+  }
+  const std::uint64_t aliases = st_.aliases;   // one per merge of two entities, as the merges made them
+  st_ = {};
+  st_.aliases = aliases;
+  st_mark_ = st_;
+  commit();   // the import's records dropped: nothing to roll back to
 }
 
 }  // namespace hl7core::detail
