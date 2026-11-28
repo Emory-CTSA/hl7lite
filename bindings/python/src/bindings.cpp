@@ -208,6 +208,7 @@ struct Site {
 struct Session {
   hl7c_session* s = nullptr;
   nb::object debug;   // ISS-269: debug_sink's target
+  nb::object store;   // frugal: REQ-084  the attached ADT store (its table's ctx lives as long as it); ~Session frees s first
   bool busy = false;  // ISS-463: inside add / add_list; a logging handler (the debug sink) re-entering this Session raises
   Session() = default;
   Session(const Session&) = delete;
@@ -360,6 +361,41 @@ struct ValidationReport {
   int64_t errors = 0, warnings = 0;
   bool truncated = false;
 };
+
+// frugal: REQ-084  the hl7c_adt_store table of an ADT store object (hl7core.store.DuckDBStore, SQLiteStore, or any object with an
+// `_hl7c_adt_store` capsule named "hl7c_adt_store" that stays valid while the object lives)
+const hl7c_adt_store* store_table(nb::handle store) {
+  if (!nb::hasattr(store, "_hl7c_adt_store"))
+    throw nb::type_error("attach_adt_store: an ADT store expected (hl7core.store.DuckDBStore or SQLiteStore)");
+  nb::object c = store.attr("_hl7c_adt_store");
+  void* t = PyCapsule_GetPointer(c.ptr(), "hl7c_adt_store");
+  if (!t) throw nb::python_error();
+  return static_cast<const hl7c_adt_store*>(t);
+}
+
+// frugal: REQ-084  HL7C_E_STORE -> hl7core.StoreError. code: the callback's code (None: not known, add_list); committed (add, add_list):
+// the store's last_callback says which call failed: find_group (a reader, before the message) rolled the message back, any other
+// came after the commit; None when the store does not say. detail: the store's last_error.
+[[noreturn]] void raise_store_error(const char* what, nb::handle store, nb::object code, bool per_message, nb::object index) {
+  std::string detail;
+  nb::object committed = nb::none();
+  if (store.is_valid() && !store.is_none()) {
+    if (nb::hasattr(store, "last_error")) detail = nb::cast<std::string>(nb::str(store.attr("last_error")));
+    if (per_message && nb::hasattr(store, "last_callback")) {
+      const std::string cb = nb::cast<std::string>(nb::str(store.attr("last_callback")));
+      if (!cb.empty()) committed = nb::bool_(cb != "find_group");
+    }
+  }
+  std::string msg = std::string(what) + ": the ADT store failed";
+  if (!code.is_none()) msg += " (code " + nb::cast<std::string>(nb::str(code)) + ")";
+  if (!detail.empty()) msg += ": " + detail;
+  if (!committed.is_none()) msg += nb::cast<bool>(committed) ? "; the message was committed" : "; the message was rolled back";
+  nb::object cls = nb::module_::import_("hl7core.session").attr("StoreError");
+  nb::object exc = cls(msg, nb::arg("code") = code, nb::arg("committed") = committed, nb::arg("index") = index,
+                       nb::arg("detail") = detail);
+  PyErr_SetObject(reinterpret_cast<PyObject*>(Py_TYPE(exc.ptr())), exc.ptr());
+  throw nb::python_error();
+}
 
 }  // namespace
 
@@ -742,7 +778,9 @@ NB_MODULE(_core, m) {
         const Session::Busy busy(s);   // frugal: ISS-463
         const PyInput v(msg);
         hl7c_outcome o;
-        check(hl7c_session_add(s.s, v.data(), v.size(), source_offset, &o), "add");
+        const hl7c_status st = hl7c_session_add(s.s, v.data(), v.size(), source_offset, &o);
+        if (st.code == HL7C_E_STORE) raise_store_error("add", s.store, nb::int_(st.position), true, nb::none());   // frugal: REQ-084
+        check(st, "add");
         return outcome_tuple(o);
       }, nb::arg("message"), nb::arg("source_offset") = 0)
       // frugal: ISS-138
@@ -769,7 +807,10 @@ NB_MODULE(_core, m) {
           sos[i] = have_offs ? nb::cast<int64_t>(offsets[i]) : base + static_cast<int64_t>(i);
         }
         std::vector<hl7c_outcome> oc(n);
-        check(hl7c_session_add_many(s.s, ptrs.data(), lens.data(), sos.data(), n, oc.data()), "add_list");
+        const hl7c_status st = hl7c_session_add_many(s.s, ptrs.data(), lens.data(), sos.data(), n, oc.data());
+        if (st.code == HL7C_E_STORE)   // frugal: REQ-084  position = the message index; earlier messages stay added
+          raise_store_error("add_list", s.store, nb::none(), true, nb::int_(st.position));
+        check(st, "add_list");
         nb::list kinds, errors, rows, v2b, cids;
         std::vector<int64_t> warn(n * HL7C_WARN_COUNT);  // frugal: ISS-242
         for (size_t i = 0; i < n; ++i) {
@@ -786,6 +827,46 @@ NB_MODULE(_core, m) {
       }, nb::arg("messages"), nb::arg("source_offsets") = nb::none(), nb::arg("base") = 0)
       .def("reset_stream", [](Session& s) { s.check_idle(); hl7c_session_reset_stream(s.s); })
       .def("reset_adt_state", [](Session& s) { s.check_idle(); hl7c_session_reset_adt_state(s.s); })   // frugal: ISS-479
+      // frugal: REQ-084  store None detaches; the Session keeps a reference to the store while it is attached
+      .def("attach_adt_store", [](Session& s, nb::handle store, const std::string& feed, bool writer, uint64_t checkpoint_every) {
+        s.check_idle();
+        if (store.is_none()) {
+          check(hl7c_session_attach_adt_store(s.s, nullptr, nullptr, 0, 0, 0), "attach_adt_store");
+          s.store = nb::none();
+          return;
+        }
+        const hl7c_adt_store* t = store_table(store);
+        check(hl7c_session_attach_adt_store(s.s, t, feed.data(), static_cast<int64_t>(feed.size()), writer ? HL7C_ADT_WRITER : HL7C_ADT_READER,
+                                            checkpoint_every),
+              "attach_adt_store");
+        s.store = nb::borrow(store);   // after the attach: the previous store is released once the C session no longer uses it
+      }, nb::arg("store").none(), nb::arg("feed"), nb::arg("writer"), nb::arg("checkpoint_every"))
+      .def("adt_checkpoint", [](Session& s) {   // frugal: REQ-084
+        s.check_idle();
+        const hl7c_status st = hl7c_session_adt_save(s.s);
+        if (st.code == HL7C_E_STORE) raise_store_error("adt_checkpoint", s.store, nb::int_(st.position), false, nb::none());
+        check(st, "adt_checkpoint");
+      })
+      .def("adt_load", [](Session& s) {   // frugal: REQ-084  -> loaded
+        s.check_idle();
+        int32_t loaded = 0;
+        const hl7c_status st = hl7c_session_adt_load(s.s, &loaded);
+        if (st.code == HL7C_E_STORE) raise_store_error("adt_load", s.store, nb::int_(st.position), false, nb::none());
+        check(st, "adt_load");
+        return loaded != 0;
+      })
+      // frugal: REQ-084  -> (committed, source_offset | None, control_id, msh_time_ns | None)
+      .def("adt_position", [](const Session& s) {
+        s.check_idle();
+        hl7c_adt_position p{};
+        check(hl7c_session_adt_position(s.s, &p), "adt_position");
+        nb::object so = p.committed ? nb::object(nb::int_(p.source_offset)) : nb::none();
+        nb::object t = p.has_msh_time ? nb::object(nb::int_(p.msh_time_ns)) : nb::none();
+        nb::object cid = nb::steal(PyUnicode_DecodeUTF8(p.control_id.ptr ? p.control_id.ptr : "", static_cast<Py_ssize_t>(p.control_id.len),
+                                                        "replace"));
+        if (!cid.is_valid()) throw nb::python_error();
+        return nb::make_tuple(p.committed != 0, so, cid, t);
+      })
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, visit_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
         s.check_idle();   // frugal: ISS-463

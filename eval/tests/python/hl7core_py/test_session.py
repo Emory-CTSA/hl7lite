@@ -27,7 +27,8 @@ def test_public_names_are_pinned_and_the_old_names_are_gone():
     assert sorted(hc.__all__) == sorted([
         "Batch", "ParsePlanExtractor", "new_batch", "record_names", "schema_json", "INT64_MIN", "Error", "Hl7CoreWarning",
         "KindInfo", "MessageError", "MessageRecords", "Outcome", "Records", "Outputs", "Site", "SiteError", "Report",
-        "Session", "format_time", "load_site", "parse_message", "Message", "ValidationReport", "Validator"])
+        "Session", "format_time", "load_site", "parse_message", "Message", "ValidationReport", "Validator",
+        "AdtPosition", "StoreError"])  # REQ-084
     for old in ("Profile", "ProfileError", "load_profile", "Extractor"):
         assert not hasattr(hc, old) and not hasattr(hc._core, old)
     with pytest.raises(ModuleNotFoundError):

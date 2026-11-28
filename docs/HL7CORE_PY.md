@@ -57,6 +57,7 @@ out.message_error: Batch                       # rejected message (utf8, parse, 
 
 # no join in the binding API: patients meet beds in the user's query (section 4); a reference join lives in hl7core_testing
 hc.format_time(ns: np.ndarray | int, prof, style="iso" | "hl7", zone="site" | "utc") -> np.ndarray[str]
+# ISS-556: format_time formats in core (hl7c_format_time, the site zone's own rules; null -> None); Python no longer uses zoneinfo
 
 # one-message convenience mirroring hl7_data_factory(...).to_row_dicts(); built on a throwaway Session
 rec = hc.parse_message(prof, text, stream: hc.Session | None = None)   # MessageRecords(kind, error, batches)
@@ -364,6 +365,41 @@ ISS-531, was `adt_state.patients`), `adt_state.aliases` (the alias names: names 
 surviving name, one per merge of two entities; ISS-531) and `adt_state.beds` (the beds the state knows: the sweep drops the ones no
 placement holds; ISS-524) are gauges of the state after the last message. A `ParsePlanExtractor` opened on a site keeps its own ADT
 state: `reset_adt_state()` clears it, `reset_stream()` keeps it (ISS-532).
+
+ADT state persistence, Python API (REQ-084, DES-059). `hl7core.store` has the two adapters: `DuckDBStore(path)` and
+`SQLiteStore(path, busy_timeout_ms=10000)` (the file is created on first open and closed when the last reference goes;
+`HAS_DUCKDB` / `HAS_SQLITE` say which engines the build has). On a Session:
+- `attach_adt_store(store, feed, writer=False, checkpoint_every=None)`: one checkpoint per `feed` name; `writer=True` for the one
+  session per store that sends merge groups (after each commit that merged), else a reader (an ID it does not know is looked up in
+  the store first); `checkpoint_every=N` saves after every N committed messages. `store=None` detaches. The session holds a
+  reference to the store while it is attached, so the store cannot close under it.
+- `adt_checkpoint()`: save now; `adt_load() -> bool`: replace the ADT state with the feed's checkpoint (False: none, state
+  unchanged); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns)`, the last committed message
+  (after a load: the checkpoint's; `source_offset` is the one given to `add`/`add_list`). After a restart, load, then re-feed the
+  messages after `adt_position`.
+- Errors raise `hl7core.StoreError` (an `Error`): `.detail` is the store's message (e.g. `put_merge: database is locked`); `.code`
+  the store call's code (8 a database error), -1 for a checkpoint the library rejects (another format version, hash rule or
+  `visit_id_sources`); for `add`/`add_list`, `.committed` is False when a reader's lookup failed (the message was rolled back: add
+  it again) and True when the merge send or a `checkpoint_every` save failed after the commit (the rows are stored; a due
+  checkpoint is retried at the next commit); `add_list` also gives `.index` (earlier messages stay added).
+
+```python
+import hl7core as hc
+from hl7core.store import SQLiteStore
+
+st = SQLiteStore("/var/lib/feeds/adt.sqlite")
+s = hc.Session(site)
+s.attach_adt_store(st, "feed-a", writer=True, checkpoint_every=1000)
+last = s.adt_position.source_offset if s.adt_load() else None   # a restart: continue after the checkpoint
+for off, msg in messages_after(last):              # your source: the messages after offset `last` (None: from the start)
+    s.add(msg, source_offset=off)
+s.adt_checkpoint()                                 # e.g. at shutdown
+```
+Build: `hl7core._store` is compiled only with the CMake option `HL7CORE_BUILD_STORE` (on in the `dev` preset; each engine only
+where its library is found: `libsqlite3-dev`, and the DuckDB C library that `tools/migrate_setup.sh --store` puts in `~/.local`).
+The default wheel leaves it out (the `store` extra is a marker only): a wheel built with `-C cmake.define.HL7CORE_BUILD_STORE=ON`
+includes it, and its DuckDB engine then needs `libduckdb` on the loader path (no bundled DuckDB yet). C callers use the same
+adapters through `hl7store/hl7store_c.h` (`hl7store_open_duckdb` / `hl7store_open_sqlite` fill an `hl7c_adt_store` table).
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID
 segment, empty or `""` PID-3, unresolved recipe, OBX codes without an mrn) is not stored and is counted

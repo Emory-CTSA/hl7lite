@@ -33,6 +33,23 @@ class MessageError(Error):
         super().__init__(f"message rejected: {name}" + (f" (control_id {control_id})" if control_id else ""))
 
 
+# frugal: REQ-084
+class StoreError(Error):
+    """The ADT store failed (Session.add / add_list / adt_checkpoint / adt_load with a store attached, or opening a store;
+    docs/HL7CORE_PY.md 3.7). `.code`: the store call's code (8 a database error, 3 out of memory, 1 a call the store refused),
+    -1 for a checkpoint the library rejected (another format_version, hash rule or visit_id_sources: the ADT state unchanged; an
+    inconsistent one: the state cleared), None when not known (add_list). `.committed` (add, add_list): False when a reader's group
+    lookup failed before the message (it was rolled back: add it again), True when the merge send or a checkpoint_every save
+    failed after the commit (its rows are stored: go on with the next message; a due checkpoint is tried again at the next
+    commit), None otherwise. `.index` (add_list): the failed message's index (earlier messages stay added). `.detail`: the
+    store's own message (e.g. "put_merge: no such table: adt_group_name")."""
+
+    def __init__(self, message: str, code: int | None = None, committed: bool | None = None, index: int | None = None,
+                 detail: str = ""):
+        self.code, self.committed, self.index, self.detail = code, committed, index, detail
+        super().__init__(message)
+
+
 
 class KindInfo(NamedTuple):
     """A message kind of the site (`kinds.<name>`): the record it fills and its family."""

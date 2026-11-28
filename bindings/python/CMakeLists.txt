@@ -41,6 +41,15 @@ if(HL7CORE_BUILD_BENCH)
     hl7core_nb_module(_bench src/bench.cpp)
     target_link_libraries(_bench PRIVATE hl7core_bench_c hl7core_split)   # ISS-409: HL7IO_SPLIT_* for scan_buffer
 endif()
+# frugal: REQ-084  hl7core._store (hl7core.store.DuckDBStore, SQLiteStore) over the hl7store C face: built and staged only when hl7store
+# is (HL7CORE_BUILD_STORE and at least one engine found, tools/store/CMakeLists.txt). The default wheel leaves it out (the option is
+# OFF there); a wheel built with -C cmake.define.HL7CORE_BUILD_STORE=ON installs it, and its DuckDB engine then needs libduckdb on the
+# loader path (no bundling yet; docs/HL7CORE_PY.md 3.7).
+if(TARGET hl7store)
+    hl7core_nb_module(_store src/store.cpp)
+    target_link_libraries(_store PRIVATE hl7store)
+    install(TARGETS _store DESTINATION hl7core)
+endif()
 
 # Stage an importable package <build>/python/hl7core: symlinks to the package sources (edits are live) plus the built
 # extensions, so pytest (root conftest.py, env HL7CORE_PY_BUILD) tests exactly what `cmake --build` just produced.
@@ -74,6 +83,9 @@ endif()
 if(HL7CORE_BUILD_TESTS)
     list(APPEND _stage_targets _testing)
 endif()
+if(TARGET _store)
+    list(APPEND _stage_targets _store)
+endif()
 foreach(_t IN LISTS _stage_targets)
     set_target_properties(${_t} PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HL7CORE_PY_STAGE})
 endforeach()
@@ -84,10 +96,10 @@ if(HL7CORE_PY_STABLE_ABI AND Python_VERSION VERSION_GREATER_EQUAL 3.12)
 else()
     set(_keep_suffix ".${Python_SOABI}${CMAKE_SHARED_MODULE_SUFFIX}")
 endif()
-foreach(_t IN ITEMS _core _bench _testing)
+foreach(_t IN ITEMS _core _bench _testing _store)
     file(GLOB _old ${HL7CORE_PY_STAGE}/${_t}.*${CMAKE_SHARED_MODULE_SUFFIX})
     foreach(_f IN LISTS _old)
-        if(NOT _f STREQUAL "${HL7CORE_PY_STAGE}/${_t}${_keep_suffix}")
+        if(NOT _f STREQUAL "${HL7CORE_PY_STAGE}/${_t}${_keep_suffix}" OR NOT TARGET ${_t})   # frugal: REQ-084  or no longer built
             file(REMOVE ${_f})
         endif()
     endforeach()

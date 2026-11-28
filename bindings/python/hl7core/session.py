@@ -19,7 +19,7 @@ from typing import Iterable, NamedTuple
 import numpy as np
 
 from . import _core
-from .site import (Error, KindInfo, MessageError, Site, SiteError, load_site)  # noqa: F401  (re-exported)
+from .site import (Error, KindInfo, MessageError, Site, SiteError, StoreError, load_site)  # noqa: F401  (re-exported)
 from .records import INT64_MIN, Records, T, TYPE_NAMES  # noqa: F401  (re-exported)
 
 _TAKE_NAMES = tuple(_core.take_names())  # adt_event, visit_to_bed, message_unrouted, message_error
@@ -70,6 +70,16 @@ class Outcomes(NamedTuple):
 
     def outcome(self, i: int) -> Outcome:
         return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i], tuple(int(x) for x in self.warnings[i]))
+
+
+# frugal: REQ-084
+class AdtPosition(NamedTuple):
+    """Session.adt_position: the last message the session committed (after adt_load: the checkpoint's). Re-feed the messages
+    after it. committed False: none yet (the other fields are then None / "")."""
+    committed: bool
+    source_offset: int | None   # the source_offset given to add / add_list
+    control_id: str             # MSH-10
+    msh_time_ns: int | None     # MSH-7 (None: not parsed)
 
 
 class Report(dict):
@@ -146,6 +156,7 @@ class Session:
             raise Error(str(e)) from None
         self._records = site._records()
         self._names = self._infos = None
+        self._store = None  # frugal: REQ-084  the attached ADT store (_core keeps its own reference too)
 
     @property
     def bed_kinds(self) -> list[str]:
@@ -194,6 +205,48 @@ class Session:
         """A new ADT state: the visit-to-bed map and the merge aliases are cleared, so each patient's next observation is a
         visit_to_bed start row. take(), reset_stream() and reset_report() keep the state (one Session per ordered stream)."""
         self._s.reset_adt_state()
+
+    # frugal: REQ-084
+    def attach_adt_store(self, store, feed: str | None = None, writer: bool = False, checkpoint_every: int | None = None):
+        """Keep this session's ADT state in `store` (hl7core.store.DuckDBStore / SQLiteStore) under the name `feed` (one
+        checkpoint per feed). writer=True: this is the store's one merge-group writer (it sends each merge after the commit);
+        else a reader (an ID it does not know is looked up in the store first). checkpoint_every: a checkpoint after every that
+        many committed messages (None: only adt_checkpoint()). store None detaches (the other arguments are ignored). A new attach
+        replaces the previous store. The session holds a reference to the store while it is attached. Between messages."""
+        if store is None:
+            self._s.attach_adt_store(None, "", False, 0)
+            self._store = None
+            return
+        if not isinstance(feed, str):
+            raise TypeError("attach_adt_store: feed must be a str")
+        if checkpoint_every is not None and (type(checkpoint_every) is not int or checkpoint_every < 1):
+            raise ValueError("attach_adt_store: checkpoint_every must be a positive integer or None")
+        self._s.attach_adt_store(store, feed, bool(writer), checkpoint_every or 0)
+        self._store = store
+
+    # frugal: REQ-084
+    def adt_checkpoint(self):
+        """Save the ADT state and the position of the last committed message to the store now (the feed's checkpoint is
+        replaced; a failed save leaves the previous one and the session unchanged: StoreError)."""
+        self._need_store("adt_checkpoint")
+        self._s.adt_checkpoint()
+
+    # frugal: REQ-084
+    def adt_load(self) -> bool:
+        """Replace the ADT state with the feed's checkpoint; False (state unchanged) when the store has none. Then re-feed the
+        messages after adt_position. StoreError when the store fails or the checkpoint is rejected (code -1)."""
+        self._need_store("adt_load")
+        return self._s.adt_load()
+
+    # frugal: REQ-084
+    @property
+    def adt_position(self) -> AdtPosition:
+        """The last committed message (AdtPosition). Copies the ADT state once: a call for restarts, not per message."""
+        return AdtPosition(*self._s.adt_position())
+
+    def _need_store(self, what: str):
+        if self._store is None:
+            raise Error(f"{what}: no ADT store attached (Session.attach_adt_store)")
 
     # frugal: ISS-145
     # frugal: ISS-146

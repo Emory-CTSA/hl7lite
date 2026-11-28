@@ -11,6 +11,10 @@ dependencies = ["numpy"]
 
 [project.optional-dependencies]
 test = ["pytest"]
+# REQ-084: hl7core.store (the ADT store adapters, extension hl7core._store) needs no Python package; it is compiled in only when the
+# build has HL7CORE_BUILD_STORE=ON (`-C cmake.define.HL7CORE_BUILD_STORE=ON`, with libsqlite3-dev and/or the DuckDB C library of
+# `tools/migrate_setup.sh --store`). The default wheel does not include it yet (no bundled DuckDB): docs/HL7CORE_PY.md 3.7.
+store = []
 
 [tool.scikit-build]
 cmake.source-dir = "../.."

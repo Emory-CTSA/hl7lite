@@ -2,7 +2,7 @@
 // moves, discharges, A13 cancels, A40/A42 merges, placeholder visits) gives the snapshots. Per engine: save/load round trip and a
 // restore that continues with the uninterrupted rows; a failed save leaves the previous checkpoint; put_merge / find_group with
 // re-pointing. DuckDB: a writer and a reader session on two threads sharing one store. SQLite: a writer process (fork) and a
-// reader process on one file.
+// reader process on one file. The C face (hl7store/hl7store_c.h): its table attached to C ABI sessions.
 // frugal: verifies REQ-084
 #include <catch2/catch_test_macros.hpp>
 
@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -26,6 +27,7 @@
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/testing/source_root.hpp"
 #include "hl7store/adt_store.hpp"
+#include "hl7store/hl7store_c.h"
 
 using namespace hl7core;
 using std::string;
@@ -437,3 +439,221 @@ TEST_CASE("adt store: sqlite writer and reader in two processes on one file", "[
   CHECK(snap_text(rck) == snap_text(ex));
 }
 #endif
+
+namespace {
+
+// every buffer of every column (children too) of a C batch, as bytes: equal for equal rows
+string c_batch_bytes(const hl7c_batch* b) {
+  string r = std::to_string(hl7c_batch_row_count(b)) + "|";
+  const auto add = [&](const hl7c_span& sp) {
+    const auto n = static_cast<std::size_t>(sp.ptr ? sp.len * (sp.elem_size > 0 ? sp.elem_size : 1) : 0);
+    r += std::to_string(n) + ":";
+    if (n) r.append(static_cast<const char*>(sp.ptr), n);
+  };
+  for (int32_t c = 0; c < hl7c_batch_column_count(b); ++c) {
+    hl7c_column_desc d{};
+    REQUIRE(hl7c_column_info(b, c, -1, &d).code == HL7C_OK);
+    hl7c_span sp{};
+    if (d.nullable && hl7c_column_validity(b, c, &sp).code == HL7C_OK) add(sp);
+    for (int32_t ch = -1; ch < d.child_count; ++ch) {
+      if (hl7c_column_data(b, c, ch, &sp).code == HL7C_OK) add(sp);
+      if (hl7c_column_offsets(b, c, ch, &sp).code == HL7C_OK) add(sp);
+    }
+  }
+  return r;
+}
+
+// take() of a C session, every batch as c_batch_bytes
+string c_take(hl7c_session* s) {
+  std::vector<hl7c_batch*> out(static_cast<std::size_t>(hl7c_session_bed_count(s) + HL7C_SESSION_TAKE_FIXED));
+  REQUIRE(hl7c_session_take(s, out.data(), static_cast<int32_t>(out.size())).code == HL7C_OK);
+  string r;
+  for (hl7c_batch* b : out) {
+    r += c_batch_bytes(b) + "\n";
+    hl7c_batch_free(b);
+  }
+  return r;
+}
+
+struct CEngine {
+  const char* name;
+  hl7c_status (*open)(const string& path, hl7c_adt_store* t, hl7store_handle** h);
+};
+std::vector<CEngine> c_engines() {
+  std::vector<CEngine> e;
+  if (hl7store_has_duckdb())
+    e.push_back({"duckdb", [](const string& p, hl7c_adt_store* t, hl7store_handle** h) {
+                   return hl7store_open_duckdb(p.data(), static_cast<int64_t>(p.size()), t, h);
+                 }});
+  if (hl7store_has_sqlite())
+    e.push_back({"sqlite", [](const string& p, hl7c_adt_store* t, hl7store_handle** h) {
+                   return hl7store_open_sqlite(p.c_str(), -1, 0, t, h);
+                 }});
+  return e;
+}
+
+// records what a table's load / find_group pushes (groups as "kind surviving aliases...", placements as "visit patient")
+struct RecSink {
+  int metas = 0;
+  int32_t fail = HL7C_OK;
+  std::vector<string> groups, placements;
+  static RecSink& of(void* lib) { return *static_cast<RecSink*>(lib); }
+  static string text(const hl7c_text& t) { return string(t.ptr ? t.ptr : "", static_cast<std::size_t>(t.len)); }
+  hl7c_adt_sink table() {
+    hl7c_adt_sink s{};
+    s.lib = this;
+    s.meta = [](void* lib, const hl7c_adt_meta*) -> int32_t {
+      RecSink& r = of(lib);
+      if (r.fail != HL7C_OK) return r.fail;
+      ++r.metas;
+      return HL7C_OK;
+    };
+    s.group = [](void* lib, const hl7c_adt_group* g) -> int32_t {
+      string r = std::to_string(g->kind) + " " + text(g->surviving);
+      for (int64_t i = 0; i < g->alias_count; ++i) r += " " + text(g->aliases[i]);
+      of(lib).groups.push_back(r);
+      return of(lib).fail;
+    };
+    s.placement = [](void* lib, const hl7c_adt_placement* p) -> int32_t {
+      of(lib).placements.push_back(text(p->visit) + " " + text(p->patient));
+      return of(lib).fail;
+    };
+    s.closed = [](void* lib, const hl7c_adt_closed*) -> int32_t { return of(lib).fail; };
+    s.top = [](void* lib, const hl7c_adt_top*) -> int32_t { return of(lib).fail; };
+    return s;
+  }
+};
+
+string last_error() {
+  int64_t n = -1;
+  const char* p = hl7store_last_error(&n);
+  REQUIRE(n == static_cast<int64_t>(std::strlen(p)));
+  return string(p, static_cast<std::size_t>(n));
+}
+
+}  // namespace
+
+// frugal: verifies REQ-084  the C face (hl7store/hl7store_c.h): a table from hl7store_open_* attached to C ABI sessions. A session
+// checkpointed at message k and a new session that loads it and is fed the rest take the same batches (every buffer); the position is
+// the checkpoint's; a reader session resolves an alias the writer merged; a callback that breaks the protocol, and a file the engine
+// refuses, report a code and the message
+TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[store][req084]") {
+  std::ifstream f(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json", std::ios::binary);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  const string js = ss.str();
+  hl7c_site* site = nullptr;
+  hl7c_site_error se{};
+  REQUIRE(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &site, &se).code == HL7C_OK);
+  const std::vector<string> msgs = stream();
+  const std::size_t k = 180;
+  REQUIRE(!c_engines().empty());
+  for (const CEngine& e : c_engines()) {
+    INFO(e.name);
+    hl7c_adt_store t{};
+    hl7store_handle* h = nullptr;
+    REQUIRE(e.open(test_path(string("c_face.") + e.name), &t, &h).code == HL7C_OK);
+    CHECK(last_error().empty());
+    REQUIRE(h != nullptr);
+    CHECK(t.ctx == h);
+    CHECK(t.size == sizeof(hl7c_adt_store));
+    hl7c_outcome o{};
+    const auto add = [&](hl7c_session* s, std::size_t i) {
+      REQUIRE(hl7c_session_add(s, msgs[i].data(), static_cast<int64_t>(msgs[i].size()), static_cast<int64_t>(i) * 100, &o).code == HL7C_OK);
+      REQUIRE(o.error == HL7C_SESSION_OK);
+    };
+    hl7c_session* a = nullptr;
+    hl7c_session* b = nullptr;
+    REQUIRE(hl7c_session_create(site, nullptr, 0, 0, &a).code == HL7C_OK);
+    REQUIRE(hl7c_session_create(site, nullptr, 0, 0, &b).code == HL7C_OK);
+    REQUIRE(hl7c_session_attach_adt_store(a, &t, "feed-a", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+    for (std::size_t i = 0; i < k; ++i) add(a, i);
+    REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);
+    (void)c_take(a);
+    for (std::size_t i = k; i < msgs.size(); ++i) add(a, i);
+    const string rest_a = c_take(a);
+    REQUIRE(hl7c_session_attach_adt_store(b, &t, "feed-a", 6, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+    int32_t loaded = 0;
+    REQUIRE(hl7c_session_adt_load(b, &loaded).code == HL7C_OK);
+    REQUIRE(loaded == 1);
+    hl7c_adt_position pos{};
+    REQUIRE(hl7c_session_adt_position(b, &pos).code == HL7C_OK);
+    CHECK(pos.committed == 1);
+    CHECK(pos.source_offset == static_cast<int64_t>((k - 1) * 100));
+    CHECK(pos.has_msh_time == 1);
+    CHECK(pos.control_id.len > 0);
+    for (std::size_t i = k; i < msgs.size(); ++i) add(b, i);
+    CHECK(c_take(b) == rest_a);
+    // a reader session: an alias the writer merged (A40 of P0 into X0) resolves to the survivor
+    hl7c_session* r = nullptr;
+    REQUIRE(hl7c_session_create(site, nullptr, 0, 0, &r).code == HL7C_OK);
+    REQUIRE(hl7c_session_attach_adt_store(r, &t, "feed-r", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+    const string q = adt("A01", "X0", "EUH-6TN-T600", "QV0", 5000);
+    REQUIRE(hl7c_session_add(r, q.data(), static_cast<int64_t>(q.size()), 0, &o).code == HL7C_OK);
+    REQUIRE(hl7c_session_adt_save(r).code == HL7C_OK);
+    hl7store_handle* h2 = nullptr;
+    hl7c_adt_store t2{};
+    REQUIRE(e.open(test_path(string("c_face.") + e.name) + "x", &t2, &h2).code == HL7C_OK);   // a second file: no checkpoint
+    REQUIRE(hl7c_session_attach_adt_store(r, &t2, "feed-r", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+    REQUIRE(hl7c_session_adt_load(r, &loaded).code == HL7C_OK);
+    CHECK(loaded == 0);
+    REQUIRE(hl7c_session_attach_adt_store(r, &t, "feed-r", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+    REQUIRE(hl7c_session_adt_load(r, &loaded).code == HL7C_OK);
+    REQUIRE(loaded == 1);
+    // the table's load, through a sink of our own: the reader's checkpoint holds the writer's group {P0: X0} and its placement
+    RecSink rec;
+    const hl7c_adt_sink sink = rec.table();
+    int32_t found = 0;
+    REQUIRE(t.load(t.ctx, "feed-r", 6, &sink, &found) == HL7C_OK);
+    REQUIRE(found == 1);
+    CHECK(rec.metas == 1);
+    CHECK(rec.groups == std::vector<string>{"1 P0 X0"});
+    CHECK(rec.placements == std::vector<string>{"QV0 P0"});
+    found = -1;
+    REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "X0", 2, &sink, &found) == HL7C_OK);
+    CHECK(found == 1);
+    CHECK(rec.groups.back() == "1 P0 X0");
+    REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "nobody", 6, &sink, &found) == HL7C_OK);
+    CHECK(found == 0);
+    CHECK(t.find_group(t.ctx, 9, "X0", 2, &sink, &found) == HL7C_E_ARG);
+    CHECK(last_error() == "find_group: bad argument");
+    rec.fail = HL7C_E_NOMEM;   // a sink that refuses: the load stops with its code
+    CHECK(t.load(t.ctx, "feed-r", 6, &sink, &found) == HL7C_E_NOMEM);
+    CHECK(last_error() == "load: the library rejected a record");
+    hl7c_session_attach_adt_store(r, nullptr, nullptr, 0, 0, 0);
+    // protocol error: put_group with no save_begin on this thread
+    hl7c_adt_group bad{};
+    bad.kind = HL7C_ADT_PATIENT;
+    CHECK(t.put_group(t.ctx, &bad) == HL7C_E_ARG);
+    CHECK(last_error() == "put_group: no save_begin on this thread");
+    CHECK(string(hl7store_last_callback()) == "put_group");
+    CHECK(t.save_end(t.ctx, 0) == HL7C_E_ARG);
+    REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);   // a successful call clears the message
+    CHECK(last_error().empty());
+    CHECK(string(hl7store_last_callback()).empty());
+    hl7c_session_free(r);
+    hl7c_session_free(b);
+    hl7c_session_free(a);
+    hl7store_close(h2);
+    hl7store_close(h);
+  }
+  // a path the engine cannot open (a directory): HL7C_E_STORE, -1 and the engine's message
+  for (const CEngine& e : c_engines()) {
+    INFO(e.name);
+    hl7c_adt_store t{};
+    hl7store_handle* h = reinterpret_cast<hl7store_handle*>(&t);
+    const hl7c_status st = e.open(HL7STORE_TEST_DIR, &t, &h);
+    CHECK(st.code == HL7C_E_STORE);
+    CHECK(st.position == -1);
+    CHECK(h == nullptr);
+    CHECK(t.save_begin == nullptr);
+    CHECK(last_error().rfind(string("open_") + e.name + ": ", 0) == 0);
+  }
+  hl7c_adt_store t{};
+  hl7store_handle* h = nullptr;
+  CHECK(hl7store_open_sqlite(nullptr, 0, 0, &t, &h).position == 0);
+  CHECK(hl7store_open_duckdb("x", 1, nullptr, &h).position == 3);
+  CHECK(hl7store_open_duckdb("x", 1, &t, nullptr).position == 4);
+  hl7store_close(nullptr);
+  hl7c_site_free(site);
+}
