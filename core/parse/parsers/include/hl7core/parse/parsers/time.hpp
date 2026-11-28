@@ -129,6 +129,9 @@ class TimeParser {
   // frugal: ISS-160  fold_at() on floor UTC seconds u_s, plus the UTC-seconds interval [lo, hi) holding u_s on which the
   // answer (and f) is the same: TimeResolver's O(1) window cache.
   bool fold_span(std::int64_t u_s, Fold& f, std::int64_t& lo, std::int64_t& hi) const;
+  // frugal: ISS-556  the zone's UTC offset in seconds at UTC second u_s (the spans parse() reads; a fixed offset; 0 for UTC or an
+  // unknown zone)
+  int utc_offset_seconds(std::int64_t u_s) const;
 
  private:
   bool parse_fixed(std::string_view s, TimeValue& out) const;  // frugal: ISS-160  common shapes; false: use parse_impl

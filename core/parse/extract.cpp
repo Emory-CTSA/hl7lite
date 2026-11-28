@@ -198,6 +198,8 @@ void resolve_text_items(ParsePlanExtractor::StoreBinding& sb, const RecordBatch&
 // frugal: ISS-310
 ParsePlanExtractor::StoreStatus ParsePlanExtractor::store_record(std::string_view text, Message& m, RecordBatch& b, StoreBinding& sb, std::uint32_t row_tag,
                                                        BatchReport& rep, StoreCounts& counts, const RowMeta& meta) {
+  // frugal: ISS-555  (ISS-416) another batch than the previous call's: the items are re-resolved for it, so a new binding version
+  if (sb.version != 0 && sb.batch_id != sb.last_batch_id) ++sb.version, sb.last_batch_id = sb.batch_id;
   // frugal: ISS-416  same binding object, version and batch as the last successful call: nothing to check (a text above INT32_MAX takes the
   // full check: its length range depends on the message)
   const bool keyed = sb.version != 0 && sb.batch_id != 0;

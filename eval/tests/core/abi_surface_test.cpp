@@ -173,6 +173,12 @@ Surface header_surface(const std::string& hdr_path, const std::string& schema_pa
       for (std::string decl; std::getline(fs, decl, ';');) {
         decl = trim(decl);
         if (decl.empty()) continue;
+        // frugal: REQ-084  a function-pointer field "int32_t (*load)(void* ctx, ...)": name load, type "int32_t (*)(void*, ...)"
+        if (size_t fp = decl.find("(*"); fp != std::string::npos) {
+          size_t close = decl.find(')', fp);
+          s["field " + sname + "." + trim(decl.substr(fp + 2, close - fp - 2))] = normalize_param(decl);
+          continue;
+        }
         std::vector<std::string> parts;
         std::istringstream ds(decl);
         for (std::string p; std::getline(ds, p, ',');) parts.push_back(p);
@@ -235,6 +241,37 @@ std::vector<Probe> probes() {
       {"hl7c_validate_issue", sizeof(hl7c_validate_issue), alignof(hl7c_validate_issue),   // ABI 8 (REQ-076)
        {F(hl7c_validate_issue, segment), F(hl7c_validate_issue, offset), F(hl7c_validate_issue, field), F(hl7c_validate_issue, code),
         F(hl7c_validate_issue, reserved)}},
+      // ABI 10: the ADT store (REQ-084)
+      {"hl7c_text", sizeof(hl7c_text), alignof(hl7c_text), {F(hl7c_text, ptr), F(hl7c_text, len)}},
+      {"hl7c_adt_position", sizeof(hl7c_adt_position), alignof(hl7c_adt_position),
+       {F(hl7c_adt_position, committed), F(hl7c_adt_position, has_msh_time), F(hl7c_adt_position, source_offset),
+        F(hl7c_adt_position, msh_time_ns), F(hl7c_adt_position, control_id)}},
+      {"hl7c_adt_meta", sizeof(hl7c_adt_meta), alignof(hl7c_adt_meta),
+       {F(hl7c_adt_meta, format_version), F(hl7c_adt_meta, visit_id_source_count), F(hl7c_adt_meta, hash_rule),
+        F(hl7c_adt_meta, visit_id_sources), F(hl7c_adt_meta, position)}},
+      {"hl7c_adt_group", sizeof(hl7c_adt_group), alignof(hl7c_adt_group),
+       {F(hl7c_adt_group, kind), F(hl7c_adt_group, reserved), F(hl7c_adt_group, surviving), F(hl7c_adt_group, aliases),
+        F(hl7c_adt_group, alias_count)}},
+      {"hl7c_adt_bed", sizeof(hl7c_adt_bed), alignof(hl7c_adt_bed),
+       {F(hl7c_adt_bed, hospital), F(hl7c_adt_bed, unit), F(hl7c_adt_bed, id), F(hl7c_adt_bed, raw)}},
+      {"hl7c_adt_placement", sizeof(hl7c_adt_placement), alignof(hl7c_adt_placement),
+       {F(hl7c_adt_placement, visit), F(hl7c_adt_placement, patient), F(hl7c_adt_placement, account), F(hl7c_adt_placement, bed),
+        F(hl7c_adt_placement, time_ns), F(hl7c_adt_placement, has_time), F(hl7c_adt_placement, source),
+        F(hl7c_adt_placement, placeholder), F(hl7c_adt_placement, indexed)}},
+      {"hl7c_adt_closed", sizeof(hl7c_adt_closed), alignof(hl7c_adt_closed),
+       {F(hl7c_adt_closed, visit), F(hl7c_adt_closed, patient), F(hl7c_adt_closed, account), F(hl7c_adt_closed, bed),
+        F(hl7c_adt_closed, start_time_ns), F(hl7c_adt_closed, end_time_ns), F(hl7c_adt_closed, has_start_time),
+        F(hl7c_adt_closed, source), F(hl7c_adt_closed, placeholder), F(hl7c_adt_closed, reserved)}},
+      {"hl7c_adt_top", sizeof(hl7c_adt_top), alignof(hl7c_adt_top),
+       {F(hl7c_adt_top, source), F(hl7c_adt_top, has_t1), F(hl7c_adt_top, has_t2), F(hl7c_adt_top, reserved), F(hl7c_adt_top, t1),
+        F(hl7c_adt_top, t2)}},
+      {"hl7c_adt_sink", sizeof(hl7c_adt_sink), alignof(hl7c_adt_sink),
+       {F(hl7c_adt_sink, lib), F(hl7c_adt_sink, meta), F(hl7c_adt_sink, group), F(hl7c_adt_sink, placement), F(hl7c_adt_sink, closed),
+        F(hl7c_adt_sink, top)}},
+      {"hl7c_adt_store", sizeof(hl7c_adt_store), alignof(hl7c_adt_store),
+       {F(hl7c_adt_store, size), F(hl7c_adt_store, reserved), F(hl7c_adt_store, ctx), F(hl7c_adt_store, save_begin),
+        F(hl7c_adt_store, put_group), F(hl7c_adt_store, put_placement), F(hl7c_adt_store, put_closed), F(hl7c_adt_store, put_top),
+        F(hl7c_adt_store, save_end), F(hl7c_adt_store, load), F(hl7c_adt_store, find_group), F(hl7c_adt_store, put_merge)}},
   };
 }
 

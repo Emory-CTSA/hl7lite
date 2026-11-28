@@ -23,6 +23,7 @@
 #include "hl7core/parse/sites/recipe.hpp"
 #include "hl7core/parse/parsers/report.hpp"
 #include "hl7core/parse/parsers/time.hpp"
+#include "hl7core/parse/parsers/time_format.hpp"
 #include "time_ref.hpp"
 
 using namespace hl7core;
@@ -2029,4 +2030,61 @@ TEST_CASE("time: fold debug line prints a segment name only when it is exactly [
     REQUIRE(lines.size() == 1);
     CHECK(lines[0] == string("hl7core: fold_unresolved message 1 ") + c.shown + "[1]-14 (rule 6)");
   }
+}
+
+// ---- ISS-556: TimeFormatter (epoch ns -> iso / hl7 text with the zone rules parsing uses)
+namespace {
+string fmt(const TimeFormatter& f, std::int64_t ns, TimeStyle st = TimeStyle::iso) {
+  char b[TimeFormatter::kTextMax];
+  return string(b, f.format(ns, st, b));
+}
+TzSpec named(const char* z) {
+  TzSpec t;
+  t.zone = z;
+  return t;
+}
+TzSpec fixed(int minutes) {
+  TzSpec t;
+  t.fixed = true;
+  t.fixed_offset_minutes = minutes;
+  return t;
+}
+constexpr std::int64_t kS = 1'000'000'000;
+}  // namespace
+
+// frugal: verifies ISS-556
+TEST_CASE("time format: iso and hl7 in a named zone, a fixed offset and UTC; fraction trimmed; null") {
+  const TzSpec ny = named("America/New_York"), fx = fixed(-330), f0 = fixed(0), utcz = named("UTC");
+  const TimeFormatter n(&ny), x(&fx), z0(&f0), u(nullptr), nu(&utcz);
+  const std::int64_t t = 946746000 * kS;   // 2000-01-01T17:00:00Z
+  CHECK(fmt(n, t) == "2000-01-01T12:00:00-05:00");
+  CHECK(fmt(n, t, TimeStyle::hl7) == "20000101120000-0500");
+  CHECK(fmt(u, t) == "2000-01-01T17:00:00Z");
+  CHECK(fmt(u, t, TimeStyle::hl7) == "20000101170000+0000");
+  CHECK(fmt(x, t) == "2000-01-01T11:30:00-05:30");
+  CHECK(fmt(x, t, TimeStyle::hl7) == "20000101113000-0530");
+  CHECK(fmt(z0, t) == "2000-01-01T17:00:00Z");          // a fixed offset of 0 is UTC (Z)
+  CHECK(fmt(nu, t) == "2000-01-01T17:00:00+00:00");     // the named zone "UTC" prints its offset
+  CHECK(fmt(n, t + 123456789) == "2000-01-01T12:00:00.123456789-05:00");
+  CHECK(fmt(n, t + 120000000, TimeStyle::hl7) == "20000101120000.12-0500");
+  CHECK(fmt(u, -1) == "1969-12-31T23:59:59.999999999Z");
+  CHECK(fmt(u, 0) == "1970-01-01T00:00:00Z");
+  char b[TimeFormatter::kTextMax];
+  CHECK(n.format(INT64_MIN, TimeStyle::iso, b) == 0);   // null: no text
+  CHECK(n.format(INT64_MAX, TimeStyle::iso, b) <= TimeFormatter::kTextMax);
+}
+
+// frugal: verifies ISS-556
+TEST_CASE("time format: DST transitions and LMT follow the zone's spans") {
+  const TzSpec ny = named("America/New_York");
+  const TimeFormatter n(&ny);
+  CHECK(fmt(n, 1710053999 * kS) == "2024-03-10T01:59:59-05:00");   // spring forward at 07:00Z
+  CHECK(fmt(n, 1710054000 * kS) == "2024-03-10T03:00:00-04:00");
+  CHECK(fmt(n, 1730613599 * kS, TimeStyle::hl7) == "20241103015959-0400");   // fall back at 06:00Z: 01:xx twice
+  CHECK(fmt(n, 1730613600 * kS, TimeStyle::hl7) == "20241103010000-0500");
+  CHECK(n.offset_seconds(1710054000) == -4 * 3600);
+  CHECK(fmt(n, -5364662400 * kS) == "1799-12-31T19:03:58-04:57");   // LMT -4:56:02: shifted by it, printed as floor minutes
+  const TimeParser tp(ny);
+  for (std::int64_t s : {std::int64_t{1710053999}, std::int64_t{1730613600}, std::int64_t{946746000}})
+    CHECK(tp.utc_offset_seconds(s) == n.offset_seconds(s));
 }

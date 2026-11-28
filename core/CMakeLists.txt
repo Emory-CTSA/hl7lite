@@ -11,6 +11,7 @@ add_library(hl7core parse/parsers/message.cpp parse/parsers/time.cpp
             parse/dispatch/plan_routing.cpp parse/dispatch/field_rules.cpp parse/dispatch/sha256.cpp parse/validate.cpp
             parse/extract.cpp parse/extract_put.cpp parse/extract_decode.cpp parse/extract_prepare.cpp
             parse/extract_site.cpp parse/adt_state.cpp parse/extract_named.cpp parse/session.cpp parse/session_cold.cpp
+            parse/plan_extractor_holder.cpp parse/parsers/time_format.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
             parse/sites/json.cpp parse/sites/site.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp
             parse/sites/matcher.cpp)

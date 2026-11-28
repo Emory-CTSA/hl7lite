@@ -49,7 +49,7 @@ extern "C" {
 #define HL7C_DEPRECATED(msg)
 #endif
 
-#define HL7C_ABI_VERSION 9   /* frugal: ISS-208, ISS-369, ISS-506 */
+#define HL7C_ABI_VERSION 10   /* frugal: ISS-208, ISS-369, ISS-506, REQ-084 */
 /* 2: plan extractor (hl7c_extractor_*), hl7c_batch_create_columns; 3: item kinds, dictionary options;
    4: legacy rows (hl7c_rows_*, hl7c_extract_message); 5: bed-centric sessions (hl7c_profile_*, hl7c_session_*,
    hl7c_split_buffer; ISS-132); 6: legacy rows and the five legacy records removed, records renamed (hl7c_record),
@@ -60,7 +60,9 @@ extern "C" {
    hl7c_message_* (REQ-077, ISS-432); hl7c_validate_* (REQ-076, DES-058); coding_* site error names removed (ISS-403);
    9: record patient_to_bed -> visit_to_bed (record_version 4: start_time_ns, prior_visit_id, change 4),
    HL7C_SESSION_NO_PATIENT_TO_BED -> HL7C_SESSION_NO_VISIT_TO_BED, hl7c_outcome.patient_to_bed -> visit_to_bed, counters
-   patient_to_bed.* -> visit_to_bed.* (ISS-506); every record's visit_id follows options.visit_id_sources (ISS-507)
+   patient_to_bed.* -> visit_to_bed.* (ISS-506); every record's visit_id follows options.visit_id_sources (ISS-507);
+   10: the ADT store (hl7c_adt_store, hl7c_session_attach_adt_store, _adt_save, _adt_load, _adt_position and the site-extractor
+   forms), HL7C_E_STORE (REQ-084, DES-059); hl7c_format_time (ISS-556)
    (docs/ABI_CHANGES.md) */
 
 typedef enum hl7c_result {
@@ -71,7 +73,9 @@ typedef enum hl7c_result {
   HL7C_E_INTERNAL = 4,
   HL7C_E_SITE = 5,     /* site JSON rejected; position = -1 */
   HL7C_E_PARSE = 6,    /* message rejected by parse(); position = byte offset */
-  HL7C_E_BINDING = 7   /* extractor bindings do not cover the batch columns; position = the column */
+  HL7C_E_BINDING = 7,  /* extractor bindings do not cover the batch columns; position = the column */
+  HL7C_E_STORE = 8     /* ABI 10: the attached ADT store failed (hl7c_adt_store); position = the code its callback returned, or -1
+                          (its checkpoint was rejected); see "ADT store" below */
 } hl7c_result;
 
 typedef struct hl7c_status {
@@ -368,6 +372,172 @@ HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extr
  * each patient is a visit_to_bed start row. reset_stream keeps the state. HL7C_E_ARG: NULL e or no site. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_adt_state(hl7c_parse_plan_extractor* e);
 
+/* ---- ADT store (ABI 10; frugal: REQ-084, DES-059; hl7core/parse/adt_snapshot.hpp, plan .frugal/plans/concurrent-humming-giraffe.md) ----
+ * A session's ADT state (merge groups, open placements, the stays closed in the last 24 h, the stale-rule times) and the position
+ * of its last committed message can be kept in a store the caller implements, so a restarted process continues the stream: one
+ * checkpoint per feed, and merge groups shared by the feeds of a store (one writer sends them; readers look a new ID up).
+ * The store is a table of callbacks (hl7c_adt_store) any language can fill in. Conventions for every callback:
+ *   - texts are bytes as pointer plus length (hl7c_text, or a pointer and an int64_t length), not NUL-terminated; ptr may be NULL
+ *     when len is 0. A pointer handed to a callback is valid only during that call: copy what you keep.
+ *   - it returns HL7C_OK (0) or a nonzero code of the store's choosing (an hl7c_result is advised). The library call that reached
+ *     the store then returns HL7C_E_STORE with position = that code.
+ *   - it is called synchronously, on the thread that called into the library; a store shared by sessions on several threads makes
+ *     itself thread safe. It must not unwind through the library (no C++ exception, no longjmp).
+ * Records (the fields of hl7core::AdtSnapshot; an optional time has a has_* flag; *_time_ns: int64 UTC epoch ns): */
+typedef struct hl7c_text {
+  const char* ptr;
+  int64_t len;
+} hl7c_text;
+
+#define HL7C_ADT_PATIENT 1   /* group kinds (AdtSnapshot::Kind) */
+#define HL7C_ADT_VISIT 2
+#define HL7C_ADT_ACCOUNT 3
+#define HL7C_ADT_WRITER 0    /* roles (AdtStoreRole): the one session per store that sends merge groups (put_merge) */
+#define HL7C_ADT_READER 1    /* a session that looks an ID it does not know up (find_group) */
+
+typedef struct hl7c_adt_position {   /* the last message the session committed */
+  int32_t committed;      /* 0: none since the session started (or was loaded with none); the other fields are then 0 */
+  int32_t has_msh_time;   /* MSH-7 parsed */
+  int64_t source_offset;  /* the message's source_offset (hl7c_session_add) */
+  int64_t msh_time_ns;    /* MSH-7 */
+  hl7c_text control_id;   /* MSH-10 */
+} hl7c_adt_position;
+
+typedef struct hl7c_adt_meta {   /* a checkpoint's header: the library checks the first three on load */
+  uint32_t format_version;           /* of the snapshot layout */
+  uint32_t visit_id_source_count;
+  uint64_t hash_rule;                /* the identity seed in effect */
+  const uint8_t* visit_id_sources;   /* the site's options.visit_id_sources (0 PV1-19, 1 PID-18) */
+  hl7c_adt_position position;        /* the resume position: the caller re-feeds the messages after it */
+} hl7c_adt_meta;
+
+typedef struct hl7c_adt_group {   /* a merge group: the name rows carry and its other names */
+  int32_t kind;              /* HL7C_ADT_PATIENT / _VISIT / _ACCOUNT */
+  int32_t reserved;          /* 0 */
+  hl7c_text surviving;
+  const hl7c_text* aliases;
+  int64_t alias_count;
+} hl7c_adt_group;
+
+typedef struct hl7c_adt_bed {   /* the bed recipe triple and PV1-3 as sent (raw empty: none) */
+  hl7c_text hospital;
+  hl7c_text unit;
+  hl7c_text id;
+  hl7c_text raw;
+} hl7c_adt_bed;
+
+typedef struct hl7c_adt_placement {   /* an open placement */
+  hl7c_text visit;       /* the surviving visit ID (empty for a placeholder visit) */
+  hl7c_text patient;     /* the surviving patient ID */
+  hl7c_text account;     /* empty: none */
+  hl7c_adt_bed bed;
+  int64_t time_ns;       /* the time of the message that opened or last moved the stay */
+  int32_t has_time;
+  int32_t source;        /* 0 ADT message, 1 PID of a bed message, 2 vendor OBX (0..255) */
+  int32_t placeholder;   /* the patient's placeholder visit (no visit ID) */
+  int32_t indexed;       /* the bed index points to it (0: an A17 left it out of its bed) */
+} hl7c_adt_placement;
+
+typedef struct hl7c_adt_closed {   /* a stay closed in the last 24 h of message time (an A13 can reopen it) */
+  hl7c_text visit;
+  hl7c_text patient;
+  hl7c_text account;
+  hl7c_adt_bed bed;
+  int64_t start_time_ns;   /* the stay's time when it closed */
+  int64_t end_time_ns;     /* MSH-7 of the message that closed it */
+  int32_t has_start_time;
+  int32_t source;
+  int32_t placeholder;
+  int32_t reserved;        /* 0 */
+} hl7c_adt_closed;
+
+typedef struct hl7c_adt_top {   /* the stale rule's two newest message times of one source */
+  int32_t source;   /* 0.. (the index; one record per source) */
+  int32_t has_t1;
+  int32_t has_t2;
+  int32_t reserved;   /* 0 */
+  int64_t t1;
+  int64_t t2;
+} hl7c_adt_top;
+
+/* The library's side of load and find_group: the store pushes records through it, each copied during the call. A sink callback
+ * returns HL7C_OK, HL7C_E_ARG (a record the library rejects: an unknown kind, a source past 255, a negative length, a NULL text
+ * with a length, a second meta) or HL7C_E_NOMEM; the store then stops and returns that code. The library remembers a failed sink
+ * call: the load fails with it even if the store returns HL7C_OK (HL7C_E_NOMEM as HL7C_E_NOMEM, the others as HL7C_E_STORE). */
+typedef struct hl7c_adt_sink {
+  void* lib;   /* pass to each callback */
+  int32_t (*meta)(void* lib, const hl7c_adt_meta* m);
+  int32_t (*group)(void* lib, const hl7c_adt_group* g);
+  int32_t (*placement)(void* lib, const hl7c_adt_placement* p);
+  int32_t (*closed)(void* lib, const hl7c_adt_closed* c);
+  int32_t (*top)(void* lib, const hl7c_adt_top* t);
+} hl7c_adt_sink;
+
+/* The store. size: sizeof(hl7c_adt_store) as the store's code was compiled (a later ABI may append callbacks; the library reads
+ * only what size covers; less than the ABI 10 table: HL7C_E_ARG). Every callback is required (NULL: HL7C_E_ARG). The table is
+ * copied at attach; ctx must stay valid until the store is detached or the handle freed.
+ *   save (hl7c_session_adt_save, and checkpoint_every): save_begin(feed, meta), then put_group per merge group, put_placement per
+ *     open placement, put_closed per closed stay, put_top per source, then save_end(ctx, 1). After a save_begin that returned
+ *     HL7C_OK, save_end is called exactly once: with commit 0 when a put failed, and the store then discards the partial save
+ *     (the feed's previous checkpoint stays); its return is ignored then. A save replaces the feed's checkpoint.
+ *   load(feed, sink, &found): *found 0 when the feed has no checkpoint; else 1 and the checkpoint pushed through sink: meta first
+ *     (exactly once), then its groups, placements, closed stays and tops in any order. found 1 without a meta: HL7C_E_STORE,
+ *     position HL7C_E_ARG.
+ *   find_group(kind, text, sink, &found) (a reader, on a miss): *found 1 and the group of `text` (a surviving name or an alias of
+ *     that kind) pushed with sink->group once; *found 0 when the store knows no group of it. found 1 without a group (or with
+ *     two): HL7C_E_STORE, position HL7C_E_ARG.
+ *   put_merge(kind, surviving, aliases, n) (the writer, after a committed message that merged): the whole group as it now is;
+ *     the store replaces what it holds for these names. */
+typedef struct hl7c_adt_store {
+  uint32_t size;
+  uint32_t reserved;   /* 0 */
+  void* ctx;           /* passed to each callback */
+  int32_t (*save_begin)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* meta);
+  int32_t (*put_group)(void* ctx, const hl7c_adt_group* g);
+  int32_t (*put_placement)(void* ctx, const hl7c_adt_placement* p);
+  int32_t (*put_closed)(void* ctx, const hl7c_adt_closed* c);
+  int32_t (*put_top)(void* ctx, const hl7c_adt_top* t);
+  int32_t (*save_end)(void* ctx, int32_t commit);
+  int32_t (*load)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_sink* sink, int32_t* found);
+  int32_t (*find_group)(void* ctx, int32_t kind, const char* text, int64_t text_len, const hl7c_adt_sink* sink, int32_t* found);
+  int32_t (*put_merge)(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases,
+                       int64_t alias_count);
+} hl7c_adt_store;
+
+/* frugal: REQ-084  Attaches a store for the session's feed (Session::attach_adt_store): store NULL detaches (feed, role and checkpoint_every are
+ * then ignored); a new attach replaces the previous store. feed: len < 0: NUL-terminated. role: HL7C_ADT_WRITER or HL7C_ADT_READER.
+ * checkpoint_every: a save after every that many committed messages since the last save (0: none; adt_save and adt_load start
+ * the count again). Between messages. HL7C_E_ARG positions: 0 s, 1 store (size, a NULL callback), 2 feed, 4 role.
+ * Errors from the store during hl7c_session_add (HL7C_E_STORE, position = the callback's code; *out is not written):
+ *   - find_group failed (a reader): the message is rolled back (no rows, the ADT state and the report as before); it may be added
+ *     again.
+ *   - put_merge or a checkpoint_every save failed (after the commit): the message is committed (its rows stored, the state moved on);
+ *     the merges not sent are dropped (the next checkpoint carries the groups) and a checkpoint that was due is tried again at the
+ *     next commit.
+ * hl7c_session_add_many stops at such a message with HL7C_E_STORE, position = the message index (earlier messages stay added). */
+HL7C_API hl7c_status hl7c_session_attach_adt_store(hl7c_session* s, const hl7c_adt_store* store, const char* feed, int64_t feed_len,
+                                                   int32_t role, uint64_t checkpoint_every);
+/* A checkpoint now (Session::adt_checkpoint): the feed's save. No store attached: HL7C_E_ARG position 0. A failed save leaves the
+ * session unchanged (HL7C_E_STORE). */
+HL7C_API hl7c_status hl7c_session_adt_save(hl7c_session* s);
+/* Loads the feed's checkpoint into the ADT state (Session::adt_load); *loaded (may be NULL) = 0 and the state unchanged when the
+ * store has none. No store attached: HL7C_E_ARG position 0. A failed load callback: HL7C_E_STORE, the state unchanged. A checkpoint
+ * the library rejects: HL7C_E_STORE position -1; the state is unchanged for another format_version, hash_rule or
+ * visit_id_sources, and left cleared for an inconsistent one. Between messages; then re-feed the messages after
+ * hl7c_session_adt_position. */
+HL7C_API hl7c_status hl7c_session_adt_load(hl7c_session* s, int32_t* loaded);
+/* The position of the last committed message (after a load: the checkpoint's). out->control_id is valid until the next call on s.
+ * It copies the ADT state once (a call for restarts, not per message). HL7C_E_ARG positions: 0 s, 1 out. */
+HL7C_API hl7c_status hl7c_session_adt_position(const hl7c_session* s, hl7c_adt_position* out);
+/* The same four on a site extractor (hl7c_parse_plan_extractor_open), as hl7c_parse_plan_extractor_reset_adt_state: HL7C_E_ARG
+ * position 0 for NULL e or a plan extractor; hl7c_parse_plan_extractor_store_outputs reports store errors as hl7c_session_add. */
+HL7C_API hl7c_status hl7c_parse_plan_extractor_attach_adt_store(hl7c_parse_plan_extractor* e, const hl7c_adt_store* store,
+                                                                const char* feed, int64_t feed_len, int32_t role,
+                                                                uint64_t checkpoint_every);
+HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_save(hl7c_parse_plan_extractor* e);
+HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_load(hl7c_parse_plan_extractor* e, int32_t* loaded);
+HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_position(const hl7c_parse_plan_extractor* e, hl7c_adt_position* out);
+
 /* ---- Message (ABI 8; REQ-077, ISS-432) ----
  * A parsed index over the CALLER'S buffer: keep buf alive and unchanged until the next parse on this handle or its free; every
  * hl7c_span returned points into buf (elem_size 1). Absent (segment/field/part out of range): ptr NULL, len 0; present but
@@ -420,6 +590,24 @@ HL7C_API int32_t hl7c_validate_severity(int32_t code);              /* HL7C_VALI
  * the sum of counts > *kept. m NULL or not successfully parsed: HL7C_E_ARG position 1. Never allocates. */
 HL7C_API hl7c_status hl7c_validate_message(const hl7c_validator* v, const hl7c_message* m, uint64_t* counts, int32_t ncounts,
                                            hl7c_validate_issue* issues, int64_t cap, int64_t* kept);
+
+/* ---- Time formatting (ABI 10; frugal: ISS-556; hl7core/parse/parsers/time_format.hpp) ----
+ * Epoch ns (the timestamp_ns columns; INT64_MIN = null) to text with the zone rules parsing uses: the site's named zone (the tzdb
+ * spans TimeParser reads), its fixed offset, or UTC.
+ *   HL7C_TIME_ISO: YYYY-MM-DDTHH:MM:SS[.f] then Z (the UTC zone, a site with no zone, a fixed offset of 0) or +hh:mm
+ *   HL7C_TIME_HL7: YYYYMMDDHHMMSS[.f]+hhmm
+ * The fraction drops its trailing zeros (none when 0); the offset printed is floor(offset seconds / 60). */
+#define HL7C_TIME_ISO 0
+#define HL7C_TIME_HL7 1
+#define HL7C_TIME_ZONE_SITE 0      /* the site's zone (site NULL: UTC) */
+#define HL7C_TIME_ZONE_UTC 1
+#define HL7C_TIME_TEXT_MAX 40      /* bytes one value takes at most: cap = n * HL7C_TIME_TEXT_MAX always suffices */
+/* Value i's text is buf[offsets[i], offsets[i + 1]) (offsets: n + 1 entries, offsets[0] = 0, not NUL-terminated); a null value
+ * gives an empty text (any other value's text is never empty). HL7C_E_ARG positions: 1 ns (NULL with n > 0), 2 n (< 0), 3 style,
+ * 4 zone, 5 buf (NULL with cap > 0), 6 cap (< 0), 7 offsets. HL7C_E_RANGE, position = the first value whose text does not fit in
+ * cap (offsets[0..position] and the texts before it are written). site may be shared by threads. */
+HL7C_API hl7c_status hl7c_format_time(const hl7c_site* site, const int64_t* ns, int64_t n, int32_t style, int32_t zone, char* buf,
+                                      int64_t cap, int64_t* offsets);
 
 /* The parse-only scan calls (hl7c_scan_*) moved to the benchmark component hl7core_bench_c (ISS-184,
  * eval/benches/c/include/hl7core/eval/benches/c/scan_c.h); they are not part of this ABI. */

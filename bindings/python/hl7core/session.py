@@ -13,7 +13,6 @@ resolver, DST fold stream, batches, report) belongs to one thread. Every call ho
 """
 from __future__ import annotations
 
-import datetime as _dt
 import warnings
 from typing import Iterable, NamedTuple
 
@@ -168,13 +167,11 @@ class Session:
 
     def add_many(self, messages: Iterable) -> Report:
         """Add messages in order (source_offset 0). Warns (Hl7CoreWarning) once with the problem counts of the call."""
-        tot = [0] * len(_WARN_NAMES)  # frugal: ISS-242
-        for m in messages:
-            w = self._s.add(m, 0)[4]
-            if w is not None:  # frugal: ISS-294
-                for i, x in enumerate(w):
-                    tot[i] += x
-        _warn("add_many", tot)
+        # frugal: ISS-557  one C++ loop (add_list), every source_offset 0; the warning sums the per-message counts (ISS-242)
+        if not isinstance(messages, (list, tuple)):
+            messages = list(messages)
+        w = self._s.add_list(messages, [0] * len(messages), 0)[5]
+        _warn("add_many", w.sum(axis=0))
         return self.report()
 
     # frugal: ISS-138
@@ -257,58 +254,16 @@ def parse_message(prof: Site, text, stream: Session | None = None, *, strict: bo
     return rec
 
 
-def _offsets_s(sec: np.ndarray, tz) -> np.ndarray:
-    """UTC offset in whole seconds per epoch second: per unique UTC hour, per element only in hours with a transition."""
-    if not hasattr(tz, "key"):  # fixed offset (utc or timezone)
-        return np.full(sec.shape, int(tz.utcoffset(None).total_seconds()), dtype=np.int64)
-
-    def off(t: int) -> int:
-        return int(_dt.datetime.fromtimestamp(t, tz).utcoffset().total_seconds())
-
-    hours, inv = np.unique(sec // 3600, return_inverse=True)
-    lo = np.fromiter((off(int(h) * 3600) for h in hours), np.int64, len(hours))
-    hi = np.fromiter((off(int(h) * 3600 + 3599) for h in hours), np.int64, len(hours))
-    res = lo[inv]
-    bad = np.flatnonzero((lo != hi)[inv])
-    for i in bad:
-        res[i] = off(int(sec[i]))
-    return res
-
-
-# frugal: ISS-244
-def _format_array(a: np.ndarray, tz, style: str) -> np.ndarray:
-    out = np.full(a.shape, None, dtype=object)
-    ok = a != INT64_MIN
-    v = a[ok]
-    if v.size == 0:
-        return out
-    off = _offsets_s(v // 1_000_000_000, tz)
-    base = np.datetime_as_string((v + off * 1_000_000_000).astype("datetime64[ns]"), unit="ns")
-    # 'YYYY-MM-DDTHH:MM:SS.fffffffff' -> trim trailing zeros of the fraction, then a bare '.'
-    base = np.char.rstrip(np.char.rstrip(base, "0"), ".")
-    mins, inv = np.unique(off // 60, return_inverse=True)
-    if style == "hl7":
-        base = np.char.replace(np.char.replace(np.char.replace(base, "-", ""), ":", ""), "T", "")
-        tails = [f"{'-' if m < 0 else '+'}{abs(int(m)) // 60:02d}{abs(int(m)) % 60:02d}" for m in mins]
-    else:
-        tails = ["Z" if tz is _dt.timezone.utc else f"{'-' if m < 0 else '+'}{abs(int(m)) // 60:02d}:{abs(int(m)) % 60:02d}"
-                 for m in mins]
-    out[ok] = np.char.add(base, np.array(tails)[inv.reshape(-1)]).astype(object)
-    return out
-
-
 # frugal: ISS-132
+# frugal: ISS-556  a thin call: core formats with the site zone's rules (hl7c_format_time; was zoneinfo here, ISS-244, ISS-245)
 def format_time(ns, prof: Site | None = None, style: str = "iso", zone: str = "site"):
     """Epoch ns (int or array; INT64_MIN = null -> None) -> strings: style iso | hl7, zone site | utc."""
     if style not in ("iso", "hl7") or zone not in ("site", "utc"):
         raise ValueError("style: iso | hl7; zone: site | utc")
-    tz = _dt.timezone.utc
-    if zone == "site" and prof is not None:
-        if prof.fixed_offset is not None:  # frugal: ISS-245
-            tz = _dt.timezone(_dt.timedelta(minutes=prof.fixed_offset))
-        elif prof.zone:
-            from zoneinfo import ZoneInfo
-            tz = ZoneInfo(prof.zone)
+    raw = prof._raw if prof is not None else None
     if np.ndim(ns) == 0:
-        return _format_array(np.array([int(ns)], dtype=np.int64), tz, style)[0]
-    return _format_array(np.asarray(ns, dtype=np.int64), tz, style)
+        return _core.format_time(raw, np.array([int(ns)], dtype=np.int64), style == "hl7", zone == "utc")[0]
+    a = np.asarray(ns, dtype=np.int64)
+    out = np.empty(a.shape, dtype=object)
+    out.reshape(-1)[:] = _core.format_time(raw, np.ascontiguousarray(a.reshape(-1)), style == "hl7", zone == "utc")
+    return out

@@ -4,7 +4,7 @@ import pytest
 
 # frugal: verifies REQ-069
 def test_abi_version_matches_headers():
-    assert hl7core.ABI_VERSION == 9  # 9: patient_to_bed -> visit_to_bed (ISS-506); 8: split removed, message handle, no-extras (ISS-409, ISS-432, ISS-405); 7: site names, site extractor (ISS-358); 6: legacy rows/records removed (ISS-208)
+    assert hl7core.ABI_VERSION == 10  # 10: the ADT store (REQ-084); 9: patient_to_bed -> visit_to_bed (ISS-506); 8: split removed, message handle, no-extras (ISS-409, ISS-432, ISS-405); 7: site names, site extractor (ISS-358); 6: legacy rows/records removed (ISS-208)
     assert hl7core._core.abi_version() == hl7core.ABI_VERSION
 
 

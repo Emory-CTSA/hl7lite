@@ -668,6 +668,22 @@ NB_MODULE(_core, m) {
     x->p = p;
     return nb::make_tuple(nb::cast(x, nb::rv_policy::take_ownership), std::string("ok"), std::string(), int64_t{0});
   }, nb::arg("json"));
+  // frugal: ISS-556  hl7c_format_time: epoch ns (1-D int64, INT64_MIN = null) -> [str | None], with the site zone's core rules
+  m.def("format_time", [](const Site* site, nb::ndarray<const int64_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> ns, bool hl7,
+                          bool utc) {
+    const size_t n = ns.shape(0);
+    std::string buf(n * HL7C_TIME_TEXT_MAX, '\0');
+    std::vector<int64_t> off(n + 1);
+    check(hl7c_format_time(site ? site->p : nullptr, ns.data(), static_cast<int64_t>(n), hl7 ? HL7C_TIME_HL7 : HL7C_TIME_ISO,
+                           utc ? HL7C_TIME_ZONE_UTC : HL7C_TIME_ZONE_SITE, buf.data(), static_cast<int64_t>(buf.size()), off.data()),
+          "format_time");
+    nb::list l;
+    for (size_t i = 0; i < n; ++i) {
+      if (off[i + 1] == off[i]) l.append(nb::none());
+      else l.append(nb::str(buf.data() + off[i], static_cast<size_t>(off[i + 1] - off[i])));
+    }
+    return l;
+  }, nb::arg("site").none(), nb::arg("ns"), nb::arg("hl7"), nb::arg("utc"));
   m.def("session_error_names", [] { return names(HL7C_ENUM_SESSION_ERROR); });
   // frugal: ISS-225  the other groups of hl7c_enum_name
   m.def("site_error_names", [] { return names(HL7C_ENUM_SITE_ERROR); });

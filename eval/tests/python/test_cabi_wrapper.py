@@ -28,6 +28,9 @@ HELPER_ALLOWLIST = {
     "guard": "ISS-398: runs an entry body, maps std::bad_alloc / any exception to a status or a zero value",
     "guard_fail": "ISS-398: the error value guard returns for a status, void or value entry",
 }
+# Local headers c_api.cpp may include (the lint scans c_api.cpp only). frugal: REQ-084  adt_store_adapter.hpp: the ADT store adapter
+# (owner review 2026-11-28: the marshaling of hl7c_adt_store lives beside batch_internal.hpp, c_api.cpp keeps the entries)
+LOCAL_INCLUDES = {"batch_internal.hpp", "adt_store_adapter.hpp"}
 
 FORBIDDEN_CALLS = re.compile(
     r"(?<![\w])(?:memchr|memrchr|memcmp|memmem|strchr|strrchr|strstr|strpbrk|strcspn|strspn|strtok|strcmp|strncmp|"
@@ -197,7 +200,7 @@ def check(text, exports, allowlist=HELPER_ALLOWLIST, public=None, check_stale=Tr
         if inc[0] == "<":
             ok_inc = re.fullmatch(r"[a-z_]+", body) is not None  # std headers only
         else:
-            ok_inc = body == "batch_internal.hpp" or (body.startswith("hl7core/") and (public is None or any((root / body).is_file() for root in public)))
+            ok_inc = body in LOCAL_INCLUDES or (body.startswith("hl7core/") and (public is None or any((root / body).is_file() for root in public)))
         if not ok_inc:
             bad.append("include not allowed: " + inc)
     return bad

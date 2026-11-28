@@ -340,7 +340,10 @@ class ParsePlanExtractor {
     std::uint64_t version = 0;
     // frugal: ISS-416  the owner's identity of the batch passed to store_record (nonzero, never reused for another batch). With a nonzero
     // version, a call with the same binding object, version and batch_id as the last successful one skips the binding check.
+    // frugal: ISS-555  store_record resolves text items for the batch in place (ISS-229), so with a nonzero version a call whose
+    // batch_id differs from the previous call's is a new binding version: store_record bumps `version` itself (owners need not).
     std::uint64_t batch_id = 0;
+    std::uint64_t last_batch_id = 0;   // frugal: ISS-555  the batch_id of the previous store_record call (kept by store_record)
   };
   struct StoreResult {
     std::size_t typed = 0;    // plan entries stored in typed columns

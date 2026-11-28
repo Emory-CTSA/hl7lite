@@ -7,7 +7,9 @@
 #include <map>
 #include <utility>
 #include <memory>
+#include <mutex>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -17,6 +19,8 @@
 #include "hl7core/parse/extract.hpp"
 #include "hl7core/parse/parsers/kernels/isa_check.hpp"
 #include "hl7core/parse/parsers/message.hpp"
+#include "hl7core/parse/parsers/time_format.hpp"
+#include "hl7core/parse/plan_extractor_holder.hpp"
 #include "hl7core/parse/sites/site.hpp"
 #include "hl7core/parse/session.hpp"
 #include "hl7core/parse/parsers/text.hpp"
@@ -27,15 +31,23 @@
 // frugal: DES-013
 #include "batch_internal.hpp"
 
+// frugal: REQ-084  the ADT store adapter (CAdtStore, StoreFailure and the entries' work), beside batch_internal.hpp
+#include "adt_store_adapter.hpp"
+
+using hl7c_detail::adt_attach;
+using hl7c_detail::adt_load;
+using hl7c_detail::adt_position;
+using hl7c_detail::CAdtStore;
+using hl7c_detail::StoreFailure;
+
 // frugal: REQ-067, ISS-368 (hl7c_parse_plan_extractor since ABI 7)
 struct hl7c_parse_plan_extractor {
-  std::shared_ptr<const hl7core::Site> prof;
-  std::unique_ptr<hl7core::TimeParser> tp;
-  hl7core::EngineContext ctx;
-  std::unique_ptr<hl7core::ParsePlanExtractor> ex;
+  std::unique_ptr<CAdtStore> adt_store;   // frugal: REQ-084  the attached store's adapter (declared before own: outlives the extractor)
+  mutable std::string adt_control_id;     // backs hl7c_adt_position.control_id
+  std::unique_ptr<hl7core::PlanExtractorHolder> own;   // frugal: ISS-554  the extractor and the objects it borrows (core builds them)
+  hl7core::ParsePlanExtractor* ex = nullptr;           // &own->extractor()
   hl7core::ParsePlanExtractor::StoreBinding sb;   // extras_col kNoExtras until hl7c_parse_plan_extractor_set_extras
   bool extras_set = false;                         // frugal: ISS-405  set_extras called (a column or HL7C_NO_EXTRAS); store needs it
-  std::uint64_t bound_batch = 0;                   // frugal: ISS-416  id of the batch sb.version was last checked for (hl7c_batch::id)
   hl7core::Message msg;
   hl7core::BatchReport rep;
   hl7core::ParsePlanExtractor::StoreCounts counts;
@@ -52,12 +64,17 @@ struct hl7c_parse_plan_extractor {
 // Immutable once loaded; sessions hold their own reference. frugal: ISS-132, REQ-033, ISS-368 (hl7c_site since ABI 7)
 struct hl7c_site {
   std::shared_ptr<const hl7core::Site> p;
+  // frugal: ISS-556  the site zone's formatter (hl7c_format_time), built once on first use (a named zone walks the tzdb once)
+  mutable std::once_flag fmt_once;
+  mutable std::unique_ptr<hl7core::TimeFormatter> fmt;
 };
 
 // One Session per session handle (one thread at a time). frugal: ISS-132, REQ-068
 // frugal: ISS-234  the Session on ParsePlanExtractor (session.hpp) since step 5 A
 struct hl7c_session {
   explicit hl7c_session(std::shared_ptr<const hl7core::Site> p, hl7core::SessionOptions o) : rb(std::move(p), std::move(o)) {}
+  std::unique_ptr<CAdtStore> adt_store;   // frugal: REQ-084  the attached store's adapter (declared before rb: outlives it)
+  mutable std::string adt_control_id;     // backs hl7c_adt_position.control_id
   hl7core::Session rb;
   hl7core::Session::Outcome last;            // backs hl7c_outcome's pointers until the next add
   std::vector<hl7core::Session::Outcome> many;  // the same for hl7c_session_add_many
@@ -137,23 +154,19 @@ hl7c_status resolve(const hl7c_batch* b, int32_t col, int32_t child, const Colum
 }
 
 // frugal: REQ-067
+// frugal: ISS-554  core builds the extractor's object graph (PlanExtractorHolder::plan); here the handle and the status
 hl7c_status make_extractor(const char* json, std::int64_t len, hl7c_parse_plan_extractor** out) {
   if (!out) return err(HL7C_E_ARG, 2);
   *out = nullptr;
   if (auto s = isa_status(nullptr); s.code) return s;   // frugal: ISS-406
-  static const char kUtc[] = R"({"profile_format":1,"name":"c","tz":{"zone":"UTC"}})";
   try {
-    const std::string_view js = json ? (len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len)))
-                                     : std::string_view(kUtc);
-    const hl7core::LoadResult lr = hl7core::load_site(js);
-    if (!lr.ok()) return err(HL7C_E_SITE, -1);
+    std::optional<std::string_view> js;
+    if (json) js = len < 0 ? std::string_view(json) : std::string_view(json, static_cast<std::size_t>(len));
     auto e = std::make_unique<hl7c_parse_plan_extractor>();
-    e->prof = lr.site;
-    e->tp = std::make_unique<hl7core::TimeParser>(e->prof->tz);
-    e->ctx = hl7core::EngineContext(*e->tp);
-    e->ex = std::make_unique<hl7core::ParsePlanExtractor>(e->ctx);
+    e->own = hl7core::PlanExtractorHolder::plan(js);
+    if (!e->own) return err(HL7C_E_SITE, -1);
+    e->ex = &e->own->extractor();
     e->sb.extras_col = hl7core::ParsePlanExtractor::StoreBinding::kNoExtras;
-    e->ex->set_value_rules(e->prof);   // value_rules route plans (REQ-055); no rules: unchanged
     *out = e.release();
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
@@ -181,11 +194,7 @@ hl7c_status store(hl7c_parse_plan_extractor* e, hl7c_batch* b, const char* msg, 
   std::uint32_t row_tag = hl7core::ParsePlanExtractor::kNoRowTag;
   if (row_segment && !pack_tag(row_segment, row_tag)) return err(HL7C_E_ARG, 4);
   if (!e->extras_set) return err(HL7C_E_BINDING, -1);   // frugal: ISS-405  set_extras never called
-  // frugal: ISS-416  the store resolves item kinds per batch in place: a new batch is a new binding version (sb.version != 0: prepared
-  // skips the item compare; every bind call bumps it)
-  // store_record skips the binding check for an unchanged (binding, version, sb.batch_id)
-  if (b->id != e->bound_batch) ++e->sb.version, e->bound_batch = b->id;
-  e->sb.batch_id = b->id;
+  e->sb.batch_id = b->id;   // frugal: ISS-555  the batch's identity; core's store_record applies the version rule (ISS-416)
   hl7core::RowMeta meta;
   meta.offset = source_offset;
   e->counters_stale = true;
@@ -260,9 +269,10 @@ void fill_outcome(const hl7core::Session::Outcome& o, hl7c_outcome* out) {
 
 // frugal: ISS-398  no C++ exception crosses the C ABI: std::bad_alloc -> HL7C_E_NOMEM, anything else -> HL7C_E_INTERNAL; a void or
 // value entry swallows it (state stays valid, the value is zero / NULL). Every hl7c_* entry runs its body through guard().
+// frugal: REQ-084  an attached ADT store's failure (StoreFailure) -> HL7C_E_STORE, position = the callback's code
 template <class R>
-R guard_fail(int32_t code) {
-  if constexpr (std::is_same_v<R, hl7c_status>) return err(code, -1);
+R guard_fail(int32_t code, std::int64_t pos = -1) {
+  if constexpr (std::is_same_v<R, hl7c_status>) return err(code, pos);
   else return R();
 }
 template <class F>
@@ -270,12 +280,15 @@ auto guard(F&& f) noexcept -> std::invoke_result_t<F> {
   using R = std::invoke_result_t<F>;
   try {
     return f();
+  } catch (const StoreFailure& x) {
+    return guard_fail<R>(HL7C_E_STORE, x.code);
   } catch (const std::bad_alloc&) {
     return guard_fail<R>(HL7C_E_NOMEM);
   } catch (...) {
     return guard_fail<R>(HL7C_E_INTERNAL);
   }
 }
+
 
 }  // namespace
 
@@ -607,7 +620,7 @@ hl7c_status hl7c_site_load(const char* json, int64_t len, hl7c_site** out, hl7c_
       }
       return err(HL7C_E_SITE, -1);
     }
-    *out = new hl7c_site{lr.site};
+    *out = new hl7c_site{lr.site, {}, {}};
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, -1);
   } catch (...) {
@@ -732,6 +745,8 @@ hl7c_status hl7c_session_add_many(hl7c_session* s, const char* const* msgs, cons
         fill_outcome(s->many[i], out + i);
       }
     }
+  } catch (const StoreFailure&) {   // frugal: REQ-084  the message index, as the other failures here
+    return err(HL7C_E_STORE, static_cast<std::int64_t>(i));
   } catch (const std::bad_alloc&) {
     return err(HL7C_E_NOMEM, static_cast<std::int64_t>(i));
   } catch (...) {
@@ -820,6 +835,44 @@ hl7c_status hl7c_session_set_debug_log(hl7c_session* s, void (*fn)(void* user, c
   });
 }
 
+// ---- ABI 10: the ADT store (REQ-084, DES-059) ----
+
+// frugal: REQ-084
+hl7c_status hl7c_session_attach_adt_store(hl7c_session* s, const hl7c_adt_store* store, const char* feed, int64_t feed_len, int32_t role,
+                                          uint64_t checkpoint_every) {
+  return guard([&]() -> hl7c_status {
+  if (!s) return err(HL7C_E_ARG, 0);
+  return adt_attach(s->rb, s->adt_store, store, feed, feed_len, role, checkpoint_every);
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_session_adt_save(hl7c_session* s) {
+  return guard([&]() -> hl7c_status {
+  if (!s || !s->adt_store) return err(HL7C_E_ARG, 0);
+  s->rb.adt_checkpoint();
+  return ok();
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_session_adt_load(hl7c_session* s, int32_t* loaded) {
+  return guard([&]() -> hl7c_status {
+  if (loaded) *loaded = 0;
+  if (!s) return err(HL7C_E_ARG, 0);
+  s->counters_stale = true;   // the adt_state gauges change
+  return adt_load(s->rb, s->adt_store != nullptr, loaded);
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_session_adt_position(const hl7c_session* s, hl7c_adt_position* out) {
+  return guard([&]() -> hl7c_status {
+  if (!s) return err(HL7C_E_ARG, 0);
+  return adt_position(s->rb, s->adt_control_id, out);
+  });
+}
+
 // ---- ABI 7: the site (multi-output) extractor over ParsePlanExtractor::open_site / store_outputs (ISS-358) ----
 
 // frugal: ISS-358
@@ -838,8 +891,8 @@ hl7c_status hl7c_parse_plan_extractor_open(const hl7c_site* site, const char* co
     }
     auto e = std::make_unique<hl7c_parse_plan_extractor>();
     e->site = true;
-    e->ex = std::make_unique<hl7core::ParsePlanExtractor>(e->ctx);
-    e->ex->open_site(site->p, names);
+    e->own = hl7core::PlanExtractorHolder::site(site->p, names);   // frugal: ISS-554
+    e->ex = &e->own->extractor();
     *out = e.release();
   } catch (const hl7core::ParsePlanExtractor::SiteOutputError& x) {   // an unknown or repeated name
     return err(HL7C_E_RANGE, static_cast<std::int64_t>(x.index));
@@ -887,6 +940,8 @@ hl7c_status hl7c_parse_plan_extractor_store_outputs(hl7c_parse_plan_extractor* e
   e->counters_stale = true;
   try {
     e->last = e->ex->store_named_outputs(std::string_view(msg, static_cast<std::size_t>(len)), source_offset, e->ptrs);
+  } catch (const StoreFailure& x) {   // frugal: REQ-084  as hl7c_session_add
+    return err(HL7C_E_STORE, x.code);
   } catch (const std::invalid_argument&) {   // a batch of another record
     return err(HL7C_E_ARG, 4);
   } catch (const std::bad_alloc&) {
@@ -913,6 +968,42 @@ hl7c_status hl7c_parse_plan_extractor_reset_adt_state(hl7c_parse_plan_extractor*
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   e->ex->reset_adt_state();
   return ok();
+  });
+}
+
+// frugal: REQ-084  the ADT store on a site extractor (as the hl7c_session_* forms)
+hl7c_status hl7c_parse_plan_extractor_attach_adt_store(hl7c_parse_plan_extractor* e, const hl7c_adt_store* store, const char* feed,
+                                                       int64_t feed_len, int32_t role, uint64_t checkpoint_every) {
+  return guard([&]() -> hl7c_status {
+  if (!e || !e->site) return err(HL7C_E_ARG, 0);
+  return adt_attach(*e->ex, e->adt_store, store, feed, feed_len, role, checkpoint_every);
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_parse_plan_extractor_adt_save(hl7c_parse_plan_extractor* e) {
+  return guard([&]() -> hl7c_status {
+  if (!e || !e->site || !e->adt_store) return err(HL7C_E_ARG, 0);
+  e->ex->adt_checkpoint();
+  return ok();
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_parse_plan_extractor_adt_load(hl7c_parse_plan_extractor* e, int32_t* loaded) {
+  return guard([&]() -> hl7c_status {
+  if (loaded) *loaded = 0;
+  if (!e || !e->site) return err(HL7C_E_ARG, 0);
+  e->counters_stale = true;
+  return adt_load(*e->ex, e->adt_store != nullptr, loaded);
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_parse_plan_extractor_adt_position(const hl7c_parse_plan_extractor* e, hl7c_adt_position* out) {
+  return guard([&]() -> hl7c_status {
+  if (!e || !e->site) return err(HL7C_E_ARG, 0);
+  return adt_position(*e->ex, e->adt_control_id, out);
   });
 }
 
@@ -1048,6 +1139,39 @@ hl7c_status hl7c_validate_message(const hl7c_validator* v, const hl7c_message* m
   for (int32_t i = 0; i < ncounts; ++i)
     counts[i] = static_cast<std::size_t>(i) < hl7core::kValidationCodeCount ? r.counts[static_cast<std::size_t>(i)] : 0;
   if (kept) *kept = static_cast<int64_t>(r.kept);
+  return ok();
+  });
+}
+
+// frugal: ISS-556  core's TimeFormatter (the site's, built once; UTC: one static) over the caller's arrays
+static_assert(HL7C_TIME_TEXT_MAX == hl7core::TimeFormatter::kTextMax);
+hl7c_status hl7c_format_time(const hl7c_site* site, const int64_t* ns, int64_t n, int32_t style, int32_t zone, char* buf, int64_t cap,
+                             int64_t* offsets) {
+  return guard([&]() -> hl7c_status {
+  if (n < 0) return err(HL7C_E_ARG, 2);
+  if (n > 0 && !ns) return err(HL7C_E_ARG, 1);
+  if (style != HL7C_TIME_ISO && style != HL7C_TIME_HL7) return err(HL7C_E_ARG, 3);
+  if (zone != HL7C_TIME_ZONE_SITE && zone != HL7C_TIME_ZONE_UTC) return err(HL7C_E_ARG, 4);
+  if (cap < 0) return err(HL7C_E_ARG, 6);
+  if (cap > 0 && !buf) return err(HL7C_E_ARG, 5);
+  if (!offsets) return err(HL7C_E_ARG, 7);
+  static const hl7core::TimeFormatter utc(nullptr);
+  const hl7core::TimeFormatter* f = &utc;
+  if (site && zone == HL7C_TIME_ZONE_SITE) {
+    std::call_once(site->fmt_once, [site] { site->fmt = std::make_unique<hl7core::TimeFormatter>(&site->p->tz); });
+    f = site->fmt.get();
+  }
+  const auto st = style == HL7C_TIME_HL7 ? hl7core::TimeStyle::hl7 : hl7core::TimeStyle::iso;
+  char tmp[hl7core::TimeFormatter::kTextMax];
+  offsets[0] = 0;
+  int64_t at = 0;
+  for (int64_t i = 0; i < n; ++i) {
+    const auto len = static_cast<int64_t>(f->format(ns[i], st, tmp));
+    if (len > cap - at) return err(HL7C_E_RANGE, i);
+    if (len) std::memcpy(buf + at, tmp, static_cast<std::size_t>(len));
+    at += len;
+    offsets[i + 1] = at;
+  }
   return ok();
   });
 }

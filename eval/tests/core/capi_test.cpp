@@ -2055,3 +2055,553 @@ TEST_CASE("c abi: concurrent hl7c_message_find_segment on one parsed 600-segment
   CHECK(bad.load() == 0);
   hl7c_message_free(m);
 }
+
+// ---- ABI 10: the ADT store through the C table (REQ-084, DES-059) ----
+
+namespace {
+// An in-memory hl7c_adt_store written against the C header alone (C-signature callbacks over ctx): checkpoints per feed (a save is
+// staged between save_begin and save_end and kept only on commit), merge groups by (kind, name). Calls counted; each callback can
+// be made to fail with a code.
+std::string own(const hl7c_text& t) { return std::string(t.ptr ? t.ptr : "", static_cast<std::size_t>(t.len)); }
+hl7c_text view(const std::string& s) { return {s.data(), static_cast<int64_t>(s.size())}; }
+
+struct MemGroup {
+  int32_t kind = 0;
+  std::string surviving;
+  std::vector<std::string> aliases;
+};
+struct MemStay {   // a placement or a closed stay: the record with its texts owned (visit, patient, account, bed x4)
+  hl7c_adt_placement p{};
+  hl7c_adt_closed c{};
+  std::array<std::string, 7> s;
+};
+struct MemCheckpoint {
+  hl7c_adt_meta meta{};
+  std::vector<uint8_t> vis;
+  std::string control_id;
+  std::vector<MemGroup> groups;
+  std::vector<MemStay> placements, closed;
+  std::vector<hl7c_adt_top> tops;
+};
+struct MemStore {
+  hl7c_adt_store table{};
+  std::map<std::string, MemCheckpoint> ck;
+  std::string staged_feed;
+  MemCheckpoint staged;
+  std::map<std::pair<int32_t, std::string>, MemGroup> groups;
+  int saves = 0, aborts = 0, loads = 0, finds = 0, puts = 0;
+  std::vector<std::string> found;
+  int32_t fail_save_begin = 0, fail_put_placement = 0, fail_load = 0, fail_find = 0, fail_put = 0;
+  bool found_without_group = false;   // a protocol break: find_group says found but pushes nothing
+  MemStore();
+};
+
+MemStore& mem(void* ctx) { return *static_cast<MemStore*>(ctx); }
+void own_stay(MemStay& m, const hl7c_text& v, const hl7c_text& p, const hl7c_text& a, const hl7c_adt_bed& b) {
+  m.s = {own(v), own(p), own(a), own(b.hospital), own(b.unit), own(b.id), own(b.raw)};
+}
+hl7c_adt_bed bed_view(const MemStay& m) { return {view(m.s[3]), view(m.s[4]), view(m.s[5]), view(m.s[6])}; }
+
+int32_t mem_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m) {
+  MemStore& st = mem(ctx);
+  if (st.fail_save_begin) return st.fail_save_begin;
+  st.staged_feed.assign(feed, static_cast<std::size_t>(feed_len));
+  st.staged = MemCheckpoint{};
+  st.staged.meta = *m;
+  st.staged.vis.assign(m->visit_id_sources, m->visit_id_sources + m->visit_id_source_count);
+  st.staged.control_id = own(m->position.control_id);
+  return HL7C_OK;
+}
+int32_t mem_put_group(void* ctx, const hl7c_adt_group* g) {
+  MemGroup x{g->kind, own(g->surviving), {}};
+  for (int64_t i = 0; i < g->alias_count; ++i) x.aliases.push_back(own(g->aliases[i]));
+  mem(ctx).staged.groups.push_back(x);
+  return HL7C_OK;
+}
+int32_t mem_put_placement(void* ctx, const hl7c_adt_placement* p) {
+  MemStore& st = mem(ctx);
+  if (st.fail_put_placement) return st.fail_put_placement;
+  MemStay m;
+  m.p = *p;
+  own_stay(m, p->visit, p->patient, p->account, p->bed);
+  st.staged.placements.push_back(m);
+  return HL7C_OK;
+}
+int32_t mem_put_closed(void* ctx, const hl7c_adt_closed* c) {
+  MemStay m;
+  m.c = *c;
+  own_stay(m, c->visit, c->patient, c->account, c->bed);
+  mem(ctx).staged.closed.push_back(m);
+  return HL7C_OK;
+}
+int32_t mem_put_top(void* ctx, const hl7c_adt_top* t) {
+  mem(ctx).staged.tops.push_back(*t);
+  return HL7C_OK;
+}
+int32_t mem_save_end(void* ctx, int32_t commit) {
+  MemStore& st = mem(ctx);
+  if (commit) {
+    st.ck[st.staged_feed] = st.staged;
+    ++st.saves;
+  } else {
+    ++st.aborts;
+  }
+  return HL7C_OK;
+}
+int32_t mem_load(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_sink* sink, int32_t* found) {
+  MemStore& st = mem(ctx);
+  ++st.loads;
+  if (st.fail_load) return st.fail_load;
+  const auto it = st.ck.find(std::string(feed, static_cast<std::size_t>(feed_len)));
+  *found = it != st.ck.end();
+  if (!*found) return HL7C_OK;
+  const MemCheckpoint& c = it->second;
+  hl7c_adt_meta m = c.meta;
+  m.visit_id_sources = c.vis.data();
+  m.position.control_id = view(c.control_id);
+  if (int32_t rc = sink->meta(sink->lib, &m)) return rc;
+  for (const MemGroup& g : c.groups) {
+    std::vector<hl7c_text> a;
+    for (const std::string& x : g.aliases) a.push_back(view(x));
+    const hl7c_adt_group r{g.kind, 0, view(g.surviving), a.data(), static_cast<int64_t>(a.size())};
+    if (int32_t rc = sink->group(sink->lib, &r)) return rc;
+  }
+  for (const MemStay& s : c.placements) {
+    hl7c_adt_placement r = s.p;
+    r.visit = view(s.s[0]), r.patient = view(s.s[1]), r.account = view(s.s[2]), r.bed = bed_view(s);
+    if (int32_t rc = sink->placement(sink->lib, &r)) return rc;
+  }
+  for (const MemStay& s : c.closed) {
+    hl7c_adt_closed r = s.c;
+    r.visit = view(s.s[0]), r.patient = view(s.s[1]), r.account = view(s.s[2]), r.bed = bed_view(s);
+    if (int32_t rc = sink->closed(sink->lib, &r)) return rc;
+  }
+  for (const hl7c_adt_top& t : c.tops)
+    if (int32_t rc = sink->top(sink->lib, &t)) return rc;
+  return HL7C_OK;
+}
+int32_t mem_find_group(void* ctx, int32_t kind, const char* text, int64_t text_len, const hl7c_adt_sink* sink, int32_t* found) {
+  MemStore& st = mem(ctx);
+  ++st.finds;
+  st.found.emplace_back(text, static_cast<std::size_t>(text_len));
+  if (st.fail_find) return st.fail_find;
+  *found = 0;
+  if (st.found_without_group) return *found = 1, HL7C_OK;
+  const auto it = st.groups.find({kind, st.found.back()});
+  if (it == st.groups.end()) return HL7C_OK;
+  std::vector<hl7c_text> a;
+  for (const std::string& x : it->second.aliases) a.push_back(view(x));
+  const hl7c_adt_group r{kind, 0, view(it->second.surviving), a.data(), static_cast<int64_t>(a.size())};
+  *found = 1;
+  return sink->group(sink->lib, &r);
+}
+int32_t mem_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
+  MemStore& st = mem(ctx);
+  ++st.puts;
+  if (st.fail_put) return st.fail_put;
+  MemGroup g{kind, std::string(surviving, static_cast<std::size_t>(surviving_len)), {}};
+  for (int64_t i = 0; i < n; ++i) g.aliases.push_back(own(aliases[i]));
+  st.groups[{kind, g.surviving}] = g;
+  for (const std::string& a : g.aliases) st.groups[{kind, a}] = g;
+  return HL7C_OK;
+}
+
+MemStore::MemStore() {
+  table = {sizeof(hl7c_adt_store), 0,           this,     mem_save_begin, mem_put_group, mem_put_placement, mem_put_closed,
+           mem_put_top,            mem_save_end, mem_load, mem_find_group, mem_put_merge};
+}
+
+// an ADT message of patient pid3 (MRG prior patient mrg), PV1-3 bed and PV1-19 visit at 2024-01-02 <hhmm> -05:00; control ID C<hhmm>
+std::string capi_adt(const std::string& ev, const std::string& pid3, const std::string& bed, const std::string& visit, const std::string& hhmm,
+                     const std::string& mrg = "") {
+  std::string m = "MSH|^~\\&|A|F|R|R|20240102" + hhmm + "00-0500||ADT^" + ev + "|C" + hhmm + "|P|2.6\rEVN|" + ev + "|20240102" + hhmm +
+                  "00-0500\rPID|1||" + pid3 + "^^^^MR\r";
+  if (!mrg.empty()) m += "MRG|" + mrg + "^^^^MR\r";
+  if (!bed.empty() || !visit.empty()) m += "PV1|1|I|" + bed + std::string(16, '|') + visit + "\r";
+  return m;
+}
+const std::string kCBedX = "EUH-4TN-T434", kCBedY = "EUH-4TN-T435", kCBedZ = "EUH-4TN-T436";
+
+hl7c_status add_at(hl7c_session* s, const std::string& m, int64_t off) {
+  return hl7c_session_add(s, m.data(), static_cast<int64_t>(m.size()), off, nullptr);
+}
+hl7c_adt_position position(const hl7c_session* s) {
+  hl7c_adt_position p{};
+  REQUIRE(hl7c_session_adt_position(s, &p).code == HL7C_OK);
+  return p;
+}
+int32_t col_named(const hl7c_batch* b, const char* name) {
+  for (int32_t c = 0; c < hl7c_batch_column_count(b); ++c) {
+    hl7c_column_desc d{};
+    REQUIRE(hl7c_column_info(b, c, -1, &d).code == HL7C_OK);
+    if (std::strcmp(d.name, name) == 0) return c;
+  }
+  FAIL("no column " << name);
+  return -1;
+}
+}  // namespace
+
+// frugal: verifies REQ-084  hl7c_session_adt_save writes the checkpoint through the table; a fresh session attached to the same store
+// and feed loads it (position equal) and, fed the messages after the checkpoint, stores the same batches as the first session
+TEST_CASE("c abi 10: checkpoint and load through an in-memory hl7c_adt_store continue with the same rows", "[capi][bed][req084]") {
+  hl7c_site* p = load_emory();
+  MemStore st;
+  hl7c_session *a = nullptr, *b = nullptr, *c = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &a).code == HL7C_OK);
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &b).code == HL7C_OK);
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &c).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(a, &st.table, "feed-a", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+  CHECK(position(a).committed == 0);
+  const std::vector<std::string> first = {capi_adt("A01", "P1", kCBedX, "V1", "0300"), capi_adt("A40", "P1", "", "", "0310", "P0"),
+                                          capi_adt("A01", "P2", kCBedY, "V2", "0320"), capi_adt("A03", "P2", "", "V2", "0325")};
+  for (std::size_t i = 0; i < first.size(); ++i) REQUIRE(add_at(a, first[i], 100 * static_cast<int64_t>(i + 1)).code == HL7C_OK);
+  CHECK(st.puts == 1);   // the merge, sent by the writer
+  REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);
+  REQUIRE(st.saves == 1);
+  REQUIRE(st.ck.count("feed-a") == 1);
+  const MemCheckpoint& k = st.ck["feed-a"];
+  CHECK(k.groups.size() == 1);
+  CHECK(k.placements.size() == 1);   // P1 in X
+  CHECK(k.closed.size() == 1);       // P2's stay, closed by the A03
+  CHECK(k.control_id == "C0325");
+  const hl7c_adt_position pa = position(a);
+  CHECK((pa.committed == 1 && pa.source_offset == 400 && pa.has_msh_time == 1));
+  CHECK(own(pa.control_id) == "C0325");
+  Taken t0;
+  take_all(a, t0);   // the rows so far: not compared
+
+  REQUIRE(hl7c_session_attach_adt_store(b, &st.table, "feed-a-other", 6, HL7C_ADT_WRITER, 0).code == HL7C_OK);   // feed_len 6: "feed-a"
+  int32_t loaded = -1;
+  REQUIRE(hl7c_session_adt_load(b, &loaded).code == HL7C_OK);
+  CHECK(loaded == 1);
+  CHECK(st.loads == 1);
+  const hl7c_adt_position pb = position(b);
+  CHECK((pb.committed == 1 && pb.source_offset == 400 && pb.has_msh_time == 1 && pb.msh_time_ns == pa.msh_time_ns));
+  CHECK(own(pb.control_id) == "C0325");
+  CHECK(counter(b, "adt_state.placements") == counter(a, "adt_state.placements"));
+  CHECK(counter(b, "adt_state.aliases") == 1);
+  const std::vector<std::string> more = {capi_adt("A08", "P0", kCBedX, "V1", "0330"),    // the alias in its bed: unchanged
+                                         capi_adt("A02", "P0", kCBedZ, "V1", "0340"),    // a move, as P1
+                                         capi_adt("A13", "P2", kCBedY, "V2", "0345"),    // the closed stay reopened
+                                         capi_adt("A03", "P2", "", "V2", "0350")};       // its end, with the stay's start
+  for (std::size_t i = 0; i < more.size(); ++i) {
+    REQUIRE(add_at(a, more[i], 500 + 100 * static_cast<int64_t>(i)).code == HL7C_OK);
+    REQUIRE(add_at(b, more[i], 500 + 100 * static_cast<int64_t>(i)).code == HL7C_OK);
+  }
+  Taken ta, tb;
+  take_all(a, ta);
+  take_all(b, tb);
+  const int32_t nb = hl7c_session_bed_count(a);
+  CHECK(hl7c_batch_row_count(ta.b[static_cast<std::size_t>(nb + 1)]) >= 3);   // visit_to_bed rows: the move, the A13, the end
+  CHECK(spans_of(ta) == spans_of(tb));
+  // a reloaded session saves the same checkpoint
+  REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);
+  const MemCheckpoint ka = st.ck["feed-a"];
+  REQUIRE(hl7c_session_adt_save(b).code == HL7C_OK);
+  CHECK(st.ck["feed-a"].control_id == ka.control_id);
+  CHECK(st.ck["feed-a"].placements.size() == ka.placements.size());
+  CHECK(st.ck["feed-a"].groups.size() == ka.groups.size());
+  // a feed with no checkpoint: loaded 0, the state unchanged
+  REQUIRE(hl7c_session_attach_adt_store(c, &st.table, "feed-none", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+  loaded = -1;
+  REQUIRE(hl7c_session_adt_load(c, &loaded).code == HL7C_OK);
+  CHECK(loaded == 0);
+  CHECK(position(c).committed == 0);
+  CHECK(hl7c_session_adt_load(c, nullptr).code == HL7C_OK);   // loaded may be NULL
+  hl7c_session_free(a);
+  hl7c_session_free(b);
+  hl7c_session_free(c);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies REQ-084  a reader session that meets an ID it does not know asks the store (find_group) once; the group the writer
+// session put (put_merge) joins its state, so its visit_to_bed row carries the surviving ID
+TEST_CASE("c abi 10: a reader's miss installs the group the writer put", "[capi][bed][req084]") {
+  hl7c_site* p = load_emory();
+  MemStore st;
+  hl7c_session *w = nullptr, *r = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &w).code == HL7C_OK);
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &r).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(w, &st.table, "feed-w", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(r, &st.table, "feed-r", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+  REQUIRE(add_at(w, capi_adt("A01", "P1", kCBedX, "V1", "0300"), 0).code == HL7C_OK);
+  REQUIRE(add_at(w, capi_adt("A40", "P1", "", "", "0400", "P0"), 0).code == HL7C_OK);
+  REQUIRE(st.puts == 1);
+  REQUIRE(st.groups.count({HL7C_ADT_PATIENT, "P0"}) == 1);
+  CHECK(st.groups[{HL7C_ADT_PATIENT, "P0"}].surviving == "P1");
+  CHECK(st.groups[{HL7C_ADT_PATIENT, "P0"}].aliases == std::vector<std::string>{"P0"});
+  CHECK(st.finds == 0);   // the writer never looks up
+  REQUIRE(add_at(r, capi_adt("A01", "P0", kCBedY, "V9", "0410"), 0).code == HL7C_OK);
+  CHECK(st.found == std::vector<std::string>{"P0", "V9"});   // P0 a hit, V9 a miss
+  CHECK(counter(r, "adt_state.aliases") == 1);
+  REQUIRE(add_at(r, capi_adt("A08", "P1", kCBedY, "V9", "0420"), 0).code == HL7C_OK);   // the survivor's own name: known, no lookup
+  CHECK(st.finds == 2);
+  CHECK(st.puts == 1);   // a reader never sends a merge
+  Taken t;
+  take_all(r, t);
+  const hl7c_batch* v2b = t.b[static_cast<std::size_t>(hl7c_session_bed_count(r) + 1)];
+  REQUIRE(hl7c_batch_row_count(v2b) == 1);   // the start; the A08 in the same bed is unchanged
+  CHECK(str_cell(v2b, col_named(v2b, "patient_id"), 0) == "P1");
+  hl7c_session_free(w);
+  hl7c_session_free(r);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies REQ-084  a failing callback returns HL7C_E_STORE with its code, the message state as documented (find_group: rolled
+// back; put_merge after the commit: committed); a failed save leaves the previous checkpoint (save_end with commit 0); a failed or
+// rejected load leaves the state; a store breaking the protocol is HL7C_E_STORE, position HL7C_E_ARG; argument checks
+TEST_CASE("c abi 10: a failing hl7c_adt_store callback returns HL7C_E_STORE with its code", "[capi][bed][req084]") {
+  hl7c_site* p = load_emory();
+  MemStore st;
+  hl7c_session *r = nullptr, *w = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &r).code == HL7C_OK);
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &w).code == HL7C_OK);
+  // argument checks
+  CHECK(hl7c_session_attach_adt_store(nullptr, &st.table, "f", -1, HL7C_ADT_READER, 0).code == HL7C_E_ARG);
+  hl7c_adt_store bad = st.table;
+  bad.size = sizeof(hl7c_adt_store) - 1;
+  hl7c_status s = hl7c_session_attach_adt_store(r, &bad, "f", -1, HL7C_ADT_READER, 0);
+  CHECK((s.code == HL7C_E_ARG && s.position == 1));
+  bad = st.table;
+  bad.find_group = nullptr;
+  CHECK(hl7c_session_attach_adt_store(r, &bad, "f", -1, HL7C_ADT_READER, 0).position == 1);
+  s = hl7c_session_attach_adt_store(r, &st.table, nullptr, 0, HL7C_ADT_READER, 0);
+  CHECK((s.code == HL7C_E_ARG && s.position == 2));
+  s = hl7c_session_attach_adt_store(r, &st.table, "f", -1, 7, 0);
+  CHECK((s.code == HL7C_E_ARG && s.position == 4));
+  s = hl7c_session_adt_save(r);   // nothing attached yet
+  CHECK((s.code == HL7C_E_ARG && s.position == 0));
+  int32_t loaded = -1;
+  s = hl7c_session_adt_load(r, &loaded);
+  CHECK((s.code == HL7C_E_ARG && s.position == 0 && loaded == 0));
+  CHECK(hl7c_session_adt_save(nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_session_adt_load(nullptr, nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_session_adt_position(nullptr, nullptr).code == HL7C_E_ARG);
+  s = hl7c_session_adt_position(r, nullptr);
+  CHECK((s.code == HL7C_E_ARG && s.position == 1));
+
+  // reader: find_group fails -> the message is rolled back
+  REQUIRE(hl7c_session_attach_adt_store(r, &st.table, "feed-r", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+  REQUIRE(add_at(r, capi_adt("A01", "P1", kCBedX, "V1", "0300"), 10).code == HL7C_OK);
+  const int64_t msgs0 = counter(r, "messages"), v2b0 = counter(r, "visit_to_bed.rows");
+  st.fail_find = 77;
+  hl7c_outcome oc{};
+  oc.rows = -5;
+  s = hl7c_session_add(r, capi_adt("A01", "P7", kCBedY, "V7", "0310").data(),
+                       static_cast<int64_t>(capi_adt("A01", "P7", kCBedY, "V7", "0310").size()), 20, &oc);
+  CHECK((s.code == HL7C_E_STORE && s.position == 77));
+  CHECK(oc.rows == -5);   // *out not written
+  CHECK(counter(r, "messages") == msgs0);
+  CHECK(counter(r, "visit_to_bed.rows") == v2b0);
+  CHECK(own(position(r).control_id) == "C0300");   // the position stays at the last committed message
+  st.fail_find = 0;
+  REQUIRE(add_at(r, capi_adt("A01", "P7", kCBedY, "V7", "0310"), 20).code == HL7C_OK);   // added again
+  CHECK(counter(r, "visit_to_bed.rows") == v2b0 + 1);
+  // add_many: the failing message's index; the ones before it stay added
+  st.fail_find = 0;
+  const std::string m1 = capi_adt("A08", "P7", kCBedY, "V7", "0320"), m2 = capi_adt("A01", "P8", kCBedZ, "V8", "0330");
+  const char* msgs[] = {m1.data(), m2.data()};
+  const size_t lens[] = {m1.size(), m2.size()};
+  st.fail_find = 78;   // m1 knows its IDs (no lookup); m2's P8 is new
+  s = hl7c_session_add_many(r, msgs, lens, nullptr, 2, nullptr);
+  CHECK((s.code == HL7C_E_STORE && s.position == 1));
+  CHECK(counter(r, "messages") == msgs0 + 2);
+  st.fail_find = 0;
+  // a protocol break: found without a group -> HL7C_E_STORE, position HL7C_E_ARG; rolled back
+  st.found_without_group = true;
+  s = add_at(r, capi_adt("A01", "P9", kCBedZ, "V9", "0340"), 30);
+  CHECK((s.code == HL7C_E_STORE && s.position == HL7C_E_ARG));
+  CHECK(counter(r, "messages") == msgs0 + 2);
+  st.found_without_group = false;
+
+  // writer: put_merge fails after the commit -> the message is committed
+  REQUIRE(hl7c_session_attach_adt_store(w, &st.table, "feed-w", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+  REQUIRE(add_at(w, capi_adt("A01", "P1", kCBedX, "V1", "0300"), 10).code == HL7C_OK);
+  st.fail_put = 79;
+  s = add_at(w, capi_adt("A40", "P1", kCBedX, "V1", "0310", "P0"), 20);
+  CHECK((s.code == HL7C_E_STORE && s.position == 79));
+  CHECK(counter(w, "messages") == 2);   // committed: counted, its rows stored, the state moved on
+  CHECK(counter(w, "adt_state.aliases") == 1);
+  CHECK(own(position(w).control_id) == "C0310");
+  st.fail_put = 0;
+  Taken t;
+  take_all(w, t);
+  CHECK(hl7c_batch_row_count(t.b[static_cast<std::size_t>(hl7c_session_bed_count(w))]) == 2);   // both adt_event rows
+
+  // save: a failing put -> save_end(commit 0), the previous checkpoint stays
+  REQUIRE(hl7c_session_adt_save(w).code == HL7C_OK);
+  REQUIRE(st.saves == 1);
+  REQUIRE(add_at(w, capi_adt("A01", "P2", kCBedY, "V2", "0320"), 30).code == HL7C_OK);
+  st.fail_put_placement = 80;
+  s = hl7c_session_adt_save(w);
+  CHECK((s.code == HL7C_E_STORE && s.position == 80));
+  CHECK(st.aborts == 1);
+  CHECK(st.saves == 1);
+  CHECK(st.ck["feed-w"].control_id == "C0310");
+  st.fail_put_placement = 0;
+  st.fail_save_begin = 81;   // save_begin fails: no save_end
+  s = hl7c_session_adt_save(w);
+  CHECK((s.code == HL7C_E_STORE && s.position == 81 && st.aborts == 1));
+  st.fail_save_begin = 0;
+  REQUIRE(hl7c_session_adt_save(w).code == HL7C_OK);
+  CHECK(st.ck["feed-w"].control_id == "C0320");
+
+  // load: a failing load, then a rejected checkpoint (another format_version): HL7C_E_STORE, the state unchanged
+  hl7c_session* f = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &f).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(f, &st.table, "feed-w", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+  REQUIRE(add_at(f, capi_adt("A01", "Q1", kCBedZ, "W1", "0200"), 5).code == HL7C_OK);
+  st.fail_load = 82;
+  loaded = -1;
+  s = hl7c_session_adt_load(f, &loaded);
+  CHECK((s.code == HL7C_E_STORE && s.position == 82 && loaded == 0));
+  CHECK(own(position(f).control_id) == "C0200");
+  st.fail_load = 0;
+  st.ck["feed-w"].meta.format_version += 1;
+  s = hl7c_session_adt_load(f, &loaded);
+  CHECK((s.code == HL7C_E_STORE && s.position == -1 && loaded == 0));
+  CHECK(own(position(f).control_id) == "C0200");
+  CHECK(counter(f, "adt_state.placements") == 1);
+  st.ck["feed-w"].meta.format_version -= 1;
+  REQUIRE(hl7c_session_adt_load(f, &loaded).code == HL7C_OK);
+  CHECK(loaded == 1);
+  CHECK(own(position(f).control_id) == "C0320");
+  CHECK(counter(f, "adt_state.placements") == 2);   // P1 in X, P2 in Y (Q1 gone with the replaced state)
+  hl7c_session_free(f);
+  hl7c_session_free(r);
+  hl7c_session_free(w);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies REQ-084  attach with NULL detaches: no store call afterwards (checkpoint_every included), save and load refuse
+TEST_CASE("c abi 10: attaching NULL detaches the hl7c_adt_store", "[capi][bed][req084]") {
+  hl7c_site* p = load_emory();
+  MemStore st;
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(s, &st.table, "feed", -1, HL7C_ADT_WRITER, 1).code == HL7C_OK);
+  REQUIRE(add_at(s, capi_adt("A01", "P1", kCBedX, "V1", "0300"), 0).code == HL7C_OK);
+  CHECK(st.saves == 1);   // checkpoint_every 1
+  REQUIRE(hl7c_session_attach_adt_store(s, nullptr, nullptr, 0, 99, 0).code == HL7C_OK);   // feed, role ignored
+  REQUIRE(add_at(s, capi_adt("A40", "P1", "", "", "0310", "P0"), 0).code == HL7C_OK);
+  REQUIRE(add_at(s, capi_adt("A01", "P2", kCBedY, "V2", "0320"), 0).code == HL7C_OK);
+  CHECK((st.saves == 1 && st.puts == 0 && st.finds == 0 && st.loads == 0));
+  CHECK(counter(s, "adt_state.aliases") == 1);   // the merge happened in the state, nothing sent
+  CHECK(hl7c_session_adt_save(s).code == HL7C_E_ARG);
+  CHECK(hl7c_session_adt_load(s, nullptr).code == HL7C_E_ARG);
+  CHECK(hl7c_session_attach_adt_store(s, nullptr, nullptr, 0, 0, 0).code == HL7C_OK);   // detaching twice: fine
+  hl7c_session_free(s);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies REQ-084  the site-extractor forms: a plan extractor refuses them; a site extractor checkpoints every 2 messages,
+// reports a failing put_merge from store_outputs as hl7c_session_add does, and a second one loads the checkpoint
+TEST_CASE("c abi 10: the ADT store on a site extractor", "[capi][bed][req084]") {
+  hl7c_site* p = load_emory();
+  MemStore st;
+  hl7c_parse_plan_extractor* pe = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &pe).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_attach_adt_store(pe, &st.table, "f", -1, HL7C_ADT_WRITER, 0).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_attach_adt_store(nullptr, &st.table, "f", -1, HL7C_ADT_WRITER, 0).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_adt_save(pe).code == HL7C_E_ARG);
+  CHECK(hl7c_parse_plan_extractor_adt_load(pe, nullptr).code == HL7C_E_ARG);
+  hl7c_adt_position pos{};
+  CHECK(hl7c_parse_plan_extractor_adt_position(pe, &pos).code == HL7C_E_ARG);
+  hl7c_parse_plan_extractor_free(pe);
+
+  const char* want[] = {"adt_event", "visit_to_bed"};
+  hl7c_parse_plan_extractor *e = nullptr, *e2 = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_open(p, want, 2, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_open(p, want, 2, &e2).code == HL7C_OK);
+  hl7c_batch* b[2] = {nullptr, nullptr};
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_ADT_EVENT, &b[0]).code == HL7C_OK);
+  REQUIRE(hl7c_batch_create(HL7C_RECORD_VISIT_TO_BED, &b[1]).code == HL7C_OK);
+  const auto put = [&](hl7c_parse_plan_extractor* x, const std::string& m, int64_t off) {
+    return hl7c_parse_plan_extractor_store_outputs(x, m.data(), static_cast<int64_t>(m.size()), off, b, nullptr);
+  };
+  CHECK(hl7c_parse_plan_extractor_adt_save(e).code == HL7C_E_ARG);   // nothing attached
+  REQUIRE(hl7c_parse_plan_extractor_attach_adt_store(e, &st.table, "feed-x", -1, HL7C_ADT_WRITER, 2).code == HL7C_OK);
+  REQUIRE(put(e, capi_adt("A01", "P1", kCBedX, "V1", "0300"), 10).code == HL7C_OK);
+  CHECK(st.saves == 0);
+  REQUIRE(put(e, capi_adt("A01", "P2", kCBedY, "V2", "0310"), 20).code == HL7C_OK);
+  CHECK(st.saves == 1);   // every 2 messages
+  st.fail_put = 83;
+  const hl7c_status s = put(e, capi_adt("A40", "P1", "", "", "0320", "P0"), 30);
+  CHECK((s.code == HL7C_E_STORE && s.position == 83));
+  st.fail_put = 0;
+  REQUIRE(hl7c_parse_plan_extractor_adt_position(e, &pos).code == HL7C_OK);
+  CHECK((pos.committed == 1 && pos.source_offset == 30 && own(pos.control_id) == "C0320"));   // committed
+  REQUIRE(hl7c_parse_plan_extractor_adt_save(e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_attach_adt_store(e2, &st.table, "feed-x", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
+  int32_t loaded = 0;
+  REQUIRE(hl7c_parse_plan_extractor_adt_load(e2, &loaded).code == HL7C_OK);
+  CHECK(loaded == 1);
+  hl7c_adt_position p2{};
+  REQUIRE(hl7c_parse_plan_extractor_adt_position(e2, &p2).code == HL7C_OK);
+  CHECK((p2.committed == 1 && p2.source_offset == 30 && own(p2.control_id) == "C0320"));
+  CHECK(st.ck["feed-x"].groups.size() == 1);   // the merge the failed put_merge dropped is in the checkpoint
+  REQUIRE(hl7c_parse_plan_extractor_attach_adt_store(e, nullptr, nullptr, 0, 0, 0).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_adt_save(e).code == HL7C_E_ARG);
+  hl7c_batch_free(b[0]);
+  hl7c_batch_free(b[1]);
+  hl7c_parse_plan_extractor_free(e);
+  hl7c_parse_plan_extractor_free(e2);
+  hl7c_site_free(p);
+}
+
+// ---- ABI 10: hl7c_format_time (ISS-556) ----
+
+namespace {
+// the texts of hl7c_format_time on ns (an empty text: null, given as "<null>")
+std::vector<std::string> c_format(const hl7c_site* site, const std::vector<int64_t>& ns, int32_t style, int32_t zone) {
+  std::string buf(ns.size() * HL7C_TIME_TEXT_MAX, '\0');
+  std::vector<int64_t> off(ns.size() + 1, -1);
+  REQUIRE(hl7c_format_time(site, ns.data(), static_cast<int64_t>(ns.size()), style, zone, buf.data(), static_cast<int64_t>(buf.size()),
+                           off.data()).code == HL7C_OK);
+  std::vector<std::string> out;
+  for (std::size_t i = 0; i < ns.size(); ++i)
+    out.push_back(off[i + 1] == off[i] ? "<null>" : buf.substr(static_cast<std::size_t>(off[i]), static_cast<std::size_t>(off[i + 1] - off[i])));
+  return out;
+}
+}  // namespace
+
+// frugal: verifies ISS-556  both styles, both zones, a named-zone and a fixed-offset site, DST transitions, null; buffer and arguments
+TEST_CASE("c abi 10: hl7c_format_time formats with the site zone's rules", "[capi][iss556]") {
+  hl7c_site* ny = load_emory();
+  std::string js = emory_profile_json();
+  const std::string tz = R"("tz":{"repair":[{"snap_offset_minutes":1}],"zone":"America/New_York"})";
+  const std::size_t at = js.find(tz);
+  REQUIRE(at != std::string::npos);
+  js.replace(at, tz.size(), R"("tz":{"fixed_offset_minutes":-330})");
+  hl7c_site* fx = nullptr;
+  REQUIRE(hl7c_site_load(js.data(), static_cast<int64_t>(js.size()), &fx, nullptr).code == HL7C_OK);
+  const int64_t s = 1'000'000'000;
+  const std::vector<int64_t> ns = {946746000 * s, INT64_MIN, 946746000 * s + 123456789, 1710053999 * s, 1710054000 * s,
+                                   1730613599 * s, 1730613600 * s};
+  CHECK(c_format(ny, ns, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE) ==
+        std::vector<std::string>{"2000-01-01T12:00:00-05:00", "<null>", "2000-01-01T12:00:00.123456789-05:00", "2024-03-10T01:59:59-05:00",
+                                 "2024-03-10T03:00:00-04:00", "2024-11-03T01:59:59-04:00", "2024-11-03T01:00:00-05:00"});
+  CHECK(c_format(ny, ns, HL7C_TIME_HL7, HL7C_TIME_ZONE_SITE)[0] == "20000101120000-0500");
+  CHECK(c_format(ny, ns, HL7C_TIME_ISO, HL7C_TIME_ZONE_UTC)[0] == "2000-01-01T17:00:00Z");
+  CHECK(c_format(ny, ns, HL7C_TIME_HL7, HL7C_TIME_ZONE_UTC)[2] == "20000101170000.123456789+0000");
+  CHECK(c_format(nullptr, ns, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE)[0] == "2000-01-01T17:00:00Z");   // no site: UTC
+  CHECK(c_format(fx, ns, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE)[0] == "2000-01-01T11:30:00-05:30");
+  CHECK(c_format(fx, ns, HL7C_TIME_HL7, HL7C_TIME_ZONE_SITE)[3] == "20240310012959-0530");
+  // a buffer too small: HL7C_E_RANGE at the first value that does not fit, the earlier ones written
+  char small[30];
+  int64_t off[8] = {};
+  hl7c_status st = hl7c_format_time(ny, ns.data(), 3, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, small, sizeof small, off);
+  CHECK((st.code == HL7C_E_RANGE && st.position == 2 && off[1] == 25 && off[2] == 25));
+  CHECK(hl7c_format_time(ny, nullptr, 0, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, nullptr, 0, off).code == HL7C_OK);   // n 0
+  CHECK(off[0] == 0);
+  CHECK(hl7c_format_time(ny, nullptr, 1, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, small, 30, off).position == 1);
+  CHECK(hl7c_format_time(ny, ns.data(), -1, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, small, 30, off).position == 2);
+  CHECK(hl7c_format_time(ny, ns.data(), 1, 7, HL7C_TIME_ZONE_SITE, small, 30, off).position == 3);
+  CHECK(hl7c_format_time(ny, ns.data(), 1, HL7C_TIME_ISO, 7, small, 30, off).position == 4);
+  CHECK(hl7c_format_time(ny, ns.data(), 1, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, nullptr, 30, off).position == 5);
+  CHECK(hl7c_format_time(ny, ns.data(), 1, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, small, -1, off).position == 6);
+  st = hl7c_format_time(ny, ns.data(), 1, HL7C_TIME_ISO, HL7C_TIME_ZONE_SITE, small, 30, nullptr);
+  CHECK((st.code == HL7C_E_ARG && st.position == 7));
+  hl7c_site_free(fx);
+  hl7c_site_free(ny);
+}

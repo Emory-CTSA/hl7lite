@@ -101,6 +101,17 @@ TimeParser::TimeParser(const TzSpec& tz) {
   }
 }
 
+// frugal: ISS-556  the last span whose begin is at or before u_s (spans_ ascending, the first begins at -inf)
+int TimeParser::utc_offset_seconds(std::int64_t u_s) const {
+  if (spans_.empty()) return fixed_min_ * 60;
+  std::size_t lo = 0, hi = spans_.size() - 1;
+  while (lo < hi) {
+    const std::size_t mid = (lo + hi + 1) / 2;
+    if (spans_[mid].begin <= u_s) lo = mid; else hi = mid - 1;
+  }
+  return spans_[lo].offset;
+}
+
 // frugal: ISS-267  Effective fold anchor keys for one fold of fold_minutes (L), derived per fold, never per zone.
 // K_eff = min(K, L); D_eff = min(D, L - K_eff), D absent -> L - K_eff; W absent -> max(D_eff, K_eff).
 TimeParser::FoldKeys TimeParser::fold_keys(int fold_minutes) const {

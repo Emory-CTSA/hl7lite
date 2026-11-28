@@ -4853,6 +4853,46 @@ TEST_CASE("store_record: a versioned binding is checked once per (version, batch
   CHECK(b.rows() == 4);
 }
 
+// frugal: verifies ISS-555
+TEST_CASE("store_record: a versioned binding passed with another batch is a new version (core owns the ISS-416 rule)") {
+  using SB = ParsePlanExtractor::StoreBinding;
+  using SE = ParsePlanExtractor::StoreError;
+  const string text = msg("2.6", "OBX|1|NM|X^Y||12.5");
+  constexpr ColumnDesc kStr = {"s", HL7C_T_STRING, HL7C_T_STRING, true};
+  const ColumnDesc as_text[] = {kStr, kExtras};       // a nullable string column: the item is a text item for this batch
+  const ColumnDesc as_plan[] = {kF32[0], kExtras};    // a float column: the same item is a plan item
+  const ColumnDesc wide[] = {kF32[0], kF32[0], kExtras};
+  SB sb;
+  sb.items = {{kObx, 5, 0, 1}};
+  sb.extras_col = 1;
+  sb.version = 1;
+  Rig r;
+  RecordBatch t{as_text}, p{as_plan}, w{wide};
+  ParsePlanExtractor::StoreCounts n;
+  const auto put = [&](RecordBatch& x, std::uint64_t id) {
+    sb.batch_id = id;   // the owner names the batch; it does not touch version
+    return r.ex.store_record(text, r.m, x, sb, ParsePlanExtractor::kNoRowTag, r.rep, n).error;
+  };
+  REQUIRE(put(t, 1) == SE::none);
+  const std::uint64_t v1 = sb.version;
+  REQUIRE(put(t, 1) == SE::none);
+  CHECK(sb.version == v1);   // the same batch: the same version (the check is skipped)
+  REQUIRE(put(p, 2) == SE::none);   // a second batch: a new version, the binding re-checked and the item re-resolved
+  CHECK(sb.version == v1 + 1);
+  CHECK(sb.items[0].kind == SB::plan);
+  CHECK(cell<float>(p, 0, 0) == 12.5f);   // stored as a number, not through the text item the first batch prepared
+  CHECK(put(w, 3) == SE::binding);   // a third batch with an uncovered column: re-checked
+  CHECK(sb.version == v1 + 2);
+  REQUIRE(put(t, 1) == SE::none);
+  CHECK(sb.items[0].kind == SB::text);
+  CHECK(t.rows() == 3);
+  SB plain = sb;   // version 0: compared every call, never bumped
+  plain.version = 0;
+  plain.batch_id = 9;
+  REQUIRE(r.ex.store_record(text, r.m, p, plain, ParsePlanExtractor::kNoRowTag, r.rep, n).error == SE::none);
+  CHECK(plain.version == 0);
+}
+
 // frugal: verifies ISS-462
 TEST_CASE("store_record: the bind check rejects an item with no column and one whose column range wraps") {
   using SB = ParsePlanExtractor::StoreBinding;

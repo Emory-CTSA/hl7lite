@@ -24,7 +24,7 @@ anything other than `hl7c_*`; `abi_surface_detects_foreign_export` proves that c
 
 ## Compatibility test (ISS-186)
 Proves that additive ABI changes do not break existing clients, and that a new client can cope with an older library.
-Baseline: `eval/tests/core/compat/abi8/` holds the frozen `hl7core_c.h` / `hl7core/generated/records/hl7core_schema.h` of ABI 8 and
+Baseline (at ABI 10: `compat/abi10/`, with `compat/abi9/` and `compat/abi8/` skipped as written): `eval/tests/core/compat/abi8/` holds the frozen `hl7core_c.h` / `hl7core/generated/records/hl7core_schema.h` of ABI 8 and
 its own old client and stand-ins (README there); `compat/abi7/`, `compat/abi6/` and `compat/abi5/` (headers, client, stand-ins as
 written for those ABIs) are skipped from ABI 8, 7 and 6 on. The entries below are named for ABI 6 as they were written; at ABI 8
 read `abi8`, and the detection test runs `abi8/older_lib_shim.c` (an ABI 7 library, refused; the ABI 8 shape; a non-hl7core module).
@@ -50,7 +50,48 @@ ctest entries (for the baseline whose `HL7C_ABI_VERSION` equals the live one):
 When to pin: at each ABI bump, add `compat/abi<N+1>/` as its README says. A baseline of another ABI version is skipped, since a bump
 may break. Inside one ABI the baseline stays untouched: if `abi_compat_*` fails, the change is not additive; revert it or bump.
 
-## ABI 9 (current; `HL7C_ABI_VERSION` 9; ISS-506, ISS-507; plan `.frugal/plans/adt-state-redesign.md` stage 2, X2)
+## ABI 10 (current; `HL7C_ABI_VERSION` 10; REQ-084, DES-059, ISS-496; plan `.frugal/plans/concurrent-humming-giraffe.md` design 3)
+The ADT store: a session's ADT state and resume position kept in a store the caller implements as a table of C callbacks, so a
+restarted process continues the stream (checkpoint per feed; merge groups shared by the feeds of a store, one writer). Additions
+only; the version is bumped so a client can tell a library with the store from one without (owner plan). Snapshot
+`eval/tests/core/abi_surface.txt` regenerated (`abi_surface_update`: the version line plus the added items); SOVERSION 10 follows
+the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_compat_abi10`, `_surface`, `_detects_break`,
+`abi_compat_older_library_detection` refusing an ABI 9 stand-in); `compat/abi9/` stays as written and is skipped from ABI 10 on.
+`abi_surface_test` now parses function-pointer struct fields (name, then the type as `int32_t (*)(void*, ...)`).
+- Added, `HL7C_E_STORE = 8` (`hl7c_result`): the attached store failed; position = the nonzero code its callback returned, or -1
+  when the library rejected the checkpoint it loaded (another `format_version`, `hash_rule` or `visit_id_sources`, an
+  inconsistent one, or a crafted hash chain). A store that breaks the callback protocol (a found checkpoint without its meta, a
+  found group not pushed) gives position `HL7C_E_ARG`.
+- Added, records (the fields of `hl7core::AdtSnapshot`): `hl7c_text` (pointer plus length), `hl7c_adt_position` (committed,
+  source offset, MSH-7, MSH-10), `hl7c_adt_meta` (format version, hash rule, visit ID sources, position), `hl7c_adt_group`,
+  `hl7c_adt_bed`, `hl7c_adt_placement`, `hl7c_adt_closed`, `hl7c_adt_top`; defines `HL7C_ADT_PATIENT/VISIT/ACCOUNT` (1..3),
+  `HL7C_ADT_WRITER` (0), `HL7C_ADT_READER` (1).
+- Added, `hl7c_adt_store`: `size` (versions the table: the library reads only the callbacks `size` covers), `ctx`, and
+  `save_begin(feed, meta)`, `put_group`, `put_placement`, `put_closed`, `put_top`, `save_end(commit)` (commit 0 after a failed put:
+  the store discards the partial save), `load(feed, sink, &found)`, `find_group(kind, text, sink, &found)`,
+  `put_merge(kind, surviving, aliases, n)`; `hl7c_adt_sink` (the library's callbacks a store pushes a checkpoint or a group
+  through). Texts cross as pointer plus length, valid during the call. Callbacks return `HL7C_OK` or a nonzero code.
+- Added, functions: `hl7c_session_attach_adt_store(s, store, feed, feed_len, role, checkpoint_every)` (NULL store detaches),
+  `hl7c_session_adt_save` (a checkpoint), `hl7c_session_adt_load(s, &loaded)`, `hl7c_session_adt_position(s, &pos)`, and the
+  site-extractor forms `hl7c_parse_plan_extractor_attach_adt_store`, `_adt_save`, `_adt_load`, `_adt_position` (`HL7C_E_ARG` for a
+  plan extractor, as `_reset_adt_state`). The adapter (`cabi/src/adt_store_adapter.cpp`, `CAdtStore`; owner review 2026-11-28: beside
+  `batch_internal.hpp`, so `c_api.cpp` keeps the thin entries) implements `hl7core::AdtStore` over the table.
+- Added, time formatting (ISS-556, owner review 2026-11-28): `hl7c_format_time(site, ns, n, style, zone, buf, cap, offsets)` with
+  `HL7C_TIME_ISO` / `HL7C_TIME_HL7`, `HL7C_TIME_ZONE_SITE` / `HL7C_TIME_ZONE_UTC` and `HL7C_TIME_TEXT_MAX` (40): epoch ns
+  (INT64_MIN = null, an empty text) to text with the zone rules parsing uses (core `TimeFormatter`, `TimeParser::utc_offset_seconds`:
+  the site's tzdb spans or fixed offset), into the caller's buffer and n + 1 offsets; `HL7C_E_RANGE` at the first value that does
+  not fit. Output as Python `format_time` gave it (trimmed fraction; iso `Z` for UTC, a site with no zone or a fixed offset of 0,
+  else `+hh:mm`; hl7 `+hhmm`). Python `hl7core.format_time` is now a thin call through it (was zoneinfo, ISS-244, ISS-245).
+- Core moves with no C signature change (CON-010, owner review 2026-11-28): the plan extractor's object graph (site JSON or the
+  default UTC site, TimeParser, EngineContext, extractor, value rules) is built by core `PlanExtractorHolder` (ISS-554); the
+  store-binding version rule (ISS-416: a versioned binding passed with another batch is a new version) is applied by core
+  `store_record` (`StoreBinding::last_batch_id`, ISS-555) instead of `hl7c_parse_plan_extractor_store`.
+- Behaviour of existing calls with a store attached (session.hpp): `hl7c_session_add` and `hl7c_parse_plan_extractor_store_outputs`
+  return `HL7C_E_STORE` (position = the code; `*out` not written) when find_group failed (the message rolled back) or when
+  put_merge or a `checkpoint_every` save failed (the message committed); `hl7c_session_add_many` stops there with `HL7C_E_STORE`,
+  position = the message index. With no store attached nothing changes.
+
+## ABI 9 (frozen; `HL7C_ABI_VERSION` 9; ISS-506, ISS-507; plan `.frugal/plans/adt-state-redesign.md` stage 2, X2)
 One ABI step for the visit-to-bed rows (owner 2026-11-24, `adt-end-row.md` Q9). Snapshot `eval/tests/core/abi_surface.txt`
 regenerated once with `--allow-breaking` (5 lines: the version, the flag, the record enumerator, the outcome field and its offset);
 SOVERSION 9 follows the header; compat baseline `eval/tests/core/compat/abi9/` pinned (ctest `abi_compat_abi9`, `_surface`,
