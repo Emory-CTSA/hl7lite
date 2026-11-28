@@ -1,0 +1,16 @@
+[
+  {"ref": "$req", "type": "req", "title": "ADT state survives a process restart through a checkpoint and a store adapter",
+   "body": "Owner 2026-11-23/28 (ISS-496): a session saves its ADT state (open placements, merge groups with the ID text of every name, stays closed in the last 24 h of message time, stale-rule times, resume position: source_offset, MSH-10, MSH-7) to a store through an adapter interface, and loads it at start-up. Merge groups are shared across feeds with one writer; readers reread the store on a miss.\n\nAcceptance: for each corpus file and sampled k, a session restored from a checkpoint at message k and fed messages k+1.. emits the same rows as an uninterrupted session, and its state dump is equal (ctest core:adt_restore).",
+   "needs": ["impl", "test"], "links": {"part_of": ["CAP-003"]}},
+  {"ref": "$des", "type": "design", "title": "ADT snapshot in core, store vtable in the C ABI, DuckDB/SQLite adapters in an optional hl7store library",
+   "body": "Plan .frugal/plans/concurrent-humming-giraffe.md. Core (no dependencies): plain AdtSnapshot (groups, placements, closed stays, stale tops, position) with AdtState export/import; abstract AdtStore (save, load, find_group on a reader miss, put_merge at the writer's commit); checkpoint_every. C ABI 10: hl7c_adt_store vtable any language can implement. tools/store (HL7CORE_BUILD_STORE, off by default): one DDL, DuckDB adapter first, then SQLite; PostgreSQL/TSDB later as adapters. Persistence stays outside the core as DES-008 says. Restart = load checkpoint, caller re-feeds messages after the position. Identity hashes the ID text only (one assigning authority per deployment). Closed stays let an A13 reopen a stay with its original start time; the A13 row itself is unchanged (ISS-517 consumer rule).",
+   "links": {"implements": ["$req"], "part_of": ["$req"]}},
+  {"ref": "$tres", "type": "issue", "title": "TimeResolver per-sender time-fold state starts empty after a process restart",
+   "tags": ["bug"],
+   "body": "Found while planning ISS-496 (owner 2026-11-28: separate item). The per-sender TimeResolver state (extract_site.cpp tres_, DST fold window) is in memory only, like the ADT state was; after a restart the fold window is lost. Follow-up for phase F: add it to the checkpoint.",
+   "links": {"part_of": ["CAP-003"]}},
+  {"ref": "$lru", "type": "issue", "title": "Merge-group eviction (LRU) once real-feed merge counts exist",
+   "tags": ["task"],
+   "body": "Follow-up from ISS-497 (owner 2026-11-28). Evict least-recently-used merge groups from memory, backed by the store (reader reload on a miss), once the owner has measured merges per day and how long after a merge a prior ID is still named on the real feed.",
+   "links": {"part_of": ["REQ-080"]}}
+]
