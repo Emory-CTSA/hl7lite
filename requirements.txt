@@ -24,3 +24,6 @@ pytest==9.0.2
 pytest-cov==7.1.0
 coverage==7.17.3
 ruff==0.15.14
+# REQ-084: the store wheel (tools/build_store_wheel.sh) bundles libduckdb with auditwheel repair (patchelf rewrites the RUNPATH)
+auditwheel==6.8.2
+patchelf==0.19.3.0

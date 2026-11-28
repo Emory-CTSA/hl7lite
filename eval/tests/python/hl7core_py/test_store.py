@@ -290,3 +290,102 @@ def test_store_stays_alive_while_attached(prof, tmp_path, Store, name):
     t = hc.Session(prof)
     t.attach_adt_store(Store(path), "f")
     assert t.adt_load() and t.adt_position == pos
+
+
+# frugal: verifies REQ-084  Store.close(): refused (hl7core.Error) while a Session has the store attached, by any number of
+# sessions; then closes the file (it opens again); idempotent; a closed store refuses attach; `with` closes at the end of the block
+@pytest.mark.parametrize("Store,name", ENGINES)
+def test_close_and_with(prof, tmp_path, Store, name):
+    path = tmp_path / f"close.{name}"
+    st = Store(path)
+    assert st.closed is False
+    a, b = hc.Session(prof), hc.Session(prof)
+    a.attach_adt_store(st, "a", writer=True)
+    b.attach_adt_store(st, "b")
+    b.attach_adt_store(st, "b2")  # re-attaching the same store counts once
+    _feed(a, 0, 10)
+    a.adt_checkpoint()
+    with pytest.raises(hc.Error, match="attached to 2 session"):
+        st.close()
+    a.attach_adt_store(None)
+    with pytest.raises(hc.Error, match="attached to 1 session"):
+        st.close()
+    del b  # a Session that goes detaches too
+    gc.collect()
+    st.close()
+    assert st.closed is True
+    st.close()  # idempotent
+    with pytest.raises(hc.Error, match="closed"):
+        a.attach_adt_store(st, "a")
+    assert a.adt_position.committed  # the refused attach left the session as it was
+    with pytest.raises(hc.Error, match="no ADT store attached"):
+        a.adt_checkpoint()
+    with pytest.raises(hc.Error, match="closed"):
+        with st:
+            pass
+
+    with Store(path) as st2:  # the file was closed: it opens again, with the checkpoint
+        assert st2.closed is False
+        t = hc.Session(prof)
+        t.attach_adt_store(st2, "a")
+        assert t.adt_load() and t.adt_position.source_offset == 900
+        t.attach_adt_store(None)
+    assert st2.closed is True
+
+    with pytest.raises(hc.Error, match="attached to 1 session"):
+        with Store(path) as st3:
+            t.attach_adt_store(st3, "a")
+    t.attach_adt_store(None)
+    st3.close()
+    assert st3.closed
+
+
+# frugal: verifies REQ-084  a store error that stops add_list carries .outcomes (messages 0..index-1): a writer whose merge sends
+# fail (committed: go on at index+1) and a reader whose lookup fails (rolled back: go on at index, here without the store) both
+# resume to the rows and outcomes of an uninterrupted run
+@pytest.mark.skipif(not store.HAS_SQLITE, reason="no SQLite in this hl7store")
+def test_add_list_store_error_outcomes_resume(prof, tmp_path):
+    offs = [i * 100 for i in range(len(MSGS))]
+    plain = hc.Session(prof)
+    full = plain.add_list(MSGS, offs)
+    rows_plain = _rows(plain.take())
+
+    path = tmp_path / "resume.sqlite"
+    st = store.SQLiteStore(path, busy_timeout_ms=100)
+    db = sqlite3.connect(path)
+    db.execute("DROP TABLE adt_group_name")  # every merge send fails after its commit
+    db.commit()
+    w = hc.Session(prof)
+    w.attach_adt_store(st, "w", writer=True)
+    i, got, failed = 0, {}, []
+    while i < len(MSGS):
+        try:
+            o = w.add_list(MSGS[i:], offs[i:])
+            n = len(o.kinds)
+        except hc.StoreError as e:
+            assert e.committed is True and e.code is None and e.detail.startswith("put_merge: ")
+            o, n = e.outcomes, e.index
+            assert isinstance(o, hc.session.Outcomes) and len(o.kinds) == n and o.warnings.shape == (n, 5)
+            failed.append(i + n)
+        for j in range(n):
+            got[i + j] = o.outcome(j)
+        i += n + (1 if i + n < len(MSGS) else 0)  # committed: go on after the failed message
+    assert len(failed) >= 5
+    assert all(got[j] == full.outcome(j) for j in got) and len(got) == len(MSGS) - len(failed)
+    assert _rows(w.take()) == rows_plain
+
+    r = hc.Session(prof)
+    head = r.add_list(MSGS[:5], offs[:5])  # P0 known before the store comes
+    r.attach_adt_store(st, "r")  # a reader: an ID it does not know (Q0, message 7) is looked up, and the lookup fails
+    with pytest.raises(hc.StoreError) as e:
+        r.add_list(MSGS[5:], offs[5:])
+    k = 5 + e.value.index
+    assert e.value.committed is False and k == 7 and e.value.detail.startswith("find_group: ")
+    mid = e.value.outcomes
+    assert len(mid.kinds) == 2
+    r.attach_adt_store(None)  # rolled back: go on at the failed message, here without the store
+    rest = r.add_list(MSGS[k:], offs[k:])
+    seq = [o.outcome(j) for o in (head, mid, rest) for j in range(len(o.kinds))]
+    assert seq == [full.outcome(j) for j in range(len(MSGS))]
+    assert _rows(r.take()) == rows_plain
+    db.close()

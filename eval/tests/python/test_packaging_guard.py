@@ -30,7 +30,16 @@ def test_sdist_tree_keeps_nested_bench_headers(tmp_path):
     assert (tmp_path / "eval/benches/c/include/hl7core/eval/benches/c/scan_c.h").is_file()
     assert (tmp_path / "eval/benches/c/src/scan.cpp").is_file()
     assert not (tmp_path / "eval/benches/micro").exists() and not (tmp_path / "eval/tests/core").exists()
-    assert not (tmp_path / "tools").exists()
+    assert [p.name for p in (tmp_path / "tools").iterdir()] == ["store"]  # REQ-084: only the store adapters of tools/
+
+
+# frugal: verifies REQ-084  the sdist carries tools/store (a store-enabled build from the sdist), not the store tests (built only
+# with HL7CORE_BUILD_TESTS, never in a wheel)
+def test_sdist_tree_has_the_store_adapters(tmp_path):
+    guard.stage_sdist_tree(tmp_path)
+    for f in ("CMakeLists.txt", "include/hl7store/hl7store_c.h", "src/c_store.cpp", "src/duckdb_store.cpp", "src/sqlite_store.cpp"):
+        assert (tmp_path / "tools/store" / f).is_file(), f
+    assert not (tmp_path / "eval/tests/store").exists()
 
 
 def test_packaging_env_forces_a_run(monkeypatch):

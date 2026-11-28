@@ -72,6 +72,12 @@ class Outcomes(NamedTuple):
         return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i], tuple(int(x) for x in self.warnings[i]))
 
 
+def _outcomes(raw) -> Outcomes:
+    """_core add_list's tuple (kinds, error codes, rows, visit_to_bed, control_ids, warn counts) -> Outcomes"""
+    k, e, r, p, c, w = raw
+    return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c, w)
+
+
 # frugal: REQ-084
 class AdtPosition(NamedTuple):
     """Session.adt_position: the last message the session committed (after adt_load: the checkpoint's). Re-feed the messages
@@ -181,9 +187,18 @@ class Session:
         # frugal: ISS-557  one C++ loop (add_list), every source_offset 0; the warning sums the per-message counts (ISS-242)
         if not isinstance(messages, (list, tuple)):
             messages = list(messages)
-        w = self._s.add_list(messages, [0] * len(messages), 0)[5]
+        w = self._add_list(messages, [0] * len(messages), 0)[5]
         _warn("add_many", w.sum(axis=0))
         return self.report()
+
+    # frugal: REQ-084  _core add_list; a StoreError's raw outcomes (messages before the failed one) become an Outcomes
+    def _add_list(self, messages, source_offsets, base):
+        try:
+            return self._s.add_list(messages, source_offsets, base)
+        except StoreError as e:
+            if isinstance(e.outcomes, tuple):
+                e.outcomes = _outcomes(e.outcomes)
+            raise
 
     # frugal: ISS-138
     def add_list(self, messages, source_offsets=None, *, base: int = 0) -> "Outcomes":
@@ -192,9 +207,9 @@ class Session:
         Warns (Hl7CoreWarning) once with the problem counts of the call."""
         if not isinstance(messages, (list, tuple)):
             messages = list(messages)
-        k, e, r, p, c, w = self._s.add_list(messages, source_offsets, base)  # frugal: ISS-242
-        _warn("add_list", w.sum(axis=0))
-        return Outcomes(k, [_ERR_NAMES[x] if x else None for x in e], r, p, c, w)
+        raw = self._add_list(messages, source_offsets, base)  # frugal: ISS-242
+        _warn("add_list", raw[5].sum(axis=0))
+        return _outcomes(raw)
 
     def reset_stream(self):
         """A new DST fold-resolution stream (a new file); a Session starts with none."""

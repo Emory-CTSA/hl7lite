@@ -38,7 +38,7 @@
   {"name": "bench-ext-dotnet", "tests": ["eval/benches/tests/test_bench_ext_dotnet.py"], "srcs": ["eval/benches/runners/dotnet/*"], "depends_on": ["bench-harness"]},
   {"name": "bench-ext-cppsplit", "tests": ["eval/benches/tests/test_bench_ext_cppsplit.py"], "srcs": ["eval/benches/runners/cpp/split_baseline.cpp"], "depends_on": ["bench-harness"]},
   {"name": "bench-operations", "tests": ["eval/benches/tests/test_bench_operations.py"], "depends_on": ["bench-harness", "bench-ext-python", "bench-ext-java", "bench-ext-rust", "bench-ext-go", "bench-ext-node", "bench-ext-dotnet", "bench-hl7core"]},
-  {"name": "packaging", "runner": "ctest", "tests": ["eval/tests/python/test_packaging_guard.py"], "shared": ["cmake/*", "eval/tests/python/packaging/*", "bindings/python/pyproject.toml"], "depends_on": []},
+  {"name": "packaging", "runner": "ctest", "tests": ["eval/tests/python/test_packaging_guard.py"], "shared": ["cmake/*", "eval/tests/python/packaging/*", "bindings/python/pyproject.toml", "tools/build_store_wheel.sh"], "depends_on": []},
   {"name": "test-infra", "tests": ["eval/tests/python/test_conftest_exit.py", "eval/tests/python/test_impact_policy.py", "eval/tests/python/unit/test_conftest_baseline.py", "eval/tests/python/unit/test_conftest_refs_dir.py", "eval/tests/python/unit/test_test_matrix.py"], "srcs": ["eval/perf/test_matrix.sh"], "depends_on": []},
   {"name": "migration-note", "tests": ["eval/tests/python/test_migration_note.py"], "shared": ["docs/MIGRATION.md", "docs/HL7CORE_PY.md"], "depends_on": ["pybind"]},
   {"name": "agent-worktree", "tests": ["eval/tests/python/test_tools_agent_worktree.py"], "depends_on": []}

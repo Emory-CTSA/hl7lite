@@ -18,16 +18,30 @@ namespace nb = nanobind;
 
 namespace {
 
-// frugal: REQ-084  one open store file; the database closes when the last reference goes (an attached Session holds one)
+// frugal: REQ-084  one open store file; the database closes at close() (refused while a Session has it attached) or when the
+// last reference goes (an attached Session holds one). `attached` counts the Sessions it is attached to: hl7core._core calls
+// _attach / _detach (the GIL is held for every call, so a plain counter).
 struct Store {
   hl7c_adt_store t{};
   hl7store_handle* h = nullptr;
   std::string path;
+  int64_t attached = 0;
   Store() = default;
   Store(const Store&) = delete;
   Store& operator=(const Store&) = delete;
   ~Store() { hl7store_close(h); }
 };
+
+// hl7core.Error(message)
+[[noreturn]] void raise_error(const std::string& msg) {
+  nb::object cls = nb::module_::import_("hl7core.site").attr("Error");
+  PyErr_SetObject(cls.ptr(), nb::str(msg.c_str()).ptr());
+  throw nb::python_error();
+}
+
+void check_open(const Store& s, const char* what) {
+  if (!s.h) raise_error(std::string(what) + ": the store is closed");
+}
 
 struct DuckDBStore : Store {};
 struct SQLiteStore : Store {};
@@ -58,8 +72,38 @@ NB_MODULE(_store, m) {
 
   nb::class_<Store>(m, "Store")
       .def_ro("path", &Store::path)
-      // the table for hl7core._core (valid while this store lives)
-      .def_prop_ro("_hl7c_adt_store", [](Store& s) { return nb::capsule(&s.t, "hl7c_adt_store"); })
+      // the table for hl7core._core (valid while this store lives and is open)
+      .def_prop_ro("_hl7c_adt_store", [](Store& s) {
+        check_open(s, "attach_adt_store");
+        return nb::capsule(&s.t, "hl7c_adt_store");
+      })
+      // frugal: REQ-084  hl7core._core: a Session attaches (refused when closed) / detaches or goes
+      .def("_attach", [](Store& s) {
+        check_open(s, "attach_adt_store");
+        ++s.attached;
+      })
+      .def("_detach", [](Store& s) {
+        if (s.attached > 0) --s.attached;
+      })
+      // frugal: REQ-084  close the database now; idempotent; refused while a Session has the store attached
+      .def("close", [](Store& s) {
+        if (!s.h) return;
+        if (s.attached > 0)
+          raise_error("Store.close: the store is attached to " + std::to_string(s.attached) +
+                      " session(s); detach them first (Session.attach_adt_store(None))");
+        hl7store_close(s.h);
+        s.h = nullptr;
+        s.t = hl7c_adt_store{};
+      })
+      .def_prop_ro("closed", [](const Store& s) { return s.h == nullptr; })
+      .def("__enter__", [](nb::handle self) {
+        check_open(nb::cast<const Store&>(self), "Store.__enter__");
+        return nb::borrow(self);
+      })
+      .def("__exit__", [](nb::handle self, nb::args) {
+        self.attr("close")();
+        return false;
+      })
       // the message and the call name of the last failed store call on this thread ("" after a call that succeeded)
       .def_prop_ro("last_error", [](const Store&) { return last_error(); })
       .def_prop_ro("last_callback", [](const Store&) { return std::string(hl7store_last_callback()); })

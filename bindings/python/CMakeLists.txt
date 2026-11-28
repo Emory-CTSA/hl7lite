@@ -43,8 +43,8 @@ if(HL7CORE_BUILD_BENCH)
 endif()
 # frugal: REQ-084  hl7core._store (hl7core.store.DuckDBStore, SQLiteStore) over the hl7store C face: built and staged only when hl7store
 # is (HL7CORE_BUILD_STORE and at least one engine found, tools/store/CMakeLists.txt). The default wheel leaves it out (the option is
-# OFF there); a wheel built with -C cmake.define.HL7CORE_BUILD_STORE=ON installs it, and its DuckDB engine then needs libduckdb on the
-# loader path (no bundling yet; docs/HL7CORE_PY.md 3.7).
+# OFF there); the store wheel (tools/build_store_wheel.sh: -C cmake.define.HL7CORE_BUILD_STORE=ON, then auditwheel repair) installs
+# it with libduckdb and libsqlite3 bundled in hl7core.libs (docs/HL7CORE_PY.md 3.7).
 if(TARGET hl7store)
     hl7core_nb_module(_store src/store.cpp)
     target_link_libraries(_store PRIVATE hl7store)

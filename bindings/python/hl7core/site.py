@@ -41,12 +41,15 @@ class StoreError(Error):
     inconsistent one: the state cleared), None when not known (add_list). `.committed` (add, add_list): False when a reader's group
     lookup failed before the message (it was rolled back: add it again), True when the merge send or a checkpoint_every save
     failed after the commit (its rows are stored: go on with the next message; a due checkpoint is tried again at the next
-    commit), None otherwise. `.index` (add_list): the failed message's index (earlier messages stay added). `.detail`: the
-    store's own message (e.g. "put_merge: no such table: adt_group_name")."""
+    commit), None otherwise. `.index` (add_list): the failed message's index (earlier messages stay added). `.outcomes`
+    (add_list, add_many): an Outcomes of messages 0..index-1 (what add_list would have returned for them), else None; go on
+    with message index (committed False) or index+1 (committed True) and nothing is lost. `.detail`: the store's own message
+    (e.g. "put_merge: no such table: adt_group_name")."""
 
+    # frugal: REQ-084
     def __init__(self, message: str, code: int | None = None, committed: bool | None = None, index: int | None = None,
-                 detail: str = ""):
-        self.code, self.committed, self.index, self.detail = code, committed, index, detail
+                 detail: str = "", outcomes=None):
+        self.code, self.committed, self.index, self.detail, self.outcomes = code, committed, index, detail, outcomes
         super().__init__(message)
 
 

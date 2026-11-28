@@ -367,8 +367,11 @@ placement holds; ISS-524) are gauges of the state after the last message. A `Par
 state: `reset_adt_state()` clears it, `reset_stream()` keeps it (ISS-532).
 
 ADT state persistence, Python API (REQ-084, DES-059). `hl7core.store` has the two adapters: `DuckDBStore(path)` and
-`SQLiteStore(path, busy_timeout_ms=10000)` (the file is created on first open and closed when the last reference goes;
-`HAS_DUCKDB` / `HAS_SQLITE` say which engines the build has). On a Session:
+`SQLiteStore(path, busy_timeout_ms=10000)` (the file is created on first open and closed by `close()` or when the last reference
+goes; `HAS_DUCKDB` / `HAS_SQLITE` say which engines the build has). `store.close()` closes the database now; it is idempotent and
+raises `hl7core.Error` while any Session still has the store attached (detach with `attach_adt_store(None)` or drop the Session
+first); a closed store (`store.closed`) raises `hl7core.Error` on attach. A store is a context manager: `with DuckDBStore(p) as st:`
+closes it at the end of the block (the same error if a Session still holds it then). On a Session:
 - `attach_adt_store(store, feed, writer=False, checkpoint_every=None)`: one checkpoint per `feed` name; `writer=True` for the one
   session per store that sends merge groups (after each commit that merged), else a reader (an ID it does not know is looked up in
   the store first); `checkpoint_every=N` saves after every N committed messages. `store=None` detaches. The session holds a
@@ -381,24 +384,36 @@ ADT state persistence, Python API (REQ-084, DES-059). `hl7core.store` has the tw
   the store call's code (8 a database error), -1 for a checkpoint the library rejects (another format version, hash rule or
   `visit_id_sources`); for `add`/`add_list`, `.committed` is False when a reader's lookup failed (the message was rolled back: add
   it again) and True when the merge send or a `checkpoint_every` save failed after the commit (the rows are stored; a due
-  checkpoint is retried at the next commit); `add_list` also gives `.index` (earlier messages stay added).
+  checkpoint is retried at the next commit); `add_list` also gives `.index` (earlier messages stay added) and `.outcomes`, an
+  `Outcomes` of messages `0..index-1` (what `add_list` would have returned for them; `add_many` too). Nothing is lost when the
+  caller goes on with message `index` (`.committed` False) or `index+1` (`.committed` True; that message's rows are stored, its
+  `Outcome` is not in `.outcomes`).
 
 ```python
 import hl7core as hc
 from hl7core.store import SQLiteStore
 
-st = SQLiteStore("/var/lib/feeds/adt.sqlite")
-s = hc.Session(site)
-s.attach_adt_store(st, "feed-a", writer=True, checkpoint_every=1000)
-last = s.adt_position.source_offset if s.adt_load() else None   # a restart: continue after the checkpoint
-for off, msg in messages_after(last):              # your source: the messages after offset `last` (None: from the start)
-    s.add(msg, source_offset=off)
-s.adt_checkpoint()                                 # e.g. at shutdown
+with SQLiteStore("/var/lib/feeds/adt.sqlite") as st:
+    s = hc.Session(site)
+    s.attach_adt_store(st, "feed-a", writer=True, checkpoint_every=1000)
+    last = s.adt_position.source_offset if s.adt_load() else None   # a restart: continue after the checkpoint
+    for off, msg in messages_after(last):              # your source: the messages after offset `last` (None: from the start)
+        s.add(msg, source_offset=off)
+    s.adt_checkpoint()                                 # e.g. at shutdown
+    s.attach_adt_store(None)                           # so the block's end can close the store
 ```
 Build: `hl7core._store` is compiled only with the CMake option `HL7CORE_BUILD_STORE` (on in the `dev` preset; each engine only
 where its library is found: `libsqlite3-dev`, and the DuckDB C library that `tools/migrate_setup.sh --store` puts in `~/.local`).
-The default wheel leaves it out (the `store` extra is a marker only): a wheel built with `-C cmake.define.HL7CORE_BUILD_STORE=ON`
-includes it, and its DuckDB engine then needs `libduckdb` on the loader path (no bundled DuckDB yet). C callers use the same
+The default wheel leaves it out. The store wheel: `tools/build_store_wheel.sh [-j N] [OUT_DIR]` (default `dist/store`) builds the
+default wheel with `-C cmake.define.HL7CORE_BUILD_STORE=ON` (both engines required) and runs `auditwheel repair`, which copies
+`libduckdb` and `libsqlite3` into `hl7core.libs/` and points `_store` at them, so the wheel needs neither library on the target
+(needs `pip install auditwheel patchelf`; env `DUCKDB_PREFIX`, default `~/.local`). Install it with `pip install <OUT_DIR>/hl7core-*.whl`.
+The wheel is about 23 MB (libduckdb is 69 MB uncompressed); its manylinux tag follows the build host's glibc (`manylinux_2_39`
+on the dev machine; a manylinux container gives an older one). The packaging test
+(`eval/perf/packaging_test.sh`) builds it, installs it in a fresh venv with no `LD_LIBRARY_PATH` and runs a DuckDB and a SQLite
+round trip on the bundled libraries (`eval/tests/python/packaging/store_round_trip.py`), and builds a store-enabled wheel from the
+sdist (which carries `tools/store`). The `store` extra stays a marker: an extra can only add Python requirements, and the store is
+compiled into this distribution's own wheel, so `pip install hl7core[store]` cannot select the store build. C callers use the same
 adapters through `hl7store/hl7store_c.h` (`hl7store_open_duckdb` / `hl7store_open_sqlite` fill an `hl7c_adt_store` table).
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID

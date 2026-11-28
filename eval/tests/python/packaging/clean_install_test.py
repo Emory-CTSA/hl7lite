@@ -2,7 +2,9 @@
 """Clean-install test (REQ-069, ISS-094). Terse output; exit 0 on pass.
 
 Steps: cmake install into a temp prefix -> C consumer via find_package(hl7core)
--> wheel + sdist (HL7CORE_PKG_OFFLINE=1: no index, host numpy via .pth) -> fresh venv: install wheel, import, use, ABI check; sdist -> wheel rebuild.
+-> wheel + sdist (HL7CORE_PKG_OFFLINE=1: no index, host numpy via .pth) -> fresh venv: install wheel, import, use, ABI check
+-> store wheel (REQ-084: tools/build_store_wheel.sh, libduckdb bundled; skipped with the reason when DuckDB, SQLite headers or
+auditwheel are missing): fresh venv, no LD_LIBRARY_PATH, DuckDB + SQLite round trip -> sdist -> wheel rebuild (and a store-enabled one).
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
@@ -25,8 +27,9 @@ def step(msg):
 
 
 def stage_sdist_tree(dst: Path):
-    """Self-contained source tree (the wheel project's cmake.source-dir is the repo root)."""
-    for d in ("core", "cabi", "eval/benches/c", "cmake"):
+    """Self-contained source tree (the wheel project's cmake.source-dir is the repo root). tools/store: the ADT store adapters of a
+    store-enabled build (REQ-084; their tests, eval/tests/store, are built only with HL7CORE_BUILD_TESTS, never in a wheel)."""
+    for d in ("core", "cabi", "eval/benches/c", "cmake", "tools/store"):
         top = ROOT / d
 
         def skip(path, names, top=top):
@@ -161,6 +164,84 @@ def check_second_interpreter(wheel: Path, work: Path):
         print("    second interpreter: " + run([py, "-I", "-c", code, so], cwd=work).strip())
 
 
+def duckdb_prefix() -> Path:
+    """include/duckdb.h and lib/libduckdb.so: env DUCKDB_PREFIX, default ~/.local (tools/migrate_setup.sh --store)"""
+    return Path(os.environ.get("DUCKDB_PREFIX") or Path.home() / ".local")
+
+
+def store_unavailable():
+    """Why no store wheel can be built here (None: it can): the DuckDB C library, the SQLite headers, auditwheel + patchelf."""
+    duck = duckdb_prefix()
+    if not ((duck / "lib/libduckdb.so").is_file() and (duck / "include/duckdb.h").is_file()):
+        return f"no DuckDB C library under {duck} (tools/migrate_setup.sh --store)"
+    if not Path("/usr/include/sqlite3.h").is_file():
+        return "no sqlite3.h (apt libsqlite3-dev)"
+    if subprocess.run([sys.executable, "-m", "auditwheel", "--version"], capture_output=True).returncode:
+        return "auditwheel not installed (pip install auditwheel patchelf)"
+    return None
+
+
+def has_store_engines(wheel: Path) -> bool:
+    """The wheel's hl7core/_store links both engines' libraries (hl7store leaves out an engine whose library it does not find)."""
+    z = zipfile.ZipFile(wheel)
+    so = [n for n in z.namelist() if n.startswith("hl7core/_store.")]
+    blob = z.read(so[0]) if so else b""
+    return b"libduckdb" in blob and b"libsqlite3" in blob
+
+
+def fresh_venv(venv: Path, wheel: Path, offline: bool) -> Path:
+    """A new venv with `wheel` installed (offline: no deps, host numpy via .pth); -> its python"""
+    run([sys.executable, "-m", "venv", venv])
+    vpy = venv / "bin/python"
+    if offline:
+        run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps", wheel])
+        import numpy
+        site = next((venv / "lib").glob("python*/site-packages"))
+        (site / "host_numpy.pth").write_text(str(Path(numpy.__file__).parent.parent) + "\n")
+    else:
+        run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", wheel])
+    return vpy
+
+
+# frugal: verifies REQ-084
+def check_store_wheel(work: Path, offline: bool):
+    """The store wheel (tools/build_store_wheel.sh): repaired (manylinux tag, hl7core.libs/libduckdb-*.so), installed in a fresh venv
+    and run with no LD_LIBRARY_PATH: a DuckDB and a SQLite round trip on the bundled libraries (store_round_trip.py)."""
+    why = store_unavailable()
+    if why:
+        print(f"    SKIP store wheel: {why}")
+        return
+    out = work / "store_wheels"
+    run(["sh", ROOT / "tools/build_store_wheel.sh", out], env={**os.environ, "PYTHON": sys.executable,
+                                                               "DUCKDB_PREFIX": str(duckdb_prefix())})
+    wheel = next(out.glob("hl7core-*.whl"))
+    names = zipfile.ZipFile(wheel).namelist()
+    if "manylinux" not in wheel.name or not any(n.startswith("hl7core.libs/libduckdb") for n in names) or not has_store_engines(wheel):
+        sys.exit(f"FAIL: store wheel: {wheel.name} (no manylinux tag, bundled libduckdb or _store with both engines)")
+    print(f"    {wheel.name} ({wheel.stat().st_size / 1e6:.1f} MB)")
+    vpy = fresh_venv(work / "venv_store", wheel, offline)
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH")}
+    rt = work / "store_rt"
+    rt.mkdir()
+    print("    " + run([vpy, "-I", ROOT / "eval/tests/python/packaging/store_round_trip.py", ROOT / "profiles/sites/emory.profile.json",
+                        rt], cwd=work, env=env).strip())
+
+
+# frugal: verifies REQ-084
+def check_store_sdist(sdist: Path, work: Path):
+    """The sdist builds a store-enabled wheel (it carries tools/store): hl7core/_store with both engines."""
+    if store_unavailable():
+        return
+    duck = duckdb_prefix()
+    run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", work / "w3",
+         f"-Cbuild-dir={work / 'ssb'}", "-Ccmake.define.HL7CORE_BUILD_STORE=ON",
+         f"-Ccmake.define.HL7STORE_DUCKDB_INCLUDE_DIR={duck / 'include'}",
+         f"-Ccmake.define.HL7STORE_DUCKDB_LIBRARY={duck / 'lib/libduckdb.so'}", sdist])
+    if not has_store_engines(next((work / "w3").glob("hl7core-*.whl"))):
+        sys.exit("FAIL: the sdist's store-enabled wheel has no hl7core/_store with both engines")
+    print("    sdist: store-enabled wheel ok")
+
+
 def requested(argv=None) -> bool:
     """True when this run was asked for: HL7CORE_PKG_RUN=1, run by hand, or the parent ctest names `packaging` on its command
     line. `argv` (the parent's argv as bytes) is for tests; default: read /proc/<ppid>/cmdline."""
@@ -223,18 +304,9 @@ def main():
         sdist = sd / r.strip().splitlines()[-1]
 
         step("fresh venv: install wheel, import, use")
-        venv = work / "venv"
-        run([sys.executable, "-m", "venv", venv])
-        vpy = venv / "bin/python"
+        # No index (HL7CORE_PKG_OFFLINE=1): install the wheel without deps; numpy comes from the host interpreter via a .pth file.
         offline = os.environ.get("HL7CORE_PKG_OFFLINE") == "1"
-        if offline:
-            # No index: install the wheel without deps; numpy comes from the host interpreter via a .pth file.
-            run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps", wheel])
-            import numpy
-            site = next((venv / "lib").glob("python*/site-packages"))
-            (site / "host_numpy.pth").write_text(str(Path(numpy.__file__).parent.parent) + "\n")
-        else:
-            run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", wheel])
+        vpy = fresh_venv(work / "venv", wheel, offline)
         out = run([vpy, "-c",
                    "import hl7core, json; "
                    "assert hl7core.ABI_VERSION>=2; json.loads(hl7core.schema_json());"
@@ -243,9 +315,13 @@ def main():
         print("    " + out.strip())
         check_second_interpreter(wheel, work)
 
-        step("sdist rebuilds to a wheel")
+        step("store wheel (bundled libduckdb): fresh venv, no loader path, DuckDB + SQLite round trip")
+        check_store_wheel(work, offline)
+
+        step("sdist rebuilds to a wheel (and to a store-enabled one)")
         run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", work / "w2",
              f"-Cbuild-dir={work / 'sb'}", sdist])
+        check_store_sdist(sdist, work)
         print("PASS")
     finally:
         if a.keep:

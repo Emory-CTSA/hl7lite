@@ -32,6 +32,23 @@
 using namespace hl7core;
 using std::string;
 
+// TSan (the tsan matrix preset, eval/perf/test_matrix.sh tsan): libduckdb is not instrumented, and every DuckDB query reports data
+// races between its own worker threads and the querying thread (Executor / PhysicalOperator destructors vs PipelineFinishEvent,
+// ConcurrentQueue). tsan run 2026-11-28: 981 reports in the six DuckDB test cases, every report's location in libduckdb.so (the
+// stacks enter it from our duckdb_query calls), none in this tree. So under TSan the DuckDB engine is left out of these tests
+// (engines(), c_engines(), the two-thread case): the shared SQL layer (sql_store.cpp), the C face and the sessions still run under
+// TSan on SQLite. No race is suppressed; the DuckDB cases run in every other preset (ASan included).
+#if defined(__SANITIZE_THREAD__)
+#define HL7STORE_TEST_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define HL7STORE_TEST_TSAN 1
+#endif
+#endif
+#if defined(HL7STORE_HAVE_DUCKDB) && !defined(HL7STORE_TEST_TSAN)
+#define HL7STORE_TEST_DUCKDB 1
+#endif
+
 namespace {
 
 std::shared_ptr<const Site> emory() {
@@ -127,7 +144,7 @@ struct Engine {
 };
 std::vector<Engine> engines() {
   std::vector<Engine> e;
-#ifdef HL7STORE_HAVE_DUCKDB
+#ifdef HL7STORE_TEST_DUCKDB
   e.push_back({"duckdb", [](const string& p) { return std::make_unique<hl7store::DuckDbAdtStore>(p); }});
 #endif
 #ifdef HL7STORE_HAVE_SQLITE
@@ -305,7 +322,7 @@ TEST_CASE("adt store: put_merge and find_group, with re-pointing on a second mer
   }
 }
 
-#ifdef HL7STORE_HAVE_DUCKDB
+#ifdef HL7STORE_TEST_DUCKDB   // not under TSan (races inside the uninstrumented libduckdb; top of this file)
 // frugal: verifies REQ-084  DuckDB, one process: a writer session and a reader session on two threads share one store (the writer's
 // merges and both feeds' checkpoints run at once); afterwards every merge is found, a new reader meeting an alias gets the survivor,
 // and each feed's checkpoint loads as its session exports it
@@ -481,7 +498,12 @@ struct CEngine {
 };
 std::vector<CEngine> c_engines() {
   std::vector<CEngine> e;
-  if (hl7store_has_duckdb())
+#ifdef HL7STORE_TEST_TSAN
+  const bool duckdb = false;   // races inside the uninstrumented libduckdb (top of this file)
+#else
+  const bool duckdb = hl7store_has_duckdb() != 0;
+#endif
+  if (duckdb)
     e.push_back({"duckdb", [](const string& p, hl7c_adt_store* t, hl7store_handle** h) {
                    return hl7store_open_duckdb(p.data(), static_cast<int64_t>(p.size()), t, h);
                  }});
