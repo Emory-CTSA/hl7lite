@@ -15,3 +15,12 @@ def test_manifest_declares_records_for_every_runner():
         assert "records" in man[n]["tasks"], n
     assert "full" in man["hl7core"]["tasks"] and "full" in man["hl7core"]["task_notes"]  # the non-comparable columnar task stays
     assert run_bench.SEMANTICS["records"] == "records/1"
+
+
+def test_manifest_commands_separate_the_program_from_its_flags():
+    """A runner command whose program path runs into its first flag (`split_baseline--task`, a5dfb3b..2026-11-29) reports every
+    row as missing_runner; each `cmd` and `build` token holding `--` must start with it."""
+    for r in json.loads((BENCH / "runners" / "manifest.json").read_text())["runners"]:
+        for key in ("cmd", "build"):
+            for tok in str(r.get(key, "")).split():
+                assert "--" not in tok or tok.startswith("-"), (r["name"], key, tok)

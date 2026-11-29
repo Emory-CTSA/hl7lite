@@ -5,7 +5,7 @@
    "supports_min_passes": true,
    "version": "g++ -O2, non-library baseline",
    "build": "mkdir -p build/bench-runners/cpp && g++ -O2 -std=c++17 -pthread eval/benches/runners/cpp/split_baseline.cpp -o build/bench-runners/cpp/split_baseline",
-   "cmd": "build/bench-runners/cpp/split_baseline--task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
+   "cmd": "build/bench-runners/cpp/split_baseline --task {task} --corpus-list {corpus_list} --out {out} --threads {threads} --budget {budget}",
    "tasks": ["parse", "tokenize", "extract"],
    "supports_group": true,
    "tier": "frozen"
