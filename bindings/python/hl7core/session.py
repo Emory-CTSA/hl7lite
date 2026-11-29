@@ -332,7 +332,8 @@ def parse_message(prof: Site, text, stream: Session | None = None, *, strict: bo
 
 
 # frugal: ISS-132
-# frugal: ISS-556  a thin call: core formats with the site zone's rules (hl7c_format_time; was zoneinfo here, ISS-244, ISS-245)
+# frugal: ISS-556  a thin call: core formats with the site zone's rules (hl7c_format_time; was zoneinfo here, ISS-244)
+# frugal: ISS-245  a fixed-offset site formats with its offset (Site.fixed_offset; the site's zone rules in core)
 def format_time(ns, prof: Site | None = None, style: str = "iso", zone: str = "site"):
     """Epoch ns (int or array; INT64_MIN = null -> None) -> strings: style iso | hl7, zone site | utc."""
     if style not in ("iso", "hl7") or zone not in ("site", "utc"):
