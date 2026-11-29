@@ -6,6 +6,7 @@
 #include <climits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "adt_state.hpp"
 
@@ -275,5 +276,28 @@ void AdtState::install_group(KeyKind kind, const AdtSnapshot::Group& g) {
   }
   set_cur(to, &sn);
 }
+
+// ---- the site's attached store (SiteStore; extract_site.cpp calls these after commit and from the store hooks)
+
+// frugal: REQ-084
+SiteStore::SiteStore(AdtStore* s, std::string f, bool w, std::uint64_t e) : store(s), feed(std::move(f)), writer(w), every(e) {}
+SiteStore::~SiteStore() = default;
+
+// frugal: DES-059  `since` moves on first: a due checkpoint whose merges throw is tried again at the next commit
+bool SiteStore::committed(AdtState& st) {
+  const bool due = every && ++since >= every;
+  if (writer)
+    st.drain_merges([this](AdtSnapshot::Kind k, std::string_view surviving, const std::vector<std::string>& aliases) {
+      store->put_merge(k, surviving, aliases);
+    });
+  return due;
+}
+void SiteStore::save(const AdtState& st, const AdtSnapshot::Position& p) {
+  st.export_snapshot(ck);
+  ck.position = p;
+  store->save(feed, ck);
+  since = 0;
+}
+bool SiteStore::load(AdtSnapshot& s) { return store->load(feed, s); }
 
 }  // namespace hl7core::detail

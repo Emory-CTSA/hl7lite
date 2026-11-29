@@ -26,6 +26,23 @@ std::uint64_t pack(const std::array<char, 5>& s) {
 }
 }  // namespace
 
+// frugal: REQ-084  a new chunk (free list empty): 32 nodes, doubling to 4096; another node size: operator new
+void* NodePool::more(std::size_t size) {
+  if (size_ == 0) size_ = size;
+  if (size != size_) return ::operator new(size);
+  const std::size_t n = nchunk_ == 0 ? 32 : std::min<std::size_t>(2 * nchunk_, 4096);
+  chunks_.reserve(chunks_.size() + 1);
+  auto* c = static_cast<char*>(::operator new(n * size));
+  chunks_.push_back(c);
+  nchunk_ = n;
+  for (std::size_t i = n; i-- > 1;) put(c + i * size, size);   // node 0 is the answer; the rest in address order on the list
+  return c;
+}
+void NodePool::release() noexcept {
+  for (void* c : chunks_) ::operator delete(c);
+  chunks_.clear(), free_ = nullptr, nchunk_ = 0;
+}
+
 AdtState::Row& AdtState::next() {
   if (nrows_ == rows_.size()) rows_.emplace_back();
   Row& r = rows_[nrows_++];
@@ -936,6 +953,7 @@ void AdtState::clear() {
   ph_.clear(), nbeds_ = 0, bfree_.clear();
   place_.clear(), occ_.clear(), closed_.clear(), etime_.reset();
   names_.clear(), beds_.clear(), bmemo_.clear();
+  npool_.release();   // frugal: REQ-084  no name node is live
   lrec_.clear(), nl_ = 0;
   st_ = st_mark_ = {};
   nrows_ = 0;

@@ -17,11 +17,13 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -43,6 +45,64 @@ inline bool has_id(AdtId a) { return a != 0; }
 // frugal: REQ-084  a slot-indexed vector's new length for slot need - 1: doubled when it grows (one resize per doubling, not per new
 // slot: the closed stays pin their slots, so the slot count grows with them)
 inline std::size_t grown(std::size_t have, std::size_t need) { return need <= have ? have : std::max(need, 2 * have); }
+
+// frugal: REQ-084  a pool of equal-size nodes (the name table's): a freed node goes on a free list and the next new node takes it
+// (no malloc per new name; the sweep's freed nodes are reused). Chunks grow by doubling; release() frees them all (no node live).
+class NodePool {
+ public:
+  NodePool() = default;
+  NodePool(const NodePool&) = delete;
+  NodePool& operator=(const NodePool&) = delete;
+  ~NodePool() { release(); }
+  void* get(std::size_t size) {   // size: the node's, the same on every call (else operator new)
+    if (free_ && size == size_) [[likely]] {
+      Free* f = free_;
+      free_ = f->next;
+      return f;
+    }
+    return more(size);
+  }
+  void put(void* p, std::size_t size) noexcept {
+    if (size != size_) return ::operator delete(p);
+    Free* f = static_cast<Free*>(p);
+    f->next = free_;
+    free_ = f;
+  }
+  void release() noexcept;
+
+ private:
+  struct Free {
+    Free* next;
+  };
+  Free* free_ = nullptr;
+  std::size_t size_ = 0, nchunk_ = 0;
+  std::vector<void*> chunks_;
+  [[gnu::noinline]] void* more(std::size_t size);
+};
+
+// frugal: REQ-084  an allocator over a NodePool for a node-based container: single nodes from the pool; a pointer array (a hash
+// table's buckets) and any other count from operator new
+template <class T>
+struct PoolAlloc {
+  using value_type = T;
+  NodePool* pool;
+  explicit PoolAlloc(NodePool* p) noexcept : pool(p) {}
+  template <class U>
+  PoolAlloc(const PoolAlloc<U>& o) noexcept : pool(o.pool) {}
+  T* allocate(std::size_t n) {
+    static_assert(alignof(T) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+    if constexpr (!std::is_pointer_v<T> && sizeof(T) >= sizeof(void*))
+      if (n == 1) return static_cast<T*>(pool->get(sizeof(T)));
+    return std::allocator<T>().allocate(n);
+  }
+  void deallocate(T* p, std::size_t n) noexcept {
+    if constexpr (!std::is_pointer_v<T> && sizeof(T) >= sizeof(void*))
+      if (n == 1) return pool->put(p, sizeof(T));
+    std::allocator<T>().deallocate(p, n);
+  }
+  template <class U>
+  bool operator==(const PoolAlloc<U>& o) const noexcept { return pool == o.pool; }
+};
 
 // frugal: ISS-505  test hook: a state built while this is false never takes the no-change shortcut (the rows must be the same)
 inline bool adt_shortcut_default = true;
@@ -454,7 +514,10 @@ class AdtState {
     std::array<char, 5> seps;
     const Bed3* b3;
   };
-  KMap<Name> names_;      // name hash -> name (patient, visit, account, raw location kinds)
+  // frugal: REQ-084  the name table's nodes come from npool_ (declared first: it outlives the table)
+  using NameMap = std::unordered_map<K128, Name, K128Hash, std::equal_to<K128>, PoolAlloc<std::pair<const K128, Name>>>;
+  NodePool npool_;
+  NameMap names_{NameMap::allocator_type(&npool_)};   // name hash -> name (patient, visit, account, raw location kinds)
   KMap<Bed3> beds_;       // compared bed text hash -> bed (memo)
   KMap<BedMemo> bmemo_;   // recipe input + separators hash -> bed (memo, F1)
   Epoch lep_;   // frugal: ISS-522  the message epoch: Name::ep and the tables' stamps (the tables point to it: no copy)
@@ -618,6 +681,23 @@ class AdtState {
 // frugal: ISS-523  a name or bed hash chain past AdtState's probe bound (crafted collisions): the message fails and is rolled back
 struct AdtChainLimit : std::length_error {
   using std::length_error::length_error;
+};
+
+// frugal: REQ-084
+// frugal: DES-059  a site's attached store (ParsePlanExtractor::attach_adt_store): made on attach, so the site layer holds one
+// pointer and these members are built, used and destroyed out of line (adt_closed.cpp), off the per-message unit (extract_site.cpp)
+struct SiteStore {
+  AdtStore* store;
+  std::string feed;
+  bool writer;
+  std::uint64_t every, since = 0;   // checkpoint_every and the commits since the last save
+  AdtSnapshot ck;                   // the checkpoint's buffer (reused)
+  SiteStore(AdtStore* s, std::string f, bool w, std::uint64_t e);
+  ~SiteStore();
+  // after a committed message: a writer sends the groups its merges left (put_merge); true: this commit reaches checkpoint_every
+  bool committed(AdtState& st);
+  void save(const AdtState& st, const AdtSnapshot::Position& p);   // the checkpoint (since: 0 once saved)
+  bool load(AdtSnapshot& s);
 };
 
 }  // namespace hl7core::detail

@@ -2090,6 +2090,34 @@ TEST_CASE("adt state: rows are the same when the sweep drops single entities and
   CHECK(v2b_run(site, msgs, false, SweepMode::always) == off);
 }
 
+// REQ-084: the name table's node pool: a freed node is the next new node; a map over it reuses an erased name's node; release()
+// after the last node is gone leaves the pool empty and usable
+// frugal: verifies REQ-084
+TEST_CASE("adt state: the name node pool reuses a freed node", "[bed_rows][req084]") {
+  detail::NodePool pool;
+  void* a = pool.get(64);
+  void* b = pool.get(64);
+  CHECK(a != b);
+  pool.put(a, 64);
+  CHECK(pool.get(64) == a);   // the freed node first
+  void* other = pool.get(24);   // another size: operator new, given back with operator delete
+  CHECK(other != nullptr);
+  pool.put(other, 24);
+  pool.put(a, 64), pool.put(b, 64);
+  pool.release();
+  CHECK(pool.get(64) != nullptr);   // a new chunk after release
+  pool.release();
+  using Map = std::unordered_map<int, std::string, std::hash<int>, std::equal_to<int>, detail::PoolAlloc<std::pair<const int, std::string>>>;
+  detail::NodePool np;
+  Map m{Map::allocator_type(&np)};
+  for (int i = 0; i < 100; ++i) m.emplace(i, std::to_string(i));
+  const std::string* p7 = &m.at(7);
+  m.erase(7);
+  CHECK(&m.emplace(1000, "x").first->second == p7);   // the erased name's node
+  m.clear();
+  np.release();
+}
+
 // ISS-515 (P3): a merge leaves the merged-away key empty (remap); the sweep frees it, the group stays, and a later message for the
 // prior ID gives the surviving ID's rows.
 // frugal: verifies ISS-515
@@ -5658,6 +5686,36 @@ TEST_CASE("adt snapshot: another format_version, hash_rule or visit_id_sources i
   CHECK(back.position.control_id == "C202401020300");
   CHECK(back.position.msh_time_ns == s.position.msh_time_ns);
   CHECK(s.position.msh_time_ns.has_value());
+}
+
+// frugal: verifies REQ-084  the resume position's MSH-10 at every length (a short one is kept in a fixed buffer, a long one as a
+// string), and an imported position until the next message
+TEST_CASE("adt snapshot: the position's control_id at every length, and after import", "[bed_rows][req084]") {
+  Session a(emory());
+  AdtSnapshot s;
+  a.adt_export(s);
+  CHECK(s.position.control_id.empty());
+  CHECK(!s.position.source_offset.has_value());
+  for (const string id : {"", "C", "C23456789012345", "C234567890123456", "C2345678901234567890123456789", "C2"}) {
+    INFO("id " << id);
+    a.add(adt_msg("A01", "P1", kBedX, "03", id));
+    a.adt_export(s);
+    CHECK(s.position.control_id == id);
+  }
+  AdtSnapshot im = s;
+  im.position.control_id = "IMPORTED-AND-LONGER-THAN-16";
+  Session b(emory());
+  b.adt_import(im);
+  AdtSnapshot back;
+  b.adt_export(back);
+  CHECK(back.position.control_id == "IMPORTED-AND-LONGER-THAN-16");
+  im.position.control_id = "SHORT";
+  b.adt_import(im);
+  b.adt_export(back);
+  CHECK(back.position.control_id == "SHORT");
+  b.add(adt_msg("A01", "P1", kBedX, "04", "NEXT"));
+  b.adt_export(back);
+  CHECK(back.position.control_id == "NEXT");
 }
 
 // frugal: verifies REQ-084  closed stays are kept for 24 h of message time behind the newest message: export and the sweep drop the older

@@ -331,15 +331,16 @@ struct ParsePlanExtractor::SiteLayer {
   std::vector<Obr> obrs_;
   std::vector<Pair> pairs_;   // frugal: ISS-474  the ADT message's pair list (adt_pairs; reused)
   detail::AdtState state_;    // frugal: ISS-476  the ADT state (one per session: survives take, reset_stream, reset_report)
-  AdtSnapshot::Position pos_;   // frugal: REQ-084  the last committed message (adt_export's resume position)
+  // frugal: REQ-084  the last committed message (adt_export's resume position; position()): its MSH-10 in pcid_ (pcid_n_ bytes), or
+  // in pos_.control_id when pcid_n_ is kPcidLong (a long one, or an imported position)
+  AdtSnapshot::Position pos_;
+  std::array<char, 16> pcid_{};
+  static constexpr std::uint8_t kPcidLong = 0xff;
+  std::uint8_t pcid_n_ = 0;
   // frugal: REQ-084
-  // frugal: DES-059  the attached store (attach_adt_store; none: nullptr), its feed and role, checkpoint_every and the commits since
-  // the last save, the checkpoint's buffer (reused)
-  AdtStore* store_ = nullptr;
-  std::string feed_;
-  bool writer_ = false;
-  std::uint64_t every_ = 0, since_ = 0;
-  AdtSnapshot ck_;
+  // frugal: DES-059  the attached store (attach_adt_store; none: nullptr): its members live in detail::SiteStore, built and destroyed
+  // out of line (adt_closed.cpp)
+  std::unique_ptr<detail::SiteStore> store_;
   std::int32_t v2b_seq_ = 0;  // frugal: ISS-476  the next visit_to_bed row ordinal of the message in hand
   std::vector<std::string> swapped_;   // frugal: ISS-476  an A17's patients, reindexed after its pairs
   Header swap_h_;                      // frugal: ISS-529  the last A17 pair's header (swap_end's rows)
@@ -1538,24 +1539,31 @@ struct ParsePlanExtractor::SiteLayer {
   // commit reaches checkpoint_every. A throw goes to the caller of add with the message committed (its rows stay); the merges not sent
   // are dropped (the next checkpoint carries the groups), and a checkpoint that was due is tried again at the next commit.
   [[gnu::cold, gnu::noinline]] void after_commit() {
-    const bool due = every_ && ++since_ >= every_;
-    if (writer_)
-      state_.drain_merges([this](AdtSnapshot::Kind k, std::string_view surviving, const std::vector<std::string>& aliases) {
-        store_->put_merge(k, surviving, aliases);
-      });
-    if (due) checkpoint();
+    if (store_->committed(state_)) checkpoint();
   }
-  void checkpoint() {
-    state_.export_snapshot(ck_);
-    ck_.position = pos_;
-    store_->save(feed_, ck_);
-    since_ = 0;
-  }
-  // frugal: REQ-084  the committed message's offset, MSH-10 and MSH-7: the resume position a checkpoint carries
+  [[gnu::cold, gnu::noinline]] void checkpoint() { store_->save(state_, position()); }
+  // frugal: REQ-084  the committed message's offset, MSH-10 and MSH-7: the resume position a checkpoint carries. A short MSH-10
+  // (under 16 bytes, the usual case) is one 16-byte copy into pcid_: std::string keeps at least 16 readable bytes at data() (its
+  // local buffer, or a heap buffer of capacity over 15); a longer one goes to pos_.control_id. position() puts it together.
   void note_position(std::int64_t source_offset) {
     pos_.source_offset = source_offset;
-    pos_.control_id.assign(out_.control_id);
     pos_.msh_time_ns = state_.msg_time();
+    const std::string& c = out_.control_id;
+    if (c.size() < pcid_.size()) [[likely]] {
+      std::memcpy(pcid_.data(), c.data(), pcid_.size());
+      pcid_n_ = static_cast<std::uint8_t>(c.size());
+    } else {
+      long_position(c);
+    }
+  }
+  [[gnu::cold, gnu::noinline]] void long_position(const std::string& c) {
+    pos_.control_id.assign(c);
+    pcid_n_ = kPcidLong;
+  }
+  AdtSnapshot::Position position() const {
+    AdtSnapshot::Position p = pos_;
+    if (pcid_n_ != kPcidLong) p.control_id.assign(pcid_.data(), pcid_n_);
+    return p;
   }
   void gauges() {   // frugal: ISS-476  the ADT state gauges of the report
     rep_.adt_placements = state_.placements();   // frugal: ISS-531  adt_state.placements
@@ -1787,7 +1795,7 @@ void ParsePlanExtractor::reset_adt_state() {
     return;
   }
   site_->state_.export_snapshot(out);
-  out.position = site_->pos_;
+  out.position = site_->position();
 }
 [[gnu::cold]] void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
   if (!site_) throw std::logic_error("site: adt_import needs a site extractor");
@@ -1798,6 +1806,7 @@ void ParsePlanExtractor::reset_adt_state() {
     throw;
   }
   site_->pos_ = in.position;
+  site_->pcid_n_ = SiteLayer::kPcidLong;   // frugal: REQ-084  the imported MSH-10 is in pos_.control_id
   site_->gauges();
 }
 // frugal: REQ-084
@@ -1808,12 +1817,9 @@ void ParsePlanExtractor::reset_adt_state() {
     return;
   }
   SiteLayer& s = *site_;
-  s.store_ = store;
-  s.feed_ = store ? std::move(feed) : std::string();
-  s.writer_ = store && role == AdtStoreRole::writer;
-  s.every_ = store ? checkpoint_every : 0;
-  s.since_ = 0;
-  s.state_.set_store(store, s.writer_);
+  const bool writer = store && role == AdtStoreRole::writer;
+  s.store_.reset(store ? new detail::SiteStore(store, std::move(feed), writer, checkpoint_every) : nullptr);
+  s.state_.set_store(store, writer);
 }
 [[gnu::cold]] void ParsePlanExtractor::adt_checkpoint() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_checkpoint needs an attached ADT store");
@@ -1822,9 +1828,9 @@ void ParsePlanExtractor::reset_adt_state() {
 [[gnu::cold]] bool ParsePlanExtractor::adt_load() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_load needs an attached ADT store");
   AdtSnapshot s;
-  if (!site_->store_->load(site_->feed_, s)) return false;
+  if (!site_->store_->load(s)) return false;
   adt_import(s);
-  site_->since_ = 0;
+  site_->store_->since = 0;
   return true;
 }
 const Site& ParsePlanExtractor::site() const {
