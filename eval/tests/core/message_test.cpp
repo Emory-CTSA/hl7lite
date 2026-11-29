@@ -641,6 +641,14 @@ TEST_CASE("seg_head: every scan kernel stores the same heads, empty up to one ca
           const std::vector<std::uint32_t> got(sh.begin(), sh.end());
           if (nseg <= 16) CHECK(got.empty());  // kHeadMin is 16 for a 64-byte cache line
           else CHECK(got == expect(m));        // filled for more than kHeadMin segments
+          // frugal: verifies ISS-436  find_segment (inline body scan up to kHeadMin, out-of-line head scan past it) agrees at the edge
+          for (const char* n : {"MSH", "OBX", "NTE", "PV1", "OB", "O", "EVN"})
+            for (std::size_t from = 0; nseg <= 18 && from <= m.segment_count(); ++from) {
+              std::size_t want = SIZE_MAX;
+              for (std::size_t i = from; i < m.segment_count(); ++i)
+                if (m.segment_name(i) == n) { want = i; break; }
+              CHECK(m.find_segment(pack_segment_tag(n), from) == want);
+            }
           if (have) CHECK(got == first);
           first = got;
           have = true;

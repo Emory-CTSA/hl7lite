@@ -164,6 +164,39 @@ void Message::fill_heads() {
   seg_head_.set_size(ns);
 }
 
+// frugal: ISS-436  find_segment's long-message scan (seg_head_ holds one head per segment): the compact head array filters 16 segments
+// per step (GCC/Clang vector extension: AVX2 or SSE2 compares, whichever -march gives), is_segment() confirms a candidate. Out of line so
+// the inline find_segment stays the short-message body scan.
+std::size_t Message::find_segment_heads(std::uint32_t tag, std::uint32_t mask, std::size_t from) const {
+  const std::size_t n = seg_head_.size();
+  if (from >= n) return SIZE_MAX;
+  const std::uint32_t* const h = seg_head_.data();
+  typedef std::uint32_t V8 __attribute__((vector_size(32)));
+  const V8 vm = {mask, mask, mask, mask, mask, mask, mask, mask}, vt = {tag, tag, tag, tag, tag, tag, tag, tag};
+  // is_segment() on a head match, out of line: the scan stays a leaf (no callee-saved registers to save per call)
+  const auto confirm = [this, tag](std::size_t c) __attribute__((noinline)) { return is_segment(c, tag); };
+  // pointer bounds fixed before the loop: one add and one compare per 16 heads
+  const std::uint32_t* p = h + from;
+  const std::uint32_t* const e16 = p + ((n - from) & ~std::size_t{15});
+  for (; p != e16; p += 16) {
+    V8 a, b;
+    std::memcpy(&a, p, sizeof a);
+    std::memcpy(&b, p + 8, sizeof b);
+    const auto e = ((a & vm) == vt) | ((b & vm) == vt);
+    std::uint64_t q[4];
+    static_assert(sizeof e == sizeof q);
+    std::memcpy(q, &e, sizeof q);
+    if (((q[0] | q[1]) | (q[2] | q[3])) == 0) continue;
+    for (std::size_t j = 0; j < 16; ++j) {
+      if ((p[j] & mask) == tag && confirm(static_cast<std::size_t>(p - h) + j)) return static_cast<std::size_t>(p - h) + j;
+    }
+  }
+  for (const std::uint32_t* const e = h + n; p != e; ++p) {
+    if ((*p & mask) == tag && confirm(static_cast<std::size_t>(p - h))) return static_cast<std::size_t>(p - h);
+  }
+  return SIZE_MAX;
+}
+
 // frugal: DES-019
 template <class V, bool Esc>
 Status Message::parse_impl(std::string_view in, Message& m) {
