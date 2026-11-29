@@ -116,8 +116,14 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_lean(const Message& m,
   };
   if (given) {   // the caller's fields (store_message with fields)
     for (std::size_t j = 0; j < n; ++j) {
-      if (!given[j].empty() && cell(lean_[j], given[j])) ++r.typed;
-      else null_item(b, sb.items[lean_[j].k], 1);
+      if (!given[j].empty() && cell(lean_[j], given[j])) {
+        ++r.typed;
+        continue;
+      }
+      // frugal: ISS-564  a lean item is one column: null_item's rule for one row inline (a nullable non-list column: one null)
+      const StoreBinding::Item& it = sb.items[lean_[j].k];
+      if (const ColumnDesc& d = b.column(it.col).desc; d.nullable && d.type != HL7C_T_LIST) b.append_null(it.col);
+      else null_item(b, it, 1);
     }
   } else {
     lean_done_.assign(n, 0);

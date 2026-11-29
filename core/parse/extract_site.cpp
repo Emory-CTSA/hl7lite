@@ -87,6 +87,26 @@ bool text_only(const Cond& c) {
   return true;
 }
 
+// frugal: ISS-564  true when v (at most 32 bytes) is all ASCII, by overlapping word loads: valid UTF-8 without valid_utf8's byte loop
+// (a short text never reaches its SIMD blocks). false: longer, or a byte >= 0x80 (the caller runs valid_utf8).
+inline bool short_ascii(std::string_view v) {
+  const char* p = v.data();
+  const std::size_t n = v.size();
+  const auto w8 = [](const char* q) { std::uint64_t x; std::memcpy(&x, q, 8); return x; };
+  const auto w4 = [](const char* q) { std::uint32_t x; std::memcpy(&x, q, 4); return std::uint64_t{x}; };
+  std::uint64_t acc = 0;
+  if (n >= 8) {
+    if (n > 32) return false;
+    for (std::size_t i = 0; i + 8 < n; i += 8) acc |= w8(p + i);
+    acc |= w8(p + n - 8);
+  } else if (n >= 4) {
+    acc = w4(p) | w4(p + n - 4);
+  } else {
+    for (std::size_t i = 0; i < n; ++i) acc |= static_cast<unsigned char>(p[i]);
+  }
+  return (acc & 0x8080808080808080ull) == 0;
+}
+
 // Index of the first byte equal to a or b (else f.size()), 8 bytes at a time.
 inline std::size_t find_either(std::string_view f, char a, char b) {
   constexpr std::uint64_t kOne = 0x0101010101010101ull, kHi = 0x8080808080808080ull;
@@ -1353,7 +1373,7 @@ struct ParsePlanExtractor::SiteLayer {
   // frugal: ISS-321  and counted in bad: one per cell (n)
   [[gnu::noinline]] static void text_n(RecordBatch& b, std::size_t c, std::string_view v, std::size_t n, std::uint64_t& bad) {  // noinline: fill stays a tail call
     if (nul(v).empty()) return b.append_null_repeat(c, n);
-    if (!valid_utf8(v)) return bad += n, b.append_null_repeat(c, n);
+    if (!short_ascii(v) && !valid_utf8(v)) return bad += n, b.append_null_repeat(c, n);   // frugal: ISS-564
     b.append_bytes_repeat_trusted(c, v, n);
   }
   static void int_n(RecordBatch& b, std::size_t c, const std::optional<std::int64_t>& v, std::size_t n) {
@@ -1364,7 +1384,7 @@ struct ParsePlanExtractor::SiteLayer {
   // frugal: ISS-322  invalid UTF-8 is null, not thrown
   // frugal: ISS-321  and counted bad_utf8; "" and `""` are null in a nullable column, kept in a non-nullable one (ISS-144, O-8)
   void derived(RecordBatch& b, std::size_t c, std::string_view v) {
-    const bool ok = v.empty() || valid_utf8(v);
+    const bool ok = short_ascii(v) || valid_utf8(v);   // frugal: ISS-564  "" is ASCII
     if (!ok) ++rep_.bad_utf8, v = {};
     if (nul(v).empty() && b.column(c).desc.nullable) b.append_null(c);
     else b.append_bytes_trusted(c, v);
@@ -1467,11 +1487,11 @@ struct ParsePlanExtractor::SiteLayer {
       case Fill::source: return b.append_u8(c, fx_.source);
       case Fill::pid_pid: return derived(b, c, fx_.pid_pid);
       case Fill::pid_obx: return slice(b, c, fx_.pid_obx);
-      case Fill::code: return derived(b, c, fx_.code);
+      case Fill::code: return slice(b, c, fx_.code);   // frugal: ISS-564  session_err_name: fixed ASCII
       case Fill::text: return derived(b, c, fx_.text);
       case Fill::truncated: return b.append_int(c, fx_.truncated ? 1 : 0);
       case Fill::err_time: return int1(b, c, fx_.err_time);
-      case Fill::kind: return derived(b, c, fx_.kind);   // frugal: ISS-445  the site kind name
+      case Fill::kind: return slice(b, c, fx_.kind);   // frugal: ISS-445  the site kind name; ISS-564: site text (UTF-8 checked at load)
       case Fill::mrg_pid: return derived(b, c, fx_.mrg_pid);   // frugal: ISS-475
       case Fill::evn_seq: return b.append_int(c, fx_.evn_seq);
       case Fill::change: return b.append_u8(c, fx_.change);   // frugal: ISS-476

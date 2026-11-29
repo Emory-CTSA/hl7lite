@@ -112,8 +112,9 @@ struct PoolAlloc {
 // frugal: ISS-505  test hook: a state built while this is false never takes the no-change shortcut (the rows must be the same)
 inline bool adt_shortcut_default = true;
 
-// frugal: ISS-515  test hook: the sweep of a state built while this is set (off: never; doubled: when the name table has doubled since
-// the last sweep, the default; always: before every message). The rows are the same in every mode.
+// frugal: ISS-515  test hook: the sweep of a state built while this is set (off: never; doubled: when the name table has grown
+// AdtState::kSweepGrowth times since the last sweep (ISS-564: 4; the name is kept), the default; always: before every message). The
+// rows are the same in every mode.
 enum class SweepMode : std::uint8_t { off, doubled, always };
 inline SweepMode adt_sweep_default = SweepMode::doubled;
 
@@ -195,7 +196,7 @@ class UndoTab {
     }
     commit();
   }
-  void clear() { m_.clear(), spare_.clear(), rec_.clear(), stamp_.clear(), n_ = 0, nohad_ = 0; }
+  void clear() { m_.clear(), spare_.clear(), rec_.clear(), stamp_.clear(), n_ = 0, nohad_ = 0, fit_at_ = 0; }
   template <class F>
   void each(F&& f) const {
     for (const auto& [k, v] : m_) f(k, v);
@@ -227,9 +228,14 @@ class UndoTab {
     if (!cur) ++nohad_;
     stamp_[s] = *ep_;
   }
+  // frugal: ISS-564  fit_at_: the most entries the buckets hold without a rehash (bucket count x load factor), cached: the bucket count
+  // changes only by the reserve here (fit keeps insert from rehashing), so an edit compares two integers
+  std::size_t fit_at_ = 0;
   void fit(std::size_t extra) {
     const std::size_t n = m_.size() + extra + n_;
+    if (n <= fit_at_) [[likely]] return;
     if (static_cast<double>(n) > static_cast<double>(m_.bucket_count()) * m_.max_load_factor()) m_.reserve(n);
+    fit_at_ = static_cast<std::size_t>(static_cast<double>(m_.bucket_count()) * m_.max_load_factor());
   }
   void reserve_spare(std::size_t extra) {
     const std::size_t need = spare_.size() + extra + nohad_;
@@ -610,6 +616,9 @@ class AdtState {
   // frugal: ISS-515  the sweep: its mode (test hook), the name count that starts the next one, its marks (visit and account slots an
   // open placement holds; the raw names placements point to)
   SweepMode sweep_ = adt_sweep_default;
+  // frugal: ISS-564  the name table's growth that starts the next sweep (x the count the last sweep left): 4, so a stream of new
+  // patients sweeps half as often as at 2 (the names a sweep walks per new name drop from ~4 to ~2.7); the table peaks at 4x the live names
+  static constexpr std::size_t kSweepGrowth = 4;
   std::size_t sweep_at_ = sweep_start();
   std::size_t bsweep_at_ = sweep_start();   // frugal: ISS-524  the bed table + bed cache size that starts the next sweep
   std::array<std::vector<std::uint8_t>, 4> pin_;

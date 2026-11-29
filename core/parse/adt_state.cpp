@@ -792,7 +792,8 @@ void AdtState::mark() {
 // patient with none, a visit with none, an account on none), a raw-location name no placement points to, an emptied key (a merge
 // moved its names: P3) and a placeholder visit with no placement (X6). Never a group's name. Freed slots go on the free lists. A
 // dropped ID seen again is interned again with the same identity and no placement, so the rows are the same. Every allocation comes
-// first: a failed one skips the sweep (never needed for correctness). The next sweep starts when the name table has doubled.
+// first: a failed one skips the sweep (never needed for correctness). The next sweep starts when the name table has grown kSweepGrowth
+// times (frugal: ISS-564  4; was 2).
 // frugal: ISS-524  the beds only when the bed table and bed cache have doubled (a site's beds are reused: dropping the unoccupied
 // ones at every name sweep would look them up again)
 void AdtState::sweep(bool names, bool beds) {
@@ -803,7 +804,7 @@ void AdtState::sweep(bool names, bool beds) {
     if (beds) sweep_beds();
   } catch (const std::bad_alloc&) {
   }
-  if (names) sweep_at_ = sweep_ == SweepMode::always ? 0 : std::max<std::size_t>(1, 2 * names_.size());
+  if (names) sweep_at_ = sweep_ == SweepMode::always ? 0 : std::max<std::size_t>(1, kSweepGrowth * names_.size());
   if (beds) bsweep_at_ = sweep_ == SweepMode::always ? 0 : std::max<std::size_t>(1, 2 * (beds_.size() + bmemo_.size()));
   ++st_.sweeps;
   const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();

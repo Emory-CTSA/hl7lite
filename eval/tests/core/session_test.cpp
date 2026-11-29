@@ -1458,6 +1458,7 @@ struct hl7core::detail::AdtStateTest {
     return test_alloc_count() - a0;
   }
   static const AdtState::Stats& stats(const AdtState& st) { return st.st_; }
+  static constexpr std::size_t kSweepGrowth = AdtState::kSweepGrowth;   // frugal: ISS-564  the name-table growth between sweeps
   static std::uint64_t collisions(const AdtState& st) { return st.collisions_; }
   static long slot(const AdtState& st, KeyKind kind, std::string_view id) {   // the slot of a known id, else -1
     const AdtState::Name* n = st.find_name(kind, id);
@@ -2021,8 +2022,8 @@ TEST_CASE("adt state: corpus rows are the same with and without the no-change sh
 }
 
 // ISS-515: the 9 corpus files give the same rows and counters with no sweep, with the sweep (the default) and with a sweep before
-// every message; after each file (default sweep) the table sizes are printed and the name table is bounded: at most twice what a
-// sweep keeps (pinned and group names) plus one message's names. Slow: hidden, ctest core:adt_corpus_rows.
+// every message; after each file (default sweep) the table sizes are printed and the name table is bounded: at most the sweep growth
+// (ISS-564: 4) times what a sweep keeps (pinned and group names) plus one message's names. Slow: hidden, ctest core:adt_corpus_rows.
 // frugal: verifies ISS-515
 TEST_CASE("adt state: corpus rows are the same with no sweep, the sweep and a sweep before every message", "[.][adt_corpus][iss515]") {
   const auto site = emory();
@@ -2052,7 +2053,8 @@ TEST_CASE("adt state: corpus rows are the same with no sweep, the sweep and a sw
       AdtStateTest::sweep(st);
       const std::size_t kept = AdtStateTest::names(st);
       std::printf("sweep %s/%s: %s; kept by a sweep now %zu\n", set, corpus, sz.c_str(), kept);
-      CHECK(names <= 2 * kept + 16);   // 16: more than one message's names (patient, visit, account, raw location; a merge's two)
+      // 16: more than one message's names (patient, visit, account, raw location; a merge's two). frugal: ISS-564  growth 4 (was 2)
+      CHECK(names <= AdtStateTest::kSweepGrowth * kept + 16);
       ++n;
     }
   if (n == 0) SKIP("no corpus present");
@@ -7043,4 +7045,47 @@ TEST_CASE("adt eviction: a capped writer restored at sampled messages stores the
       ++n;
     }
   if (n == 0) SKIP("no corpus present");
+}
+
+// ISS-564: the adt_event / visit_to_bed derived cells check UTF-8 with a word-wise ASCII test first (short_ascii, up to 32 bytes) and
+// valid_utf8 after it. A PID-3 recipe that drops a 'Z' and the byte before it (a byte regex) cuts "\xC3\xA9Z" to a lone lead byte:
+// invalid UTF-8 at each length and position the ASCII test splits on (1-3, 4-7, 8-32 bytes in words, past 32) is still null and
+// counted; valid multi-byte text (no 'Z': untouched) at the same places is kept.
+// frugal: verifies ISS-564
+TEST_CASE("bed rows: invalid UTF-8 recipe text of every length is null on adt_event and visit_to_bed; valid text kept", "[bed_rows][iss564]") {
+  string j = emory_json();
+  patch_json(j, R"({"id":"plain","take":{"mrn":"$1"}})", R"j({"id":"plain","take":{"mrn":"$1 | regex_rewrite('.Z', '')"}})j");
+  Session rb(load(j));
+  struct Case {
+    string mrn;   // PID-3.1 as sent
+    bool valid;   // after the recipe
+  };
+  std::vector<Case> cases;
+  for (const std::size_t len : std::initializer_list<std::size_t>{1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 40, 70}) {
+    const string ascii(len, 'M');
+    cases.push_back({ascii, true});
+    for (const std::size_t at : {std::size_t{0}, len / 2, len - 1}) {   // the lone lead byte (0xC3) lands at `at` of a len-byte text
+      cases.push_back({ascii.substr(0, at) + "\xC3\xA9Z" + ascii.substr(at + 1), false});
+      if (len >= 3 && at + 3 <= len) cases.push_back({ascii.substr(0, at) + "\xE6\x97\xA5" + ascii.substr(at + 3), true});
+    }
+  }
+  const RecordBatch& e = rb.outputs().adt_events;
+  const RecordBatch& p = rb.outputs().visit_to_bed;
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const Case& c = cases[i];
+    INFO("case " << i << " mrn bytes " << c.mrn.size() << " valid " << c.valid);
+    rb.reset_adt_state();   // one start row per message
+    const std::uint64_t bad0 = rb.report().bad_utf8;
+    const std::int64_t er = e.rows(), pr = p.rows();
+    REQUIRE(rb.add(adt_msg("A01", c.mrn, kBedX)).err == SessionErr::ok);
+    REQUIRE(e.rows() == er + 1);
+    REQUIRE(p.rows() == pr + 1);
+    const std::optional<string> cell = c.valid ? std::optional<string>(c.mrn) : std::nullopt;
+    CHECK(str(e, "patient_id", static_cast<std::size_t>(er)) == cell);
+    CHECK(str(p, "patient_id", static_cast<std::size_t>(pr)) == cell);
+    CHECK(str(p, "patient_id_pid", static_cast<std::size_t>(pr)) == cell);
+    CHECK(str(p, "patient_id_raw", static_cast<std::size_t>(pr)) == c.mrn + "^^^^MR");   // the slice: as sent
+    if (c.valid) CHECK(rb.report().bad_utf8 == bad0);
+    else CHECK(rb.report().bad_utf8 == bad0 + 3);   // adt_event patient_id, visit_to_bed patient_id and patient_id_pid
+  }
 }
