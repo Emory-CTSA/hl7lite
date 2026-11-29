@@ -43,7 +43,7 @@ constexpr AdtId kSeqMask = 0x3fffffffu;
 inline AdtId id_xor(AdtId a, AdtId b) { return a ^ b; }
 inline bool has_id(AdtId a) { return a != 0; }
 // frugal: REQ-084  a slot-indexed vector's new length for slot need - 1: doubled when it grows (one resize per doubling, not per new
-// slot: the closed stays pin their slots, so the slot count grows with them)
+// slot)
 inline std::size_t grown(std::size_t have, std::size_t need) { return need <= have ? have : std::max(need, 2 * have); }
 
 // frugal: REQ-084  a pool of equal-size nodes (the name table's): a freed node goes on a free list and the next new node takes it
@@ -301,12 +301,6 @@ class UndoVec {
   }
   std::size_t size() const { return live_; }
   std::size_t slots() const { return has_.size(); }   // live and free
-  // frugal: REQ-084  drops the entries `p` names, outside a message (no record live: commit() came first); not logged
-  template <class P>
-  void erase_if(P&& p) {
-    for (std::uint32_t i = 0; i < has_.size(); ++i)
-      if (has_[i] && p(tag_ | i, v_[i])) has_[i] = 0, --live_;
-  }
 
  private:
   struct Rec {
@@ -351,7 +345,7 @@ class AdtState {
     std::string text;
     Link link;
     std::uint32_t ep = 0;   // frugal: ISS-522  the epoch of its link record (set_link)
-    mutable std::uint32_t pin = 0;   // frugal: REQ-084  a raw location name: the last sweep that found a placement or closed stay on it
+    mutable std::uint32_t pin = 0;   // frugal: REQ-084  a raw location name: the last sweep that found a placement on it
   };
   struct Bed3 {
     std::string key, hospital, unit, id;   // key: the compared text (its hash finds the bed; compared on every lookup)
@@ -454,17 +448,22 @@ class AdtState {
 
   // frugal: REQ-084
   // frugal: DES-059  the state as plain data (hl7core/parse/adt_snapshot.hpp; position left empty: the extractor fills it) and back.
-  // import_snapshot: clear(), then the groups, placements, closed stays and stale-rule times; std::invalid_argument for another
-  // format_version, hash_rule or visit_id_sources, or an inconsistent snapshot; AdtChainLimit as interning does. A failed import
-  // leaves the state cleared. Between messages only.
+  // import_snapshot: clear(), then the groups, placements and stale-rule times; std::invalid_argument for another format_version,
+  // hash_rule or visit_id_sources, or an inconsistent snapshot; AdtChainLimit as interning does. A failed import leaves the state
+  // cleared. Between messages only.
   void export_snapshot(AdtSnapshot& s) const;
   void import_snapshot(const AdtSnapshot& s);
   // frugal: REQ-084  the message's time (MSH-7), set once per parsed message before any state call (mark() resets it): the end
   // time of the stays it closes
   void msg_time(std::optional<std::int64_t> t) { etime_ = t; }
   std::optional<std::int64_t> msg_time() const { return etime_; }
-  std::size_t closed_stays() const { return closed_.size(); }   // closed stays kept (the sweep drops those past the window)
-  static constexpr std::int64_t kClosedWindowNs = 24LL * 3600 * 1000000000;   // owner 2026-11-28: 24 h of message time
+  // frugal: REQ-084  the closed window (owner 2026-11-29: a session option, default kAdtClosedWindowNs of message time): an A13
+  // reopens a stay of the store whose end time is at least closed_lo() (the newest message time the stale rule has seen minus the
+  // window; INT64_MIN with no message time yet), and a checkpoint drops the feed's closed stays below it. std::invalid_argument for
+  // a negative window.
+  void set_closed_window(std::int64_t ns);
+  std::int64_t closed_window() const { return window_ns_; }
+  std::int64_t closed_lo() const { return window_lo(); }
 
   // frugal: REQ-084
   // frugal: DES-059  the store hooks (plan design 2; the extractor owns the store calls after commit). nullptr: none (the parse path
@@ -472,11 +471,30 @@ class AdtState {
   // looked up with find_group once before it counts as new; a hit installs the group (install_group) and the lookup is retried; a
   // miss goes in the negative memo (cleared by the sweep, a hit, clear() and set_store). A writer: the entities a merge touches are
   // noted (mbuf_, logged like nothing else: mark() and roll_back() drop them), drain_merges() gives their groups after commit().
-  void set_store(AdtStore* s, bool writer) {
+  // Every role (owner 2026-11-29): a stay that closes is noted as a put, an A13 whose visit has no open placement asks the store
+  // for its closed stay (find_closed, `feed`: the attachment's, kept alive by the caller) and notes a removal when it reopens it;
+  // drain_closed() gives the notes in order after commit() (mark() and roll_back() drop them).
+  void set_store(AdtStore* s, bool writer, std::string_view feed = {}) {
     reader_ = writer ? nullptr : s;
     writer_ = s != nullptr && writer;
+    cstore_ = s;
+    cfeed_ = s ? feed : std::string_view();
     miss_.clear(), mbuf_.clear();
+    ncb_ = 0;
   }
+  // frugal: REQ-084  the committed message's closed-stay notes, in order: put(const AdtClosedStay&) for a stay that closed,
+  // remove(bool placeholder, std::string_view key) for one an A13 reopened; then none
+  template <class P, class R>
+  void drain_closed(P&& put, R&& remove) {
+    const std::size_t n = ncb_;
+    ncb_ = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const ClosedNote& x = cbuf_[i];
+      if (x.remove) remove(x.c.placeholder, x.c.key());
+      else put(static_cast<const AdtClosedStay&>(x.c));
+    }
+  }
+  std::size_t closed_pending() const { return ncb_; }   // test access: the notes not yet drained
   // frugal: REQ-084  the groups the committed message's merges left (each entity once; an entity with one name left out), then none
   template <class F>
   void drain_merges(F&& f) {
@@ -526,15 +544,6 @@ class AdtState {
   UndoTab<Entry, AdtId, std::hash<AdtId>> place_{&lep_.cur};   // visit id -> placement (open placements only; X9)
   std::array<std::vector<std::uint32_t>, 4> free_;  // freed slots per kind, reused by the next new id
   UndoVec<AdtId> occ_{&lep_.cur};    // bed id -> visit id
-  // frugal: REQ-084  visit id -> its stay as it closed (the latest), with the closing message's time; a stay closed within
-  // kClosedWindowNs of the newest message time can be reopened by an A13. The sweep drops the others and pins what these hold (the
-  // name table then holds them too, so the sweep comes as much later: its cost per new name is as before). By visit slot, as keys_
-  // (no hash, no node per stay).
-  struct Closed {
-    Entry e;
-    std::int64_t end = 0;
-  };
-  UndoVec<Closed> closed_{&lep_.cur, 2u << 30};
   std::optional<std::int64_t> etime_;   // frugal: REQ-084  msg_time()
   std::vector<AdtId> ph_;            // patient slot -> its placeholder visit id (memo)
   std::uint32_t nbeds_ = 0;
@@ -623,6 +632,7 @@ class AdtState {
     return i < ph_.size() ? ph_[i] : AdtId{};
   }
   const Bed3* bed_lookup(const BedView& v);
+  static void bed_key(const BedView& v, std::string& out);   // frugal: REQ-084  Bed3::key of a location (bed_lookup's compared text)
   std::string_view vid(AdtId vk, const Entry& e) const { return visit_text(vk, e); }   // emitted visit_id: the visit's surviving id
   std::string_view visit_id(const Obs& o) const { return visit_id(o.visit, o.account); }
   std::array<std::uint8_t, 2> vsrc_{0, 1};
@@ -641,15 +651,16 @@ class AdtState {
   void set_cur(AdtId k, const Name* n);
   void visits_of(AdtId pk);
   void renamed_rows(AdtId pk, const Name* old);
-  // frugal: REQ-084  closed stays: recorded where a closing row is written; an A13's new placement reopens one (cold paths)
-  [[gnu::noinline]] void stay_closed(AdtId vk, const Entry& e);
+  // frugal: REQ-084  closed stays (owner 2026-11-29: in the store only): with a store attached, a closing row notes a put; an A13's
+  // new placement looks its stay up (cold paths, reached only with a store: the tests are inline)
+  void stay_closed(AdtId vk, const Entry& e) {
+    if (cstore_) [[unlikely]] note_closed(vk, e);
+  }
+  [[gnu::cold, gnu::noinline]] void note_closed(AdtId vk, const Entry& e);
   [[gnu::cold, gnu::noinline]] void reopen(AdtId vk, Entry& ne);
   std::optional<std::int64_t> newest() const;   // the newest message time the stale rule has seen (adt and pid sources: MSH-7)
   std::int64_t window_lo() const;               // the oldest end time in the window (INT64_MIN: no message time yet)
-  // in the window (lo: window_lo()), and its patient and visit still name it
-  bool closed_live(AdtId vk, const Closed& c, std::int64_t lo) const;
-  bool closed_live(AdtId vk, const Closed& c) const { return closed_live(vk, c, window_lo()); }
-  void prune_closed();
+  AdtClosedStay& closed_note(bool remove);      // the next note (reused)
   // frugal: REQ-084  import_snapshot's steps (AdtStateTest calls import_into on a state it planted names in)
   void import_into(const AdtSnapshot& s);
   AdtId import_stay(const std::string& patient, const std::string& visit, const std::string& account, const AdtSnapshot::Bed& bed,
@@ -663,6 +674,18 @@ class AdtState {
   std::unordered_set<K128, K128Hash> miss_;                  // a reader: texts (their hash) the store has no group of
   static constexpr std::size_t kMissCap = std::size_t{1} << 16;   // the memo is cleared past it (a stream of new IDs between sweeps)
   AdtSnapshot::Group grp_;                                   // find_group's answer (reused)
+  // frugal: REQ-084  closed stays: the store (any role) and the feed's name, the window, the message's notes and find_closed's answer
+  AdtStore* cstore_ = nullptr;
+  std::string_view cfeed_;
+  std::int64_t window_ns_ = kAdtClosedWindowNs;
+  struct ClosedNote {
+    bool remove = false;
+    AdtClosedStay c;   // remove: placeholder and key() only
+  };
+  std::vector<ClosedNote> cbuf_;
+  std::size_t ncb_ = 0;
+  AdtClosedStay cfound_;
+  std::string ckey_;   // reopen's bed key (reused)
   void merged(AdtId k) {   // a writer notes an entity a merge kept
     if (writer_) [[unlikely]] mbuf_.push_back(k);
   }
@@ -694,9 +717,11 @@ struct SiteStore {
   AdtSnapshot ck;                   // the checkpoint's buffer (reused)
   SiteStore(AdtStore* s, std::string f, bool w, std::uint64_t e);
   ~SiteStore();
-  // after a committed message: a writer sends the groups its merges left (put_merge); true: this commit reaches checkpoint_every
+  // after a committed message: a writer sends the groups its merges left (put_merge), every role its closed-stay notes (put_closed,
+  // remove_closed); true: this commit reaches checkpoint_every
   bool committed(AdtState& st);
-  void save(const AdtState& st, const AdtSnapshot::Position& p);   // the checkpoint (since: 0 once saved)
+  // the checkpoint (since: 0 once saved), with the state's closed_lo() as the bound of the feed's closed stays the store drops
+  void save(const AdtState& st, const AdtSnapshot::Position& p);
   bool load(AdtSnapshot& s);
 };
 

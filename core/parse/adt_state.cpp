@@ -117,7 +117,7 @@ void AdtState::set_link(Name& n, const Link& l) {
 void AdtState::reset_stamps() noexcept {   // the epoch wrapped (once in 2^32 commits)
   for (auto& [h, n] : names_) n.ep = 0;
   for (UndoVec<Key>& k : keys_) k.reset_stamps();
-  place_.reset_stamps(), occ_.reset_stamps(), closed_.reset_stamps();
+  place_.reset_stamps(), occ_.reset_stamps();
 }
 // frugal: ISS-529  an A17 pair's bed whose other occupant stays (checked by swap_end)
 void AdtState::hold(AdtId bk, AdtId vk) {
@@ -482,7 +482,7 @@ std::span<const AdtState::Row> AdtState::observe(const Obs& o, Counts& c, bool d
   ne.msg = msg_;   // frugal: ISS-521
   ne.source = o.source;
   if (!moved) ne.placeholder = ph;
-  if (o.reopen && !moved) [[unlikely]] reopen(vk, ne);   // frugal: REQ-084  an A13
+  if (o.reopen && !moved && cstore_) [[unlikely]] reopen(vk, ne);   // frugal: REQ-084  an A13, with a store attached
   place_.put(vk, ne);
   if (!moved) {
     open(pk, vk);
@@ -770,6 +770,7 @@ void AdtState::mark() {
   held_.clear();
   etime_.reset();   // frugal: REQ-084  the message sets its time (msg_time)
   mbuf_.clear();    // frugal: REQ-084  the previous message's merges were drained after its commit (or dropped: a store throw)
+  ncb_ = 0;         // frugal: REQ-084  so were its closed-stay notes
 }
 
 // ---- the sweep (design .frugal/plans/adt-prune.md)
@@ -783,8 +784,7 @@ void AdtState::mark() {
 // ones at every name sweep would look them up again)
 void AdtState::sweep(bool names, bool beds) {
   const auto t0 = std::chrono::steady_clock::now();
-  prune_closed();   // frugal: REQ-084  first: what is left pins its names and beds
-  miss_.clear();    // frugal: REQ-084  a reader asks the store again for a text it saw new before (the writer may have merged it)
+  miss_.clear();   // frugal: REQ-084  a reader asks the store again for a text it saw new before (the writer may have merged it)
   try {
     if (names) sweep_pass();
     if (beds) sweep_beds();
@@ -806,7 +806,6 @@ void AdtState::sweep_beds() {
   bfree_.reserve(bfree_.size() + beds_.size());
   place_.each([&](AdtId, const Entry& e) { bpin_[e.bed] = 1; });
   occ_.each([&](AdtId b, const AdtId&) { bpin_[b] = 1; });
-  closed_.each([&](AdtId, const Closed& c) { bpin_[c.e.bed] = 1; });   // frugal: REQ-084
   bool dropped = false;
   for (auto it = beds_.begin(); it != beds_.end();) {
     const Bed3& b = it->second;
@@ -836,8 +835,8 @@ void AdtState::sweep_pass() {
     free_[kind].reserve(free_[kind].size() + keys_[kind].size());
     pin_[kind].assign(keys_[kind].slots(), 0);
   }
-  // frugal: REQ-084  the raw names placements and closed stays hold: stamped with this sweep's number, no sorted list (0 is never
-  // one; on wrap every stamp is reset)
+  // frugal: REQ-084  the raw names placements hold: stamped with this sweep's number, no sorted list (0 is never one; on wrap every
+  // stamp is reset). A closed stay holds nothing (owner 2026-11-29: its names go as any single entity's)
   if (++rawpin_ == 0) [[unlikely]] {
     for (auto& [h, n] : names_) n.pin = 0;
     rawpin_ = 1;
@@ -846,12 +845,6 @@ void AdtState::sweep_pass() {
     pin_[2][v & kSeqMask] = 1;
     if (has_id(e.account)) pin_[3][e.account & kSeqMask] = 1;
     if (e.raw) e.raw->pin = rawpin_;
-  });
-  closed_.each([&](AdtId v, const Closed& c) {   // frugal: REQ-084  a closed stay holds its visit, patient, account and raw name
-    pin_[2][v & kSeqMask] = 1;
-    pin_[1][c.e.patient & kSeqMask] = 1;
-    if (has_id(c.e.account)) pin_[3][c.e.account & kSeqMask] = 1;
-    if (c.e.raw) c.e.raw->pin = rawpin_;
   });
   occ_.each([&](AdtId, const AdtId& v) { pin_[2][v & kSeqMask] = 1; });
   // nothing below allocates or throws
@@ -867,7 +860,7 @@ void AdtState::sweep_pass() {
       const Key* K = kget(k);
       const std::size_t kind = k >> 30, s = k & kSeqMask;
       keep = !K || K->head != &n || n.link.next ||                // a group's name
-             (kind == 1 ? K->n_open != 0 || pin_[1][s] || (s < ph_.size() && ph_[s] && pin_[2][ph_[s] & kSeqMask])
+             (kind == 1 ? K->n_open != 0 || (s < ph_.size() && ph_[s] && pin_[2][ph_[s] & kSeqMask])
                         : pin_[kind][s] != 0);                     // held by an open placement
       if (!keep) own = K->ident;
     }
@@ -928,7 +921,7 @@ void AdtState::note(const Obs& o) noexcept {
 void AdtState::commit() {
   next_epoch();
   for (UndoVec<Key>& k : keys_) k.commit();
-  place_.commit(), occ_.commit(), closed_.commit();
+  place_.commit(), occ_.commit();
   nl_ = 0;
 }
 
@@ -940,18 +933,19 @@ void AdtState::roll_back() noexcept {
     if (top_ep_[i] == msg_) top_[i] = top_save_[i], top_ep_[i] = 0;
   next_epoch();
   for (UndoVec<Key>& k : keys_) k.revert();
-  place_.revert(), occ_.revert(), closed_.revert();
+  place_.revert(), occ_.revert();
   st_ = st_mark_;
   nrows_ = 0;
   held_.clear();
   mbuf_.clear();   // frugal: REQ-084  a rolled-back message sends no merge
+  ncb_ = 0;        // frugal: REQ-084  and no closed stay, no removal
 }
 
 void AdtState::clear() {
   for (UndoVec<Key>& k : keys_) k.clear();
   for (auto& f : free_) f.clear();
   ph_.clear(), nbeds_ = 0, bfree_.clear();
-  place_.clear(), occ_.clear(), closed_.clear(), etime_.reset();
+  place_.clear(), occ_.clear(), etime_.reset();
   names_.clear(), beds_.clear(), bmemo_.clear();
   npool_.release();   // frugal: REQ-084  no name node is live
   lrec_.clear(), nl_ = 0;
@@ -960,9 +954,9 @@ void AdtState::clear() {
   held_.clear();
   sweep_at_ = bsweep_at_ = sweep_start();
   top_ = {}, top_ep_ = {};   // frugal: ISS-521
-  miss_.clear(), mbuf_.clear();   // frugal: REQ-084  the store stays attached
+  miss_.clear(), mbuf_.clear(), ncb_ = 0;   // frugal: REQ-084  the store stays attached
 }
 
-// The closed stays, the snapshot and the store hooks: adt_closed.cpp (REQ-084, DES-059)
+// The closed-stay notes, the snapshot and the store hooks: adt_closed.cpp (REQ-084, DES-059)
 
 }  // namespace hl7core::detail

@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -51,6 +52,8 @@ using std::string;
 
 namespace {
 
+constexpr std::int64_t kNoPrune = INT64_MIN;   // save's closed_before_ns that drops no closed stay
+
 std::shared_ptr<const Site> emory() {
   std::ifstream f(string(HL7CORE_PROFILES_DIR) + "/sites/emory.profile.json", std::ios::binary);
   std::stringstream ss;
@@ -79,7 +82,8 @@ string adt(const string& ev, const string& pid, const string& bed, const string&
 string bed4(int i) { return "EUH-4TN-T4" + std::to_string(10 + i); }
 string bed5(int i) { return "EUH-5TS-T5" + std::to_string(10 + i); }
 
-// 300 messages over 30 patients, about 35 h of message time (the first closed stays fall out of the 24 h window)
+// 300 messages over 30 patients, about 35 h of message time (the first closed stays fall out of the 24 h window; A13s reopen through
+// the store)
 std::vector<string> stream() {
   std::vector<string> v;
   for (int k = 0; k < 300; ++k) {
@@ -125,9 +129,6 @@ string snap_text(const AdtSnapshot& s) {
   for (const AdtSnapshot::Placement& p : s.placements)
     r += "place " + p.visit + "|" + p.patient + "|" + p.account + "|" + bed(p.bed) + "|" + t(p.time_ns) + "|" + std::to_string(p.source) +
          std::to_string(p.placeholder) + std::to_string(p.indexed) + "\n";
-  for (const AdtSnapshot::ClosedStay& c : s.closed)
-    r += "closed " + c.visit + "|" + c.patient + "|" + c.account + "|" + bed(c.bed) + "|" + t(c.start_time_ns) + "|" +
-         std::to_string(c.end_time_ns) + "|" + std::to_string(c.source) + std::to_string(c.placeholder) + "\n";
   for (const AdtSnapshot::Top& p : s.tops) r += "top " + t(p.t1) + " " + t(p.t2) + "\n";
   return r;
 }
@@ -195,14 +196,17 @@ TEST_CASE("adt store: save and load round trip, and a restore continues with the
       a.adt_export(end);
       REQUIRE(end.groups.size() >= 2);
       REQUIRE(end.placements.size() >= 5);
-      REQUIRE(!end.closed.empty());
+      AdtClosedStay cs;   // frugal: REQ-084  the stays the stream closed are in the store (V2: an A03 with no A13 after it)
+      REQUIRE(st->find_closed("feed-a", false, "V2", cs));
+      CHECK(cs.patient == "P2");
+      CHECK(cs.end_time_ns > cs.start_time_ns.value_or(cs.end_time_ns));
       REQUIRE(!end.tops.empty());
       REQUIRE(!end.visit_id_sources.empty());
       bool placeholder = false, account = false;
       for (const AdtSnapshot::Placement& p : end.placements) placeholder |= p.placeholder, account |= !p.account.empty();
       CHECK(placeholder);
       CHECK(account);
-      st->save("feed-a", end);
+      st->save("feed-a", end, kNoPrune);
       REQUIRE(st->load("feed-a", back));
       CHECK(snap_text(back) == snap_text(end));
     }
@@ -218,7 +222,7 @@ TEST_CASE("adt store: save and load round trip, and a restore continues with the
       CHECK((!hit || f.surviving == g.surviving));   // only as the writer's put_merge left it
     }
     auto bare = e.open(test_path(string("round_trip_bare.") + e.name));   // a store only ever saved to: no shared group at all
-    bare->save("feed-a", end);
+    bare->save("feed-a", end, kNoPrune);
     for (const AdtSnapshot::Group& g : end.groups) {
       AdtSnapshot::Group f;
       CHECK_FALSE(bare->find_group(static_cast<AdtSnapshot::Kind>(g.kind), g.aliases.at(0), f));
@@ -243,15 +247,20 @@ TEST_CASE("adt store: a failed save leaves the previous checkpoint", "[store][re
   for (const Engine& e : engines()) {
     INFO(e.name);
     auto st = e.open(test_path(string("atomic.") + e.name));
-    st->save("feed", s1);
-    CHECK_THROWS_AS(st->save("feed", s2), std::runtime_error);
+    AdtClosedStay old;   // frugal: REQ-084  a failed save prunes nothing (the prune is in its transaction)
+    old.visit = "VOLD", old.patient = "POLD", old.end_time_ns = 5;
+    st->put_closed("feed", old);
+    st->save("feed", s1, kNoPrune);
+    CHECK_THROWS_AS(st->save("feed", s2, 10), std::runtime_error);
+    AdtClosedStay got;
+    CHECK(st->find_closed("feed", false, "VOLD", got));
     AdtSnapshot back;
     REQUIRE(st->load("feed", back));
     CHECK(snap_text(back) == snap_text(s1));
     AdtSnapshot::Group g;
     CHECK_FALSE(st->find_group(AdtSnapshot::patient, "ZA", g));
     s2.groups.pop_back();   // the store still works after the failure
-    st->save("feed", s2);
+    st->save("feed", s2, kNoPrune);
     REQUIRE(st->load("feed", back));
     CHECK(snap_text(back) == snap_text(s2));
     CHECK_FALSE(st->find_group(AdtSnapshot::patient, "ZA", g));   // save keeps groups with the checkpoint only
@@ -271,7 +280,7 @@ TEST_CASE("adt store: a reader's save, even a stale one, leaves the shared group
     AdtSnapshot stale;
     stale.groups.push_back({AdtSnapshot::patient, "S", {"a"}});
     stale.groups.push_back({AdtSnapshot::visit, "W2", {"W1"}});   // a group the writer never sent
-    st->save("feed-r", stale);
+    st->save("feed-r", stale, kNoPrune);
     for (const char* n : {"a", "S", "T"}) {
       const AdtSnapshot::Group g = group_of(*st, AdtSnapshot::patient, n);
       CHECK(g.surviving == "T");
@@ -319,6 +328,68 @@ TEST_CASE("adt store: put_merge and find_group, with re-pointing on a second mer
     CHECK(group_of(*st, AdtSnapshot::patient, "D").aliases.size() == 4);
     st->put_merge(AdtSnapshot::account, "", {});   // an empty group: nothing to find
     CHECK_FALSE(st->find_group(AdtSnapshot::account, "", g));
+  }
+}
+
+// frugal: verifies REQ-084  the feed's closed stays (owner 2026-11-29): put_closed keeps one row per (feed, placeholder, key) and a later
+// close overwrites it; find_closed gives every field back; remove_closed drops the row (a missing one: nothing); a save drops the feed's
+// rows that ended before its bound (at the bound: kept; INT64_MIN: none), not another feed's; the rows survive a reopen of the file
+TEST_CASE("adt store: closed stays: put, find, overwrite, remove, prune at save", "[store][req084]") {
+  const auto text = [](const AdtClosedStay& c) {
+    return c.visit + "|" + c.patient + "|" + c.account + "|" + c.bed.hospital + "^" + c.bed.unit + "^" + c.bed.id + "|" + c.bed.raw + "|" +
+           (c.start_time_ns ? std::to_string(*c.start_time_ns) : "-") + "|" + std::to_string(c.end_time_ns) + "|" +
+           std::to_string(c.source) + std::to_string(c.placeholder);
+  };
+  const auto stay = [](const string& visit, const string& patient, std::int64_t end, bool ph = false) {
+    AdtClosedStay c;
+    c.visit = visit, c.patient = patient, c.account = ph ? "" : "AC-" + patient;
+    c.bed = {"EUH", "4TN", "T410", "EUH-4TN-T410"};
+    c.start_time_ns = end - 100, c.end_time_ns = end, c.source = 1, c.placeholder = ph;
+    return c;
+  };
+  for (const Engine& e : engines()) {
+    INFO(e.name);
+    const string path = test_path(string("closed.") + e.name);
+    {
+      auto st = e.open(path);
+      AdtClosedStay got;
+      CHECK_FALSE(st->find_closed("feed", false, "V1", got));
+      const AdtClosedStay v1 = stay("V1", "P1", 1000), p2 = stay("", "P2", 2000, true), v1b = stay("V1", "P9", 3000);
+      st->put_closed("feed", v1);
+      st->put_closed("feed", p2);
+      st->put_closed("other", v1);
+      REQUIRE(st->find_closed("feed", false, "V1", got));
+      CHECK(text(got) == text(v1));
+      REQUIRE(st->find_closed("feed", true, "P2", got));
+      CHECK(text(got) == text(p2));
+      CHECK_FALSE(st->find_closed("feed", false, "P2", got));   // the placeholder flag is part of the key
+      CHECK_FALSE(st->find_closed("feed", true, "V1", got));
+      AdtClosedStay nostart = stay("V3", "P3", 1500);
+      nostart.start_time_ns.reset();
+      st->put_closed("feed", nostart);
+      REQUIRE(st->find_closed("feed", false, "V3", got));
+      CHECK_FALSE(got.start_time_ns.has_value());
+      st->put_closed("feed", v1b);   // a later close of V1: overwrites
+      REQUIRE(st->find_closed("feed", false, "V1", got));
+      CHECK(text(got) == text(v1b));
+      st->remove_closed("feed", false, "V3");
+      CHECK_FALSE(st->find_closed("feed", false, "V3", got));
+      st->remove_closed("feed", false, "V3");   // none: nothing
+      AdtSnapshot s;
+      st->save("feed", s, kNoPrune);
+      CHECK(st->find_closed("feed", true, "P2", got));
+      st->save("feed", s, 2000);   // P2 ends at the bound: kept; V1 (3000) kept
+      CHECK(st->find_closed("feed", true, "P2", got));
+      st->save("feed", s, 2001);
+      CHECK_FALSE(st->find_closed("feed", true, "P2", got));
+      CHECK(st->find_closed("feed", false, "V1", got));
+      CHECK(st->find_closed("other", false, "V1", got));   // another feed's row (end 1000): not this save's
+    }
+    auto st = e.open(path);   // reopened: the rows are there
+    AdtClosedStay got;
+    REQUIRE(st->find_closed("feed", false, "V1", got));
+    CHECK(got.patient == "P9");
+    CHECK(st->find_closed("other", false, "V1", got));
   }
 }
 
@@ -518,7 +589,7 @@ std::vector<CEngine> c_engines() {
 struct RecSink {
   int metas = 0;
   int32_t fail = HL7C_OK;
-  std::vector<string> groups, placements;
+  std::vector<string> groups, placements, closed;
   static RecSink& of(void* lib) { return *static_cast<RecSink*>(lib); }
   static string text(const hl7c_text& t) { return string(t.ptr ? t.ptr : "", static_cast<std::size_t>(t.len)); }
   hl7c_adt_sink table() {
@@ -540,7 +611,10 @@ struct RecSink {
       of(lib).placements.push_back(text(p->visit) + " " + text(p->patient));
       return of(lib).fail;
     };
-    s.closed = [](void* lib, const hl7c_adt_closed*) -> int32_t { return of(lib).fail; };
+    s.closed = [](void* lib, const hl7c_adt_closed* c) -> int32_t {
+      of(lib).closed.push_back(text(c->visit) + " " + text(c->patient) + " " + std::to_string(c->placeholder));
+      return of(lib).fail;
+    };
     s.top = [](void* lib, const hl7c_adt_top*) -> int32_t { return of(lib).fail; };
     return s;
   }
@@ -615,7 +689,7 @@ TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[s
     REQUIRE(hl7c_session_adt_save(r).code == HL7C_OK);
     hl7store_handle* h2 = nullptr;
     hl7c_adt_store t2{};
-    REQUIRE(e.open(test_path(string("c_face.") + e.name) + "x", &t2, &h2).code == HL7C_OK);   // a second file: no checkpoint
+    REQUIRE(e.open(test_path(string("c_face.") + e.name + "x"), &t2, &h2).code == HL7C_OK);   // a second (fresh) file: no checkpoint
     REQUIRE(hl7c_session_attach_adt_store(r, &t2, "feed-r", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
     REQUIRE(hl7c_session_adt_load(r, &loaded).code == HL7C_OK);
     CHECK(loaded == 0);
@@ -639,6 +713,15 @@ TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[s
     CHECK(found == 0);
     CHECK(t.find_group(t.ctx, 9, "X0", 2, &sink, &found) == HL7C_E_ARG);
     CHECK(last_error() == "find_group: bad argument");
+    // frugal: REQ-084  the feed's closed stays through the table: the writer session sent V2's (an A03 with no A13 after it)
+    REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
+    CHECK(found == 1);
+    CHECK(rec.closed == std::vector<string>{"V2 P2 0"});
+    REQUIRE(t.remove_closed(t.ctx, "feed-a", 6, 0, "V2", 2) == HL7C_OK);
+    REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
+    CHECK(found == 0);
+    CHECK(t.put_closed(t.ctx, "feed-a", 6, nullptr) == HL7C_E_ARG);
+    CHECK(last_error() == "put_closed: bad closed stay");
     rec.fail = HL7C_E_NOMEM;   // a sink that refuses: the load stops with its code
     CHECK(t.load(t.ctx, "feed-r", 6, &sink, &found) == HL7C_E_NOMEM);
     CHECK(last_error() == "load: the library rejected a record");

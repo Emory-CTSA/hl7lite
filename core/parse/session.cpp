@@ -130,6 +130,7 @@ void Session::adt_import(const AdtSnapshot& in) { s_->ex.adt_import(in); }
 void Session::attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every) {
   s_->ex.attach_adt_store(store, std::move(feed), role, checkpoint_every);
 }
+void Session::set_adt_closed_window(std::int64_t ns) { s_->ex.set_adt_closed_window(ns); }
 void Session::adt_checkpoint() { s_->ex.adt_checkpoint(); }
 bool Session::adt_load() { return s_->ex.adt_load(); }
 // frugal: ISS-514  test access: the session's ADT state

@@ -26,6 +26,7 @@ struct hl7store_handle {
   struct Pending {
     std::string feed;
     AdtSnapshot snap;
+    std::int64_t closed_before_ns = 0;   // frugal: REQ-084  save_begin's bound, applied at save_end
   };
   std::unique_ptr<hl7core::AdtStore> store;
   std::mutex mu;   // guards saves only; the engines lock their own calls
@@ -115,7 +116,7 @@ void position_of(const AdtSnapshot::Position& p, hl7c_adt_position& o) {
   o.control_id = text_of(p.control_id);
 }
 
-int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m) {
+int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m, int64_t closed_before_ns) {
   return guard("save_begin", [&]() -> int32_t {
     hl7store_handle& h = handle(ctx);
     std::string_view f;
@@ -123,6 +124,7 @@ int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_
       throw Fail{HL7C_E_ARG, "bad argument"};
     hl7store_handle::Pending p;
     p.feed.assign(f);
+    p.closed_before_ns = closed_before_ns;
     AdtSnapshot& s = p.snap;
     s.format_version = m->format_version;
     s.hash_rule = m->hash_rule;
@@ -167,22 +169,6 @@ int32_t cb_put_placement(void* ctx, const hl7c_adt_placement* p) {
   });
 }
 
-int32_t cb_put_closed(void* ctx, const hl7c_adt_closed* c) {
-  return guard("put_closed", [&]() -> int32_t {
-    AdtSnapshot& s = pending(handle(ctx));
-    AdtSnapshot::ClosedStay o;
-    if (!c || !valid_source(c->source) || !read_text(c->visit, o.visit) || !read_text(c->patient, o.patient) ||
-        !read_text(c->account, o.account) || !read_bed(c->bed, o.bed))
-      throw Fail{HL7C_E_ARG, "bad closed stay"};
-    if (c->has_start_time) o.start_time_ns = c->start_time_ns;
-    o.end_time_ns = c->end_time_ns;
-    o.source = static_cast<std::uint8_t>(c->source);
-    o.placeholder = c->placeholder != 0;
-    s.closed.push_back(std::move(o));
-    return HL7C_OK;
-  });
-}
-
 int32_t cb_put_top(void* ctx, const hl7c_adt_top* t) {
   return guard("put_top", [&]() -> int32_t {
     AdtSnapshot& s = pending(handle(ctx));
@@ -208,7 +194,7 @@ int32_t cb_save_end(void* ctx, int32_t commit) {
       p = std::move(it->second);
       h.saves.erase(it);
     }
-    if (commit) h.store->save(p.feed, p.snap);
+    if (commit) h.store->save(p.feed, p.snap, p.closed_before_ns);
     return HL7C_OK;
   }, commit == 0);   // after a failed put: keep its message
 }
@@ -252,13 +238,6 @@ int32_t cb_load(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_si
       c.source = p.source, c.placeholder = p.placeholder, c.indexed = p.indexed;
       sink_check(sink->placement(sink->lib, &c));
     }
-    for (const AdtSnapshot::ClosedStay& p : s.closed) {
-      hl7c_adt_closed c{};
-      c.visit = text_of(p.visit), c.patient = text_of(p.patient), c.account = text_of(p.account), c.bed = bed_of(p.bed);
-      c.start_time_ns = p.start_time_ns.value_or(0), c.has_start_time = p.start_time_ns.has_value();
-      c.end_time_ns = p.end_time_ns, c.source = p.source, c.placeholder = p.placeholder;
-      sink_check(sink->closed(sink->lib, &c));
-    }
     for (std::size_t i = 0; i < s.tops.size(); ++i) {
       hl7c_adt_top c{};
       c.source = static_cast<int32_t>(i);
@@ -299,6 +278,53 @@ int32_t cb_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t sur
   });
 }
 
+// frugal: REQ-084  the feed's closed stays (owner 2026-11-29): straight to the engine, each call its own transaction
+int32_t cb_put_closed(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_closed* c) {
+  return guard("put_closed", [&]() -> int32_t {
+    hl7store_handle& h = handle(ctx);
+    std::string_view f;
+    hl7core::AdtClosedStay o;
+    if (!c || !read_view(feed, feed_len, f) || !valid_source(c->source) || !read_text(c->visit, o.visit) ||
+        !read_text(c->patient, o.patient) || !read_text(c->account, o.account) || !read_bed(c->bed, o.bed))
+      throw Fail{HL7C_E_ARG, "bad closed stay"};
+    if (c->has_start_time) o.start_time_ns = c->start_time_ns;
+    o.end_time_ns = c->end_time_ns;
+    o.source = static_cast<std::uint8_t>(c->source);
+    o.placeholder = c->placeholder != 0;
+    h.store->put_closed(f, o);
+    return HL7C_OK;
+  });
+}
+
+int32_t cb_find_closed(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len,
+                       const hl7c_adt_sink* sink, int32_t* found) {
+  return guard("find_closed", [&]() -> int32_t {
+    hl7store_handle& h = handle(ctx);
+    std::string_view f, k;
+    if (!sink || !found || !read_view(feed, feed_len, f) || !read_view(key, key_len, k)) throw Fail{HL7C_E_ARG, "bad argument"};
+    *found = 0;
+    hl7core::AdtClosedStay s;
+    if (!h.store->find_closed(f, placeholder != 0, k, s)) return HL7C_OK;
+    *found = 1;
+    hl7c_adt_closed c{};
+    c.visit = text_of(s.visit), c.patient = text_of(s.patient), c.account = text_of(s.account), c.bed = bed_of(s.bed);
+    c.start_time_ns = s.start_time_ns.value_or(0), c.has_start_time = s.start_time_ns.has_value();
+    c.end_time_ns = s.end_time_ns, c.source = s.source, c.placeholder = s.placeholder;
+    sink_check(sink->closed(sink->lib, &c));
+    return HL7C_OK;
+  });
+}
+
+int32_t cb_remove_closed(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len) {
+  return guard("remove_closed", [&]() -> int32_t {
+    hl7store_handle& h = handle(ctx);
+    std::string_view f, k;
+    if (!read_view(feed, feed_len, f) || !read_view(key, key_len, k)) throw Fail{HL7C_E_ARG, "bad argument"};
+    h.store->remove_closed(f, placeholder != 0, k);
+    return HL7C_OK;
+  });
+}
+
 // frugal: REQ-084  the open calls' shared part: argument checks, the engine opened by `make`, the table filled
 template <class Make>
 hl7c_status open_with(const char* name, const char* path, int64_t len, hl7c_adt_store* out, hl7store_handle** h, Make&& make) {
@@ -322,12 +348,14 @@ hl7c_status open_with(const char* name, const char* path, int64_t len, hl7c_adt_
   t.save_begin = cb_save_begin;
   t.put_group = cb_put_group;
   t.put_placement = cb_put_placement;
-  t.put_closed = cb_put_closed;
   t.put_top = cb_put_top;
   t.save_end = cb_save_end;
   t.load = cb_load;
   t.find_group = cb_find_group;
   t.put_merge = cb_put_merge;
+  t.put_closed = cb_put_closed;
+  t.find_closed = cb_find_closed;
+  t.remove_closed = cb_remove_closed;
   *h = x.release();
   return ok();
 }

@@ -148,18 +148,25 @@ class Session:
     """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Site instead."""
 
     # frugal: ISS-450  max_message_bytes: a longer message is errors.too_large; None: the site's options.max_message_bytes
+    # frugal: REQ-084  adt_closed_window_ns: the ADT closed window (ns of message time; None: 24 h): with a store attached an A13
+    # reopens a stay the store holds that closed at most this long before the newest message; a checkpoint drops older ones
     def __init__(self, site: Site, *, kinds=None, visit_to_bed: bool = True, adt: bool = True,
-                 max_message_bytes: int | None = None):
+                 max_message_bytes: int | None = None, adt_closed_window_ns: int | None = None):
         if not isinstance(site, Site):
             raise TypeError("Session: a hl7core Site expected (load_site)")
         if max_message_bytes is not None and (type(max_message_bytes) is not int or max_message_bytes < 1):
             raise ValueError("Session: max_message_bytes must be a positive integer or None")
+        if adt_closed_window_ns is not None and (type(adt_closed_window_ns) is not int or adt_closed_window_ns < 0
+                                                 or adt_closed_window_ns >= 2**63):
+            raise ValueError("Session: adt_closed_window_ns must be a non-negative integer (int64) or None")
         self.site = site
         try:
             self._s = _core.Session(site._raw, None if kinds is None else list(kinds), visit_to_bed, adt,
                                     max_message_bytes or 0)
         except ValueError as e:
             raise Error(str(e)) from None
+        if adt_closed_window_ns is not None:
+            self._s.set_adt_closed_window(adt_closed_window_ns)
         self._records = site._records()
         self._names = self._infos = None
         self._store = None  # frugal: REQ-084  the attached ADT store (_core keeps its own reference too)

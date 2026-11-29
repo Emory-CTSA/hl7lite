@@ -37,10 +37,13 @@ struct StoreFailure : std::exception {
 class CAdtStore final : public hl7core::AdtStore {
  public:
   explicit CAdtStore(const hl7c_adt_store& v) : v_(v) {}
-  void save(std::string_view feed, const hl7core::AdtSnapshot& s) override;
+  void save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns) override;
   bool load(std::string_view feed, hl7core::AdtSnapshot& s) override;
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g) override;
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
+  void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;   // frugal: REQ-084
+  bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
+  void remove_closed(std::string_view feed, bool placeholder, std::string_view key) override;
 
  private:
   hl7c_adt_group group_of(std::uint8_t kind, std::string_view surviving, const std::vector<std::string>& aliases);

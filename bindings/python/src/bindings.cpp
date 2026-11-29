@@ -876,6 +876,10 @@ NB_MODULE(_core, m) {
         s.release_store();             // after the attach: the previous store is released once the C session no longer uses it
         s.store = nb::borrow(store);
       }, nb::arg("store").none(), nb::arg("feed"), nb::arg("writer"), nb::arg("checkpoint_every"))
+      .def("set_adt_closed_window", [](Session& s, int64_t window_ns) {   // frugal: REQ-084  negative: HL7C_E_ARG (ValueError)
+        s.check_idle();
+        check(hl7c_session_set_adt_closed_window(s.s, window_ns), "set_adt_closed_window");
+      }, nb::arg("window_ns"))
       .def("adt_checkpoint", [](Session& s) {   // frugal: REQ-084
         s.check_idle();
         const hl7c_status st = hl7c_session_adt_save(s.s);

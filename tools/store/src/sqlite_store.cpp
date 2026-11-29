@@ -105,13 +105,23 @@ class SqliteDb final : public detail::Db {
 SqliteAdtStore::SqliteAdtStore(const std::string& path, int busy_timeout_ms)
     : s_(std::make_unique<detail::SqlAdtStore>(std::make_unique<SqliteDb>(path, busy_timeout_ms))) {}
 SqliteAdtStore::~SqliteAdtStore() = default;
-void SqliteAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s) { s_->save(feed, s); }
+void SqliteAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns) {
+  s_->save(feed, s, closed_before_ns);
+}
 bool SqliteAdtStore::load(std::string_view feed, hl7core::AdtSnapshot& s) { return s_->load(feed, s); }
 bool SqliteAdtStore::find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g) {
   return s_->find_group(kind, text, g);
 }
 void SqliteAdtStore::put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) {
   s_->put_merge(kind, surviving, aliases);
+}
+// frugal: REQ-084
+void SqliteAdtStore::put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) { s_->put_closed(feed, c); }
+bool SqliteAdtStore::find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) {
+  return s_->find_closed(feed, placeholder, key, c);
+}
+void SqliteAdtStore::remove_closed(std::string_view feed, bool placeholder, std::string_view key) {
+  s_->remove_closed(feed, placeholder, key);
 }
 
 }  // namespace hl7store

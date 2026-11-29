@@ -49,9 +49,10 @@ void hl7store_close(hl7store_handle* h);
 /* The message of the last failed hl7store call (an open or a callback) on the calling thread, NUL-terminated; "" after a call that
  * succeeded. Valid until the next hl7store call on this thread. len may be NULL. */
 const char* hl7store_last_error(int64_t* len);
-/* The name of the failed call hl7store_last_error describes: a callback ("save_begin", "put_group", "put_placement", "put_closed",
- * "put_top", "save_end", "load", "find_group", "put_merge") or "open_duckdb" / "open_sqlite"; "" when the last call succeeded.
- * A find_group failure during hl7c_session_add rolls the message back; a put_merge or save failure there comes after the commit. */
+/* The name of the failed call hl7store_last_error describes: a callback ("save_begin", "put_group", "put_placement", "put_top",
+ * "save_end", "load", "find_group", "put_merge", "put_closed", "find_closed", "remove_closed") or "open_duckdb" / "open_sqlite"; ""
+ * when the last call succeeded. A find_group or find_closed failure during hl7c_session_add rolls the message back; a put_merge,
+ * put_closed, remove_closed or save failure there comes after the commit. */
 const char* hl7store_last_callback(void);
 
 #ifdef __cplusplus

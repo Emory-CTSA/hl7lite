@@ -40,6 +40,12 @@ uninterrupted session, for every k sampled on the corpus files.
   Reopen: an A13 for a visit whose stay closed within the window restores that placement with its original `start_time`, so
   the later end row carries the stay's real start. The row emitted for the A13 stays as today (start row, event A13), so the
   ISS-517 consumer rule is unchanged. The A12 case keeps today's behaviour.
+- Owner 2026-11-29: closed stays moved to the store. Memory keeps none (the sweep is back to its pre-ISS-496 rules) and
+  `AdtSnapshot::closed` is gone. With a store attached every session (any merge role) sends each stay it closes after the commit
+  (`AdtStore::put_closed`, one row per feed and visit / placeholder patient text); an A13 whose visit has no open placement asks
+  `find_closed` once and reopens a stay within the window (same surviving patient, bed, placeholder flag), then `remove_closed`
+  after the commit; each save drops the feed's rows older than the window (`save(feed, s, closed_before_ns)`). The window is a
+  session option, `SessionOptions::adt_closed_window_ns` (default 24 h of message time). No store: an A13 starts a new stay.
 - Forwarders beside the existing `reset_adt_state` at every layer: `ParsePlanExtractor` (`extract_site.cpp:1736`),
   `Session` (`session.cpp:126`).
 

@@ -485,7 +485,8 @@ static void flow_extractor(void) {
 }
 
 /* The ADT store (ABI 10, REQ-084): a minimal store in C. One checkpoint, its texts copied into a pool (a save_begin starts it
- * again; save_end keeps it on commit); merges counted; find_group a miss, or a chosen failure code. */
+ * again; save_end keeps it on commit); merges counted; find_group a miss, or a chosen failure code; closed stays counted (put,
+ * removal), find_closed a miss; the save's prune bound kept. */
 typedef struct cstore {
   char pool[8192];
   size_t used;
@@ -496,10 +497,10 @@ typedef struct cstore {
   uint8_t vis[8];
   hl7c_adt_group groups[8];
   hl7c_adt_placement places[8];
-  hl7c_adt_closed closed[8];
   hl7c_adt_top tops[8];
-  int ng, np, nc, nt;
-  int saves, puts, finds, loads;
+  int ng, np, nt;
+  int saves, puts, finds, loads, cputs, cfinds, cremoves;
+  int64_t bound;
   int32_t fail_find;
 } cstore;
 
@@ -512,10 +513,11 @@ static int keep(cstore* st, hl7c_text* t) {   /* t now points into the pool; 0 w
 }
 static int keep_bed(cstore* st, hl7c_adt_bed* b) { return keep(st, &b->hospital) && keep(st, &b->unit) && keep(st, &b->id) && keep(st, &b->raw); }
 
-static int32_t cs_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m) {
+static int32_t cs_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m, int64_t closed_before_ns) {
   cstore* st = (cstore*)ctx;
   (void)feed; (void)feed_len;
-  st->used = 0; st->naliases = 0; st->ng = st->np = st->nc = st->nt = 0; st->has_ck = 0;
+  st->bound = closed_before_ns;
+  st->used = 0; st->naliases = 0; st->ng = st->np = st->nt = 0; st->has_ck = 0;
   st->meta = *m;
   if (m->visit_id_source_count > sizeof st->vis) return HL7C_E_RANGE;
   if (m->visit_id_source_count) memcpy(st->vis, m->visit_id_sources, m->visit_id_source_count);
@@ -541,12 +543,26 @@ static int32_t cs_put_placement(void* ctx, const hl7c_adt_placement* p) {
   *x = *p;
   return keep(st, &x->visit) && keep(st, &x->patient) && keep(st, &x->account) && keep_bed(st, &x->bed) ? HL7C_OK : HL7C_E_NOMEM;
 }
-static int32_t cs_put_closed(void* ctx, const hl7c_adt_closed* c) {
+static int32_t cs_put_closed(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_closed* c) {
   cstore* st = (cstore*)ctx;
-  if (st->nc == 8) return HL7C_E_NOMEM;
-  hl7c_adt_closed* x = &st->closed[st->nc++];
-  *x = *c;
-  return keep(st, &x->visit) && keep(st, &x->patient) && keep(st, &x->account) && keep_bed(st, &x->bed) ? HL7C_OK : HL7C_E_NOMEM;
+  (void)feed; (void)feed_len;
+  if (c->end_time_ns == 0) return HL7C_E_ARG;
+  ++st->cputs;
+  return HL7C_OK;
+}
+static int32_t cs_find_closed(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len,
+                              const hl7c_adt_sink* sink, int32_t* found) {
+  cstore* st = (cstore*)ctx;
+  (void)feed; (void)feed_len; (void)placeholder; (void)key; (void)key_len; (void)sink;
+  ++st->cfinds;
+  *found = 0;
+  return HL7C_OK;
+}
+static int32_t cs_remove_closed(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len) {
+  cstore* st = (cstore*)ctx;
+  (void)feed; (void)feed_len; (void)placeholder; (void)key; (void)key_len;
+  ++st->cremoves;
+  return HL7C_OK;
 }
 static int32_t cs_put_top(void* ctx, const hl7c_adt_top* t) {
   cstore* st = (cstore*)ctx;
@@ -570,7 +586,6 @@ static int32_t cs_load(void* ctx, const char* feed, int64_t feed_len, const hl7c
   if ((rc = sink->meta(sink->lib, &st->meta))) return rc;
   for (int i = 0; i < st->ng; ++i) if ((rc = sink->group(sink->lib, &st->groups[i]))) return rc;
   for (int i = 0; i < st->np; ++i) if ((rc = sink->placement(sink->lib, &st->places[i]))) return rc;
-  for (int i = 0; i < st->nc; ++i) if ((rc = sink->closed(sink->lib, &st->closed[i]))) return rc;
   for (int i = 0; i < st->nt; ++i) if ((rc = sink->top(sink->lib, &st->tops[i]))) return rc;
   return HL7C_OK;
 }
@@ -599,6 +614,10 @@ static void flow_adt_store(const char* profile, int64_t plen) {
                             "PV1|1|I|EUH-4TN-T434||||||||||||||||V1\r";
   static const char a01b[] = "MSH|^~\\&|A|F|R|R|202401020330-0500||ADT^A01|C4|P|2.6\rEVN|A01|202401020330-0500\rPID|1||P5^^^^MR\r"
                              "PV1|1|I|EUH-4TN-T435||||||||||||||||V5\r";
+  static const char a03b[] = "MSH|^~\\&|A|F|R|R|202401020340-0500||ADT^A03|C5|P|2.6\rEVN|A03|202401020340-0500\rPID|1||P5^^^^MR\r"
+                             "PV1|1|I|||||||||||||||||V5\r";
+  static const char a13b[] = "MSH|^~\\&|A|F|R|R|202401020350-0500||ADT^A13|C6|P|2.6\rEVN|A13|202401020350-0500\rPID|1||P5^^^^MR\r"
+                             "PV1|1|I|EUH-4TN-T435||||||||||||||||V5\r";
   hl7c_site* p = NULL;
   hl7c_session *a = NULL, *b = NULL;
   OK(hl7c_site_load(profile, plen, &p, NULL));
@@ -606,8 +625,10 @@ static void flow_adt_store(const char* profile, int64_t plen) {
   OK(hl7c_session_create(p, NULL, 0, 0, &b));
   cstore* st = (cstore*)calloc(1, sizeof *st);
   if (!st) { fputs("compat_client: out of memory\n", stderr); exit(2); }
-  hl7c_adt_store t = {sizeof t, 0, st, cs_save_begin, cs_put_group, cs_put_placement, cs_put_closed, cs_put_top, cs_save_end, cs_load,
-                      cs_find_group, cs_put_merge};
+  hl7c_adt_store t = {sizeof t,    0,       st,           cs_save_begin, cs_put_group,   cs_put_placement, cs_put_top,
+                      cs_save_end, cs_load, cs_find_group, cs_put_merge, cs_put_closed, cs_find_closed, cs_remove_closed};
+  CODE(hl7c_session_set_adt_closed_window(a, -1), HL7C_E_ARG);
+  OK(hl7c_session_set_adt_closed_window(a, 86400000000000LL));
   OK(hl7c_session_attach_adt_store(a, &t, "feed", -1, HL7C_ADT_WRITER, 0));
   hl7c_outcome oa, ob;
   OK(hl7c_session_add(a, a01, (int64_t)sizeof a01 - 1, 10, &oa));
@@ -630,6 +651,12 @@ static void flow_adt_store(const char* profile, int64_t plen) {
   st->fail_find = 0;
   OK(hl7c_session_add(b, a01b, (int64_t)sizeof a01b - 1, 40, &ob));
   EXPECT(ob.visit_to_bed == 1);
+  OK(hl7c_session_add(b, a03b, (int64_t)sizeof a03b - 1, 50, &ob));   /* a reader sends its closed stay too */
+  EXPECT(st->cputs == 1);
+  OK(hl7c_session_add(b, a13b, (int64_t)sizeof a13b - 1, 60, &ob));   /* the A13 asks once; a miss: a new stay */
+  EXPECT(st->cfinds == 1 && st->cremoves == 0 && ob.visit_to_bed == 1);
+  OK(hl7c_session_adt_save(b));
+  EXPECT(st->bound != 0);
   OK(hl7c_session_attach_adt_store(a, NULL, NULL, 0, 0, 0));
   CODE(hl7c_session_adt_save(a), HL7C_E_ARG);
   hl7c_session_free(a);
@@ -687,8 +714,9 @@ static void print_layout(void) {
   FIELD(hl7c_adt_sink, placement); FIELD(hl7c_adt_sink, closed); FIELD(hl7c_adt_sink, top);
   STRUCT_LAYOUT(hl7c_adt_store); FIELD(hl7c_adt_store, size); FIELD(hl7c_adt_store, reserved); FIELD(hl7c_adt_store, ctx);
   FIELD(hl7c_adt_store, save_begin); FIELD(hl7c_adt_store, put_group); FIELD(hl7c_adt_store, put_placement);
-  FIELD(hl7c_adt_store, put_closed); FIELD(hl7c_adt_store, put_top); FIELD(hl7c_adt_store, save_end); FIELD(hl7c_adt_store, load);
-  FIELD(hl7c_adt_store, find_group); FIELD(hl7c_adt_store, put_merge);
+  FIELD(hl7c_adt_store, put_top); FIELD(hl7c_adt_store, save_end); FIELD(hl7c_adt_store, load);
+  FIELD(hl7c_adt_store, find_group); FIELD(hl7c_adt_store, put_merge); FIELD(hl7c_adt_store, put_closed);
+  FIELD(hl7c_adt_store, find_closed); FIELD(hl7c_adt_store, remove_closed);
 }
 
 /* frugal: verifies ISS-186 */

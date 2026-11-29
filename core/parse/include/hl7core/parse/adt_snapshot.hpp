@@ -4,7 +4,8 @@
 // vectors only: internal ids (slots, bed ids, message ordinals) are rebuilt on import, never stored.
 //   Identities hash the ID text only (single assigning authority per deployment): every name is stored as its text.
 //   groups: merge groups only (a key with 2+ names); a single entity is re-derived from its text.
-//   placements: the open placements; closed: the stays closed in the last 24 h of message time (an A13 can reopen one).
+//   placements: the open placements. Closed stays are not state (owner 2026-11-29): with a store attached each one goes to the store
+//   when it closes (AdtStore::put_closed), and an A13 looks its stay up there (find_closed).
 //   tops: the stale rule's two newest message times per source (V2bSource order), so a restored state confirms placements as the
 //   uninterrupted one does.
 // frugal: REQ-084
@@ -60,42 +61,58 @@ struct AdtSnapshot {
   };
   std::vector<Placement> placements;
 
-  struct ClosedStay {
-    std::string visit, patient, account;   // as Placement
-    Bed bed;
-    std::optional<std::int64_t> start_time_ns;   // the stay's time (Placement::time_ns) when it closed
-    std::int64_t end_time_ns = 0;                // MSH-7 of the message that closed it
-    std::uint8_t source = 0;
-    bool placeholder = false;
-  };
-  std::vector<ClosedStay> closed;
-
   struct Top {
     std::optional<std::int64_t> t1, t2;   // the newest message time of the source, the newest of another message
   };
   std::vector<Top> tops;   // per source (adt, pid, obx)
 };
 
+// frugal: REQ-084  a stay as it closed (owner 2026-11-29: kept in the store only, per feed, for an A13 within the closed window).
+// The store keeps one per (feed, placeholder, key()): the visit's surviving ID, or for a placeholder stay its patient's; a later close
+// of the same key replaces it.
+struct AdtClosedStay {
+  std::string visit, patient, account;   // as AdtSnapshot::Placement (visit empty for a placeholder stay)
+  AdtSnapshot::Bed bed;
+  std::optional<std::int64_t> start_time_ns;   // the stay's time (Placement::time_ns) when it closed
+  std::int64_t end_time_ns = 0;                // MSH-7 of the message that closed it
+  std::uint8_t source = 0;
+  bool placeholder = false;
+  std::string_view key() const { return placeholder ? std::string_view(patient) : std::string_view(visit); }
+};
+
+// frugal: REQ-084  the default closed window (SessionOptions::adt_closed_window_ns): 24 h of message time
+inline constexpr std::int64_t kAdtClosedWindowNs = 24LL * 3600 * 1000000000;
+
 // frugal: REQ-084
-// frugal: DES-059  a shared store behind an adapter (plan design 2): checkpoints per feed and the merge groups all feeds share. Core
-// calls it synchronously, on the thread that calls Session::add (or adt_checkpoint / adt_load); the store makes itself thread safe
-// when sessions on several threads share it. It must outlive its attachment (Session::attach_adt_store; nullptr detaches).
-//   save / load: the feed's checkpoint (load: false when the feed has none; `s` is then unspecified).
+// frugal: DES-059  a shared store behind an adapter (plan design 2): checkpoints per feed, the merge groups all feeds share and each
+// feed's closed stays. Core calls it synchronously, on the thread that calls Session::add (or adt_checkpoint / adt_load); the store
+// makes itself thread safe when sessions on several threads share it. It must outlive its attachment (Session::attach_adt_store;
+// nullptr detaches).
+//   save / load: the feed's checkpoint (load: false when the feed has none; `s` is then unspecified). save also drops the feed's
+//   closed stays whose end_time_ns is below closed_before_ns (INT64_MIN: none; the session computes the bound, the store needs no
+//   clock).
 //   find_group (a reader, on a miss): the group of `text` (a name of the kind, surviving or alias) into `g` (kind, surviving,
 //   aliases); false when the store knows no group of it.
 //   put_merge (the writer, after a committed message that merged): the whole group as it now is (the surviving name, every
 //   alias); the store replaces what it holds for these names.
+//   put_closed (every session, after a committed message that closed a stay): the stay, replacing the feed's row of its key.
+//   find_closed (an A13 whose visit has no open placement): the feed's closed stay of (placeholder, key) into `c`; false: none.
+//   remove_closed (after a committed message whose A13 reopened a stay): the feed's row of (placeholder, key) goes; none: nothing.
 // An exception from any of them goes to the caller (Session::attach_adt_store says when the message is rolled back).
 class AdtStore {
  public:
   virtual ~AdtStore() = default;
-  virtual void save(std::string_view feed, const AdtSnapshot& s) = 0;
+  virtual void save(std::string_view feed, const AdtSnapshot& s, std::int64_t closed_before_ns) = 0;
   virtual bool load(std::string_view feed, AdtSnapshot& s) = 0;
   virtual bool find_group(AdtSnapshot::Kind kind, std::string_view text, AdtSnapshot::Group& g) = 0;
   virtual void put_merge(AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) = 0;
+  virtual void put_closed(std::string_view feed, const AdtClosedStay& c) = 0;
+  virtual bool find_closed(std::string_view feed, bool placeholder, std::string_view key, AdtClosedStay& c) = 0;
+  virtual void remove_closed(std::string_view feed, bool placeholder, std::string_view key) = 0;
 };
 
-// frugal: REQ-084  one writer of merge groups per store (it calls put_merge); readers call find_group on a miss
+// frugal: REQ-084  one writer of merge groups per store (it calls put_merge); readers call find_group on a miss. The role is about
+// merge groups only: every session writes its feed's closed stays.
 enum class AdtStoreRole : std::uint8_t { writer = 0, reader = 1 };
 
 }  // namespace hl7core

@@ -8,9 +8,12 @@
 //   left at SQLite's default FULL (a committed checkpoint survives a power loss). Thread safe too (a mutex).
 // Both use one schema (adt_schema, adt_meta, adt_group_name, adt_feed_group, adt_placement, adt_closed_stay, adt_stale_top),
 // created on first open; a file of another schema version is refused (std::runtime_error).
-//   save(feed, s): replaces the feed's checkpoint in one transaction (a failed save leaves the previous checkpoint). The snapshot's
-//   groups are kept with the checkpoint (adt_feed_group) only; save never writes the shared group table, so a reader's checkpoint
-//   (even a stale one, holding {S: a} after the writer merged S into T) leaves the writer's groups as they are.
+//   save(feed, s, closed_before_ns): replaces the feed's checkpoint in one transaction (a failed save leaves the previous
+//   checkpoint) and, in it, drops the feed's closed stays that ended before closed_before_ns. The snapshot's groups are kept with
+//   the checkpoint (adt_feed_group) only; save never writes the shared group table, so a reader's checkpoint (even a stale one,
+//   holding {S: a} after the writer merged S into T) leaves the writer's groups as they are.
+//   put_closed / find_closed / remove_closed (owner 2026-11-29): the feed's closed stays, one row per (feed, placeholder, key), each
+//   call its own transaction (put: an upsert, so a later close of the key replaces the row).
 //   load(feed, s): the feed's checkpoint as saved, its own groups included (false: none).
 //   put_merge(kind, surviving, aliases): the only writer of the shared group table (one writer session per store, the owner's
 //   rule): every alias and the survivor map to the survivor; names that pointed to an old survivor of any of these names are
@@ -21,6 +24,7 @@
 // frugal: DES-059
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,7 +34,8 @@
 
 namespace hl7store {
 
-inline constexpr int kSchemaVersion = 1;   // adt_schema.version of the files this library writes
+// adt_schema.version of the files this library writes (2: adt_closed_stay keyed per (feed, placeholder, key), outside the checkpoint)
+inline constexpr int kSchemaVersion = 2;
 
 namespace detail {
 class SqlAdtStore;   // the shared SQL logic over one engine connection (tools/store/src/sql_store.hpp)
@@ -44,10 +49,13 @@ class DuckDbAdtStore final : public hl7core::AdtStore {
   DuckDbAdtStore(const DuckDbAdtStore&) = delete;
   DuckDbAdtStore& operator=(const DuckDbAdtStore&) = delete;
 
-  void save(std::string_view feed, const hl7core::AdtSnapshot& s) override;
+  void save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns) override;
   bool load(std::string_view feed, hl7core::AdtSnapshot& s) override;
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g) override;
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
+  void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;
+  bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
+  void remove_closed(std::string_view feed, bool placeholder, std::string_view key) override;
 
  private:
   std::unique_ptr<detail::SqlAdtStore> s_;
@@ -62,10 +70,13 @@ class SqliteAdtStore final : public hl7core::AdtStore {
   SqliteAdtStore(const SqliteAdtStore&) = delete;
   SqliteAdtStore& operator=(const SqliteAdtStore&) = delete;
 
-  void save(std::string_view feed, const hl7core::AdtSnapshot& s) override;
+  void save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns) override;
   bool load(std::string_view feed, hl7core::AdtSnapshot& s) override;
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g) override;
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
+  void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;
+  bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
+  void remove_closed(std::string_view feed, bool placeholder, std::string_view key) override;
 
  private:
   std::unique_ptr<detail::SqlAdtStore> s_;

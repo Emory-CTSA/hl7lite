@@ -419,6 +419,7 @@ struct ParsePlanExtractor::SiteLayer {
     if (!opt_.max_message_bytes) opt_.max_message_bytes = static_cast<std::uint64_t>(prof_->max_message_bytes);
     res_.set_rewrite_budget(static_cast<std::size_t>(opt_.max_message_bytes));   // frugal: ISS-392
     state_.set_visit_id_sources(prof_->visit_id_sources);   // frugal: ISS-502  options.visit_id_sources
+    state_.set_closed_window(opt_.adt_closed_window_ns);    // frugal: REQ-084  negative: std::invalid_argument
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
       if (opt_.no_bed) continue;   // frugal: ISS-358
@@ -1535,9 +1536,10 @@ struct ParsePlanExtractor::SiteLayer {
     return o;
   }
   // frugal: REQ-084
-  // frugal: DES-059  after a committed message: a writer sends the groups its merges left (put_merge), then the checkpoint when this
-  // commit reaches checkpoint_every. A throw goes to the caller of add with the message committed (its rows stay); the merges not sent
-  // are dropped (the next checkpoint carries the groups), and a checkpoint that was due is tried again at the next commit.
+  // frugal: DES-059  after a committed message: a writer sends the groups its merges left (put_merge), every role its closed-stay
+  // notes (put_closed, remove_closed), then the checkpoint when this commit reaches checkpoint_every. A throw goes to the caller of add
+  // with the message committed (its rows stay); the calls not sent are dropped (the next checkpoint carries the groups), and a
+  // checkpoint that was due is tried again at the next commit.
   [[gnu::cold, gnu::noinline]] void after_commit() {
     if (store_->committed(state_)) checkpoint();
   }
@@ -1818,8 +1820,14 @@ void ParsePlanExtractor::reset_adt_state() {
   }
   SiteLayer& s = *site_;
   const bool writer = store && role == AdtStoreRole::writer;
+  s.state_.set_store(nullptr, false);   // the state never points at a feed name being freed
   s.store_.reset(store ? new detail::SiteStore(store, std::move(feed), writer, checkpoint_every) : nullptr);
-  s.state_.set_store(store, writer);
+  if (store) s.state_.set_store(store, writer, s.store_->feed);   // frugal: REQ-084  the closed stays' feed (SiteStore owns it)
+}
+// frugal: REQ-084  the closed window (SessionOptions::adt_closed_window_ns); between messages
+[[gnu::cold]] void ParsePlanExtractor::set_adt_closed_window(std::int64_t ns) {
+  if (!site_) throw std::logic_error("site: set_adt_closed_window needs a site extractor");
+  site_->state_.set_closed_window(ns);
 }
 [[gnu::cold]] void ParsePlanExtractor::adt_checkpoint() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_checkpoint needs an attached ADT store");

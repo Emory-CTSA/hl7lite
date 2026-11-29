@@ -61,8 +61,8 @@ extern "C" {
    9: record patient_to_bed -> visit_to_bed (record_version 4: start_time_ns, prior_visit_id, change 4),
    HL7C_SESSION_NO_PATIENT_TO_BED -> HL7C_SESSION_NO_VISIT_TO_BED, hl7c_outcome.patient_to_bed -> visit_to_bed, counters
    patient_to_bed.* -> visit_to_bed.* (ISS-506); every record's visit_id follows options.visit_id_sources (ISS-507);
-   10: the ADT store (hl7c_adt_store, hl7c_session_attach_adt_store, _adt_save, _adt_load, _adt_position and the site-extractor
-   forms), HL7C_E_STORE (REQ-084, DES-059); hl7c_format_time (ISS-556)
+   10: the ADT store (hl7c_adt_store, hl7c_session_attach_adt_store, _adt_save, _adt_load, _adt_position,
+   _set_adt_closed_window and the site-extractor forms), HL7C_E_STORE (REQ-084, DES-059); hl7c_format_time (ISS-556)
    (docs/ABI_CHANGES.md) */
 
 typedef enum hl7c_result {
@@ -373,9 +373,10 @@ HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_stream(hl7c_parse_plan_extr
 HL7C_API hl7c_status hl7c_parse_plan_extractor_reset_adt_state(hl7c_parse_plan_extractor* e);
 
 /* ---- ADT store (ABI 10; frugal: REQ-084, DES-059; hl7core/parse/adt_snapshot.hpp, plan .frugal/plans/concurrent-humming-giraffe.md) ----
- * A session's ADT state (merge groups, open placements, the stays closed in the last 24 h, the stale-rule times) and the position
- * of its last committed message can be kept in a store the caller implements, so a restarted process continues the stream: one
- * checkpoint per feed, and merge groups shared by the feeds of a store (one writer sends them; readers look a new ID up).
+ * A session's ADT state (merge groups, open placements, the stale-rule times) and the position of its last committed message can be
+ * kept in a store the caller implements, so a restarted process continues the stream: one checkpoint per feed, merge groups shared
+ * by the feeds of a store (one writer sends them; readers look a new ID up), and each feed's closed stays (every session sends the
+ * stays it closes; an A13 looks its stay up; owner 2026-11-29: closed stays live in the store only).
  * The store is a table of callbacks (hl7c_adt_store) any language can fill in. Conventions for every callback:
  *   - texts are bytes as pointer plus length (hl7c_text, or a pointer and an int64_t length), not NUL-terminated; ptr may be NULL
  *     when len is 0. A pointer handed to a callback is valid only during that call: copy what you keep.
@@ -438,10 +439,10 @@ typedef struct hl7c_adt_placement {   /* an open placement */
   int32_t indexed;       /* the bed index points to it (0: an A17 left it out of its bed) */
 } hl7c_adt_placement;
 
-typedef struct hl7c_adt_closed {   /* a stay closed in the last 24 h of message time (an A13 can reopen it) */
-  hl7c_text visit;
-  hl7c_text patient;
-  hl7c_text account;
+typedef struct hl7c_adt_closed {   /* a stay as it closed (put_closed, find_closed; an A13 within the closed window reopens it) */
+  hl7c_text visit;     /* the surviving visit ID (empty for a placeholder stay) */
+  hl7c_text patient;   /* the surviving patient ID */
+  hl7c_text account;   /* empty: none */
   hl7c_adt_bed bed;
   int64_t start_time_ns;   /* the stay's time when it closed */
   int64_t end_time_ns;     /* MSH-7 of the message that closed it */
@@ -460,7 +461,7 @@ typedef struct hl7c_adt_top {   /* the stale rule's two newest message times of 
   int64_t t2;
 } hl7c_adt_top;
 
-/* The library's side of load and find_group: the store pushes records through it, each copied during the call. A sink callback
+/* The library's side of load, find_group and find_closed: the store pushes records through it, each copied during the call. A sink callback
  * returns HL7C_OK, HL7C_E_ARG (a record the library rejects: an unknown kind, a source past 255, a negative length, a NULL text
  * with a length, a second meta) or HL7C_E_NOMEM; the store then stops and returns that code. The library remembers a failed sink
  * call: the load fails with it even if the store returns HL7C_OK (HL7C_E_NOMEM as HL7C_E_NOMEM, the others as HL7C_E_STORE). */
@@ -469,54 +470,73 @@ typedef struct hl7c_adt_sink {
   int32_t (*meta)(void* lib, const hl7c_adt_meta* m);
   int32_t (*group)(void* lib, const hl7c_adt_group* g);
   int32_t (*placement)(void* lib, const hl7c_adt_placement* p);
-  int32_t (*closed)(void* lib, const hl7c_adt_closed* c);
+  int32_t (*closed)(void* lib, const hl7c_adt_closed* c);   /* find_closed only */
   int32_t (*top)(void* lib, const hl7c_adt_top* t);
 } hl7c_adt_sink;
 
 /* The store. size: sizeof(hl7c_adt_store) as the store's code was compiled (a later ABI may append callbacks; the library reads
  * only what size covers; less than the ABI 10 table: HL7C_E_ARG). Every callback is required (NULL: HL7C_E_ARG). The table is
  * copied at attach; ctx must stay valid until the store is detached or the handle freed.
- *   save (hl7c_session_adt_save, and checkpoint_every): save_begin(feed, meta), then put_group per merge group, put_placement per
- *     open placement, put_closed per closed stay, put_top per source, then save_end(ctx, 1). After a save_begin that returned
- *     HL7C_OK, save_end is called exactly once: with commit 0 when a put failed, and the store then discards the partial save
- *     (the feed's previous checkpoint stays); its return is ignored then. A save replaces the feed's checkpoint.
+ *   save (hl7c_session_adt_save, and checkpoint_every): save_begin(feed, meta, closed_before_ns), then put_group per merge group,
+ *     put_placement per open placement, put_top per source, then save_end(ctx, 1). After a save_begin that returned HL7C_OK,
+ *     save_end is called exactly once: with commit 0 when a put failed, and the store then discards the partial save (the feed's
+ *     previous checkpoint stays); its return is ignored then. A committed save replaces the feed's checkpoint and drops the feed's
+ *     closed stays whose end_time_ns is below closed_before_ns (INT64_MIN: none), in the same transaction: the bound is the newest
+ *     message time minus the session's closed window, so the store needs no clock.
  *   load(feed, sink, &found): *found 0 when the feed has no checkpoint; else 1 and the checkpoint pushed through sink: meta first
- *     (exactly once), then its groups, placements, closed stays and tops in any order. found 1 without a meta: HL7C_E_STORE,
- *     position HL7C_E_ARG.
+ *     (exactly once), then its groups, placements and tops in any order. found 1 without a meta: HL7C_E_STORE, position HL7C_E_ARG.
  *   find_group(kind, text, sink, &found) (a reader, on a miss): *found 1 and the group of `text` (a surviving name or an alias of
  *     that kind) pushed with sink->group once; *found 0 when the store knows no group of it. found 1 without a group (or with
  *     two): HL7C_E_STORE, position HL7C_E_ARG.
  *   put_merge(kind, surviving, aliases, n) (the writer, after a committed message that merged): the whole group as it now is;
- *     the store replaces what it holds for these names. */
+ *     the store replaces what it holds for these names.
+ *   Closed stays (every session, whatever its role), one row per (feed, placeholder, key): key = the visit text, or for a
+ *   placeholder stay (no visit ID) its patient text:
+ *   put_closed(feed, c) (after a committed message that closed a stay): replaces the feed's row of c's key.
+ *   find_closed(feed, placeholder, key, sink, &found) (an A13 whose visit has no open placement): *found 1 and the row pushed with
+ *     sink->closed once; *found 0 when there is none. found 1 without a row (or with two): HL7C_E_STORE, position HL7C_E_ARG.
+ *   remove_closed(feed, placeholder, key) (after a committed message whose A13 reopened the stay): the row goes (none: HL7C_OK). */
 typedef struct hl7c_adt_store {
   uint32_t size;
   uint32_t reserved;   /* 0 */
   void* ctx;           /* passed to each callback */
-  int32_t (*save_begin)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* meta);
+  int32_t (*save_begin)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* meta, int64_t closed_before_ns);
   int32_t (*put_group)(void* ctx, const hl7c_adt_group* g);
   int32_t (*put_placement)(void* ctx, const hl7c_adt_placement* p);
-  int32_t (*put_closed)(void* ctx, const hl7c_adt_closed* c);
   int32_t (*put_top)(void* ctx, const hl7c_adt_top* t);
   int32_t (*save_end)(void* ctx, int32_t commit);
   int32_t (*load)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_sink* sink, int32_t* found);
   int32_t (*find_group)(void* ctx, int32_t kind, const char* text, int64_t text_len, const hl7c_adt_sink* sink, int32_t* found);
   int32_t (*put_merge)(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases,
                        int64_t alias_count);
+  int32_t (*put_closed)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_closed* c);
+  int32_t (*find_closed)(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len,
+                         const hl7c_adt_sink* sink, int32_t* found);
+  int32_t (*remove_closed)(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len);
 } hl7c_adt_store;
 
 /* frugal: REQ-084  Attaches a store for the session's feed (Session::attach_adt_store): store NULL detaches (feed, role and checkpoint_every are
  * then ignored); a new attach replaces the previous store. feed: len < 0: NUL-terminated. role: HL7C_ADT_WRITER or HL7C_ADT_READER.
  * checkpoint_every: a save after every that many committed messages since the last save (0: none; adt_save and adt_load start
  * the count again). Between messages. HL7C_E_ARG positions: 0 s, 1 store (size, a NULL callback), 2 feed, 4 role.
+ * Every role sends its feed's closed stays (put_closed after the commit) and an A13 whose visit has no open placement asks
+ * find_closed once: a stay that closed within the closed window (hl7c_session_set_adt_closed_window, default 24 h of message time)
+ * for the same surviving patient, in the same bed, is reopened with its original start (the A13's own row is unchanged) and
+ * remove_closed drops it after the commit. With no store attached an A13 starts a new stay.
  * Errors from the store during hl7c_session_add (HL7C_E_STORE, position = the callback's code; *out is not written):
- *   - find_group failed (a reader): the message is rolled back (no rows, the ADT state and the report as before); it may be added
- *     again.
- *   - put_merge or a checkpoint_every save failed (after the commit): the message is committed (its rows stored, the state moved on);
- *     the merges not sent are dropped (the next checkpoint carries the groups) and a checkpoint that was due is tried again at the
- *     next commit.
+ *   - find_group (a reader) or find_closed failed: the message is rolled back (no rows, the ADT state and the report as before); it
+ *     may be added again.
+ *   - put_merge, put_closed, remove_closed or a checkpoint_every save failed (after the commit): the message is committed (its rows
+ *     stored, the state moved on); the calls not sent are dropped (the next checkpoint carries the groups) and a checkpoint that was
+ *     due is tried again at the next commit.
  * hl7c_session_add_many stops at such a message with HL7C_E_STORE, position = the message index (earlier messages stay added). */
 HL7C_API hl7c_status hl7c_session_attach_adt_store(hl7c_session* s, const hl7c_adt_store* store, const char* feed, int64_t feed_len,
                                                    int32_t role, uint64_t checkpoint_every);
+/* frugal: REQ-084  The closed window (SessionOptions::adt_closed_window_ns; owner 2026-11-29), ns of message time: an A13 reopens a
+ * store's closed stay whose end is at most window_ns before the newest message time, and a save drops the feed's closed stays older
+ * than that. Default 24 h (86400000000000). With or without a store attached; between messages. HL7C_E_ARG positions: 0 s,
+ * 1 window_ns < 0. */
+HL7C_API hl7c_status hl7c_session_set_adt_closed_window(hl7c_session* s, int64_t window_ns);
 /* A checkpoint now (Session::adt_checkpoint): the feed's save. No store attached: HL7C_E_ARG position 0. A failed save leaves the
  * session unchanged (HL7C_E_STORE). */
 HL7C_API hl7c_status hl7c_session_adt_save(hl7c_session* s);
@@ -529,11 +549,12 @@ HL7C_API hl7c_status hl7c_session_adt_load(hl7c_session* s, int32_t* loaded);
 /* The position of the last committed message (after a load: the checkpoint's). out->control_id is valid until the next call on s.
  * It copies the ADT state once (a call for restarts, not per message). HL7C_E_ARG positions: 0 s, 1 out. */
 HL7C_API hl7c_status hl7c_session_adt_position(const hl7c_session* s, hl7c_adt_position* out);
-/* The same four on a site extractor (hl7c_parse_plan_extractor_open), as hl7c_parse_plan_extractor_reset_adt_state: HL7C_E_ARG
+/* The same five on a site extractor (hl7c_parse_plan_extractor_open), as hl7c_parse_plan_extractor_reset_adt_state: HL7C_E_ARG
  * position 0 for NULL e or a plan extractor; hl7c_parse_plan_extractor_store_outputs reports store errors as hl7c_session_add. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_attach_adt_store(hl7c_parse_plan_extractor* e, const hl7c_adt_store* store,
                                                                 const char* feed, int64_t feed_len, int32_t role,
                                                                 uint64_t checkpoint_every);
+HL7C_API hl7c_status hl7c_parse_plan_extractor_set_adt_closed_window(hl7c_parse_plan_extractor* e, int64_t window_ns);
 HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_save(hl7c_parse_plan_extractor* e);
 HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_load(hl7c_parse_plan_extractor* e, int32_t* loaded);
 HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_position(const hl7c_parse_plan_extractor* e, hl7c_adt_position* out);

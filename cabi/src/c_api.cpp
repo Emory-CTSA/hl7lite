@@ -847,6 +847,16 @@ hl7c_status hl7c_session_attach_adt_store(hl7c_session* s, const hl7c_adt_store*
 }
 
 // frugal: REQ-084
+hl7c_status hl7c_session_set_adt_closed_window(hl7c_session* s, int64_t window_ns) {
+  return guard([&]() -> hl7c_status {
+  if (!s) return err(HL7C_E_ARG, 0);
+  if (window_ns < 0) return err(HL7C_E_ARG, 1);
+  s->rb.set_adt_closed_window(window_ns);
+  return ok();
+  });
+}
+
+// frugal: REQ-084
 hl7c_status hl7c_session_adt_save(hl7c_session* s) {
   return guard([&]() -> hl7c_status {
   if (!s || !s->adt_store) return err(HL7C_E_ARG, 0);
@@ -977,6 +987,16 @@ hl7c_status hl7c_parse_plan_extractor_attach_adt_store(hl7c_parse_plan_extractor
   return guard([&]() -> hl7c_status {
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   return adt_attach(*e->ex, e->adt_store, store, feed, feed_len, role, checkpoint_every);
+  });
+}
+
+// frugal: REQ-084
+hl7c_status hl7c_parse_plan_extractor_set_adt_closed_window(hl7c_parse_plan_extractor* e, int64_t window_ns) {
+  return guard([&]() -> hl7c_status {
+  if (!e || !e->site) return err(HL7C_E_ARG, 0);
+  if (window_ns < 0) return err(HL7C_E_ARG, 1);
+  e->ex->set_adt_closed_window(window_ns);
+  return ok();
   });
 }
 

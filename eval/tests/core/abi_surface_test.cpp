@@ -270,8 +270,9 @@ std::vector<Probe> probes() {
         F(hl7c_adt_sink, top)}},
       {"hl7c_adt_store", sizeof(hl7c_adt_store), alignof(hl7c_adt_store),
        {F(hl7c_adt_store, size), F(hl7c_adt_store, reserved), F(hl7c_adt_store, ctx), F(hl7c_adt_store, save_begin),
-        F(hl7c_adt_store, put_group), F(hl7c_adt_store, put_placement), F(hl7c_adt_store, put_closed), F(hl7c_adt_store, put_top),
-        F(hl7c_adt_store, save_end), F(hl7c_adt_store, load), F(hl7c_adt_store, find_group), F(hl7c_adt_store, put_merge)}},
+        F(hl7c_adt_store, put_group), F(hl7c_adt_store, put_placement), F(hl7c_adt_store, put_top), F(hl7c_adt_store, save_end),
+        F(hl7c_adt_store, load), F(hl7c_adt_store, find_group), F(hl7c_adt_store, put_merge), F(hl7c_adt_store, put_closed),
+        F(hl7c_adt_store, find_closed), F(hl7c_adt_store, remove_closed)}},
   };
 }
 

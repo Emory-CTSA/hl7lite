@@ -87,8 +87,8 @@ class Session {
   // cleared, so each patient's next observation is a start row. take(), reset_stream() and reset_report() keep the state: it
   // belongs to one ordered stream of messages (one Session per stream; plan adt-mrg 3.4, 3.5)
   void reset_adt_state();
-  // frugal: REQ-084  a checkpoint of the ADT state (hl7core/parse/adt_snapshot.hpp): groups, open placements, stays closed in the last
-  // 24 h, stale-rule times and the last committed message's position. adt_import clears the state and rebuilds it from one; the caller
+  // frugal: REQ-084  a checkpoint of the ADT state (hl7core/parse/adt_snapshot.hpp): groups, open placements, stale-rule times and
+  // the last committed message's position (closed stays live in the store only). adt_import clears the state and rebuilds it from one; the caller
   // then re-feeds the messages after the position. std::invalid_argument for another format_version, hash_rule or visit_id_sources
   // or an inconsistent snapshot (the state is then left cleared, or as it was when the version checks fail). Between messages.
   void adt_export(AdtSnapshot& out) const;
@@ -101,15 +101,25 @@ class Session {
   //   them). A miss is remembered (no second lookup of that ID) until the state's sweep, a hit, reset_adt_state or a reload.
   //   writer: the groups a message's merges leave are sent with put_merge after the message commits; a rolled-back message sends
   //   nothing. The writer never calls find_group.
-  //   checkpoint_every: a save (feed, the snapshot adt_export gives) after every that many committed messages since the last save
-  //   (0: none; adt_checkpoint and adt_load start the count again).
-  // Errors: a find_group that throws fails the message (rolled back, the exception to the caller, as any exception inside add). A
-  // put_merge or save that throws (after the commit) goes to the caller of add with the message committed: its rows are stored and
-  // the state has moved on; the merges not sent are dropped (the next checkpoint carries the groups) and a checkpoint that was due
-  // is tried again at the next commit.
+  //   closed stays, every role (owner 2026-11-29; the role is about merge groups only): each stay a message closes is sent with
+  //   put_closed after the message commits. An A13 whose visit has no open placement asks find_closed once (the visit's surviving
+  //   ID, or for a placeholder stay its patient's); a stay that closed within the closed window (SessionOptions::
+  //   adt_closed_window_ns, set_adt_closed_window) for the same surviving patient, in the same bed, is reopened with its original
+  //   start time and source (the A13's own row is unchanged), and remove_closed drops it after the commit. A rolled-back message
+  //   sends no closed stay and no removal. With no store attached an A13 starts a new stay. Memory keeps no closed stay.
+  //   checkpoint_every: a save (feed, the snapshot adt_export gives, the closed window's lower bound: the store drops the feed's
+  //   older closed stays) after every that many committed messages since the last save (0: none; adt_checkpoint and adt_load start
+  //   the count again).
+  // Errors: a find_group or find_closed that throws fails the message (rolled back, the exception to the caller, as any exception
+  // inside add). A put_merge, put_closed, remove_closed or save that throws (after the commit) goes to the caller of add with the
+  // message committed: its rows are stored and the state has moved on; the merges and closed-stay calls not sent are dropped (the
+  // next checkpoint carries the groups) and a checkpoint that was due is tried again at the next commit.
   // adt_checkpoint: a save now. adt_load: load the feed's checkpoint and adt_import it; false (state unchanged) when the store has
   // none. Both throw std::logic_error with no store attached. Between messages.
   void attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every = 0);
+  // frugal: REQ-084  the closed window after construction (SessionOptions::adt_closed_window_ns, ns of message time); negative:
+  // std::invalid_argument. Between messages.
+  void set_adt_closed_window(std::int64_t ns);
   void adt_checkpoint();
   bool adt_load();
   // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off

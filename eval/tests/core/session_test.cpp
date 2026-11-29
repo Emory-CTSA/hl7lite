@@ -20,6 +20,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #if defined(__linux__)
@@ -1531,7 +1532,7 @@ struct hl7core::detail::AdtStateTest {
     return l;
   }
   // every entry of an ADT state, one sorted line each: the entity view; a memo entry (a name alone under its own id, a bed, a
-  // placeholder id) is not state and is left out. frugal: REQ-084  the closed stays an A13 can reach (closed_live).
+  // placeholder id) is not state and is left out (closed stays are not state either: owner 2026-11-29, they live in the store).
   // order false (a restored state, REQ-084): a group's name order and the history counters (placeholders, re-keys) left out
   static string dump(const AdtState& st, bool order = true) {
     std::vector<string> l;
@@ -1548,14 +1549,6 @@ struct hl7core::detail::AdtStateTest {
       if (K && (K->cur != &n || K->head != &n || lk.next))
         l.push_back("name " + n.text + " -> " + cur(lk.key) + (order ? " next " + (lk.next ? lk.next->text : string("-")) : string()));
     }
-    st.closed_.each([&](AdtId v, const AdtState::Closed& c) {
-      if (!st.closed_live(v, c)) return;
-      const AdtState::Entry& e = c.e;
-      const string acc = has_id(e.account) ? cur(e.account) : string();
-      l.push_back("closed " + vis(v, e) + " " + cur(e.patient) + "|" + (acc.empty() ? "-" : acc) + "|" + e.bed3->key + "|" +
-                  (e.raw ? e.raw->text : "-") + "|" + (e.time ? std::to_string(*e.time) : "-") + "|" + std::to_string(c.end) + "|" +
-                  std::to_string(e.source));
-    });
     for (const auto& kv : st.keys_) kv.each(key_line);
     st.place_.each([&](AdtId v, const AdtState::Entry& e) {
       l.push_back("place " + vis(v, e) + " " + cur(e.patient) + "|" + (has_id(e.account) ? cur(e.account) : "-") + "|" + e.bed3->key + "|" +
@@ -1572,9 +1565,10 @@ struct hl7core::detail::AdtStateTest {
     for (const string& x : l) s += x + "\n";
     return s;
   }
-  // frugal: REQ-084  import_snapshot's build step on a state as it is (no clear: names planted first stay); closed stays kept
+  // frugal: REQ-084  import_snapshot's build step on a state as it is (no clear: names planted first stay)
   static void import_into(AdtState& st, const AdtSnapshot& s) { st.import_into(s); }
-  static std::size_t closed(const AdtState& st) { return st.closed_.size(); }
+  // frugal: REQ-084  a name of the kind is in the name table (the sweep has not dropped it)
+  static bool has_name(const AdtState& st, KeyKind kind, std::string_view t) { return st.find_name(kind, t) != nullptr; }
 };
 using detail::AdtStateTest;
 using detail::SweepMode;
@@ -5486,9 +5480,6 @@ string snap_text(const AdtSnapshot& s) {
   for (const AdtSnapshot::Placement& p : s.placements)
     l.push_back("place " + p.visit + "|" + p.patient + "|" + p.account + "|" + bed(p.bed) + "|" + t(p.time_ns) + "|" +
                 std::to_string(p.source) + std::to_string(p.placeholder) + std::to_string(p.indexed));
-  for (const AdtSnapshot::ClosedStay& c : s.closed)
-    l.push_back("closed " + c.visit + "|" + c.patient + "|" + c.account + "|" + bed(c.bed) + "|" + t(c.start_time_ns) + "|" +
-                std::to_string(c.end_time_ns) + "|" + std::to_string(c.source) + std::to_string(c.placeholder));
   for (const AdtSnapshot::Top& p : s.tops) l.push_back("top " + t(p.t1) + " " + t(p.t2));
   std::sort(l.begin(), l.end());
   string r = std::to_string(s.format_version) + " " + std::to_string(s.hash_rule) + " pos " + t(s.position.source_offset) + " " +
@@ -5503,22 +5494,95 @@ std::vector<string> v2b_lines(const Session& s) {
     l.push_back(std::to_string(r.change) + " " + r.patient + " " + r.visit + " " + (r.start ? std::to_string(*r.start) : "-"));
   return l;
 }
+
+// frugal: verifies REQ-084  an in-memory AdtStore (the core tests' double): checkpoints per feed, every name of a group mapped to its
+// group, the closed stays per (feed, placeholder, key); each call counted (find_group's texts kept). Copyable: a test keeps the store
+// as it was at a checkpoint.
+struct FakeStore : AdtStore {
+  std::map<string, AdtSnapshot> ck;
+  std::map<std::pair<int, string>, AdtSnapshot::Group> groups;
+  std::map<std::tuple<string, bool, string>, AdtClosedStay> closed;
+  int saves = 0, loads = 0, finds = 0, puts = 0, cputs = 0, cfinds = 0, cremoves = 0;
+  std::int64_t last_bound = 0;   // the closed_before_ns of the last save
+  std::vector<string> found;
+  bool throw_find = false, throw_put = false, throw_cfind = false;
+  void save(std::string_view feed, const AdtSnapshot& s, std::int64_t closed_before_ns) override {
+    ++saves;
+    last_bound = closed_before_ns;
+    ck[string(feed)] = s;
+    for (auto it = closed.begin(); it != closed.end();)
+      it = std::get<0>(it->first) == feed && it->second.end_time_ns < closed_before_ns ? closed.erase(it) : std::next(it);
+  }
+  bool load(std::string_view feed, AdtSnapshot& s) override {
+    ++loads;
+    const auto it = ck.find(string(feed));
+    if (it == ck.end()) return false;
+    s = it->second;
+    return true;
+  }
+  bool find_group(AdtSnapshot::Kind k, std::string_view t, AdtSnapshot::Group& g) override {
+    ++finds;
+    found.emplace_back(t);
+    if (throw_find) throw std::runtime_error("store: find_group");
+    const auto it = groups.find({k, string(t)});
+    if (it == groups.end()) return false;
+    g = it->second;
+    return true;
+  }
+  void put_merge(AdtSnapshot::Kind k, std::string_view s, const std::vector<string>& a) override {
+    ++puts;
+    if (throw_put) throw std::runtime_error("store: put_merge");
+    const AdtSnapshot::Group g{static_cast<std::uint8_t>(k), string(s), a};
+    groups[{k, g.surviving}] = g;
+    for (const string& x : a) groups[{k, x}] = g;
+  }
+  void put_closed(std::string_view feed, const AdtClosedStay& c) override {
+    ++cputs;
+    closed[{string(feed), c.placeholder, string(c.key())}] = c;
+  }
+  bool find_closed(std::string_view feed, bool ph, std::string_view key, AdtClosedStay& c) override {
+    ++cfinds;
+    if (throw_cfind) throw std::runtime_error("store: find_closed");
+    const auto it = closed.find({string(feed), ph, string(key)});
+    if (it == closed.end()) return false;
+    c = it->second;
+    return true;
+  }
+  void remove_closed(std::string_view feed, bool ph, std::string_view key) override {
+    ++cremoves;
+    closed.erase({string(feed), ph, string(key)});
+  }
+  // the closed stays as sorted text lines
+  string closed_text() const {
+    string r;
+    for (const auto& [k, c] : closed)
+      r += std::get<0>(k) + "|" + std::to_string(std::get<1>(k)) + "|" + std::get<2>(k) + ": " + c.visit + "|" + c.patient + "|" +
+           c.account + "|" + c.bed.hospital + "^" + c.bed.unit + "^" + c.bed.id + "|" + c.bed.raw + "|" +
+           (c.start_time_ns ? std::to_string(*c.start_time_ns) : "-") + "|" + std::to_string(c.end_time_ns) + "|" +
+           std::to_string(c.source) + "\n";
+    return r;
+  }
+};
 }  // namespace
 
 // REQ-084 acceptance: for each corpus file, a session restored from the checkpoint at message k (the first, every 97th, the last) and fed
 // the messages after k stores the same rows of every output, byte for byte, as the uninterrupted session (compared per stretch between
 // two checkpoints), and its state dump and snapshot are the same where it stops (the next checkpoint; the first one: the end of the
-// file). Slow: hidden, ctest core:adt_restore (label slow); no corpus: skipped.
+// file). Twice: with no store, and with a store (owner 2026-11-29: closed stays live there, so an A13 reopens through it): the
+// uninterrupted session writes its closed stays to an in-memory store, and each restored session gets the store as it was at its
+// checkpoint (a copy); its store's closed stays equal the uninterrupted one's where it stops.
+// Slow: hidden, ctest core:adt_restore (label slow); no corpus: skipped.
 // frugal: verifies REQ-084
 TEST_CASE("adt restore: a session restored at sampled messages stores the uninterrupted rows on the 9 corpus files", "[.][adt_restore]") {
   const auto site = emory();
   std::size_t files = 0;
+  for (const bool with_store : {false, true})
   for (const char* set : {"synth", "synth_stays", "synth_visits"})
     for (const char* c : {"vitals", "adt", "mixed"}) {
       const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + c + ".hl7";
       if (!std::ifstream(file).good()) continue;
       ++files;
-      INFO(file);
+      INFO(file << (with_store ? " (store)" : " (no store)"));
       const string text = golden::slurp(file);
       std::vector<std::pair<std::string_view, std::int64_t>> msgs;
       RecordSplitter sp(text);
@@ -5532,13 +5596,17 @@ TEST_CASE("adt restore: a session restored at sampled messages stores the uninte
       std::vector<AdtSnapshot> snap(ks.size());
       std::vector<string> dumps(ks.size()), texts(ks.size());
       std::vector<std::size_t> chunk(ks.size());   // the outputs of the messages (ks[j-1], ks[j]]
+      std::vector<FakeStore> stores(ks.size());    // with_store: the uninterrupted session's store at each checkpoint
+      FakeStore ast;
       Session a(site);
+      if (with_store) a.attach_adt_store(&ast, "feed", AdtStoreRole::writer);
       for (std::size_t i = 1, j = 0; i <= n; ++i) {
         a.add(msgs[i - 1].first, msgs[i - 1].second);
         if (i != ks[j]) continue;
         a.adt_export(snap[j]);
         texts[j] = snap_text(snap[j]);
         dumps[j] = restored_dump(a);
+        if (with_store) stores[j] = ast;
         chunk[j++] = hash(a.take());
       }
       // Each restored session runs to the next checkpoint (its rows, then its dump and its own snapshot equal the uninterrupted ones
@@ -5550,10 +5618,12 @@ TEST_CASE("adt restore: a session restored at sampled messages stores the uninte
       for (std::size_t j = 0; j < ks.size(); ++j) {
         const AdtSnapshot& s = snap[j];
         CHECK(s.position.source_offset == msgs[ks[j] - 1].second);
-        closed += s.closed.size(), groups += s.groups.size();
+        closed += stores[j].closed.size(), groups += s.groups.size();
         const bool full = j == 0;
         const std::size_t last = full ? ks.size() - 1 : std::min(ks.size() - 1, j + kHorizon);
+        FakeStore bst = stores[j];
         Session b(site);
+        if (with_store) b.attach_adt_store(&bst, "feed", AdtStoreRole::writer);
         b.adt_import(s);
         for (std::size_t i = ks[j] + 1, jj = j + 1; i <= ks[last]; ++i) {
           b.add(msgs[i - 1].first, msgs[i - 1].second);
@@ -5564,6 +5634,8 @@ TEST_CASE("adt restore: a session restored at sampled messages stores the uninte
         }
         AdtSnapshot e;
         b.adt_export(e);
+        if (with_store && bst.closed_text() != stores[last].closed_text() && bad_state++ == 0 && first_bad.empty())
+          first_bad = "restored at " + std::to_string(ks[j]) + ": the store's closed stays differ at " + std::to_string(ks[last]);
         if ((restored_dump(b) != dumps[last] || snap_text(e) != texts[last]) && bad_state++ == 0 && first_bad.empty()) {
           first_bad = "restored at " + std::to_string(ks[j]) + ": state differs at " + std::to_string(ks[last]);
           const auto diff = [](const string& x, const string& y) {   // the first lines in one and not the other
@@ -5579,8 +5651,9 @@ TEST_CASE("adt restore: a session restored at sampled messages stores the uninte
           first_bad += "\nDUMP\n" + diff(restored_dump(b), dumps[last]) + "SNAP\n" + diff(snap_text(e), texts[last]);
         }
       }
-      WARN(set << " " << c << ": " << n << " messages, " << ks.size() << " checkpoints, " << fed << " messages fed to restored sessions (groups "
-               << groups << ", closed stays " << closed << " summed) | " << first_bad);
+      WARN(set << " " << c << (with_store ? " (store)" : " (no store)") << ": " << n << " messages, " << ks.size() << " checkpoints, "
+               << fed << " messages fed to restored sessions (groups " << groups << ", closed stays in the store " << closed
+               << " summed; A13 reopens " << ast.cremoves << ") | " << first_bad);
       CHECK(bad == 0);
       CHECK(bad_state == 0);
     }
@@ -5718,45 +5791,87 @@ TEST_CASE("adt snapshot: the position's control_id at every length, and after im
   CHECK(back.position.control_id == "NEXT");
 }
 
-// frugal: verifies REQ-084  closed stays are kept for 24 h of message time behind the newest message: export and the sweep drop the older
-TEST_CASE("adt snapshot: closed stays past the 24 h window are pruned", "[bed_rows][req084]") {
-  Session a(emory());
-  a.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
-  a.add(adt_at("A03", "P1", "", "V1", "202401020500"));
-  a.add(adt_at("A01", "P2", kBedY, "", "202401020510"));
-  a.add(adt_at("A01", "P3", kBedY, "", "202401020520"));   // P2's placeholder stay displaced (an inferred end)
-  AdtSnapshot s;
-  a.adt_export(s);
-  REQUIRE(s.closed.size() == 2);
-  for (const AdtSnapshot::ClosedStay& c : s.closed) {
-    INFO(c.patient);
-    CHECK(c.placeholder == (c.patient == "P2"));
-    CHECK(c.visit == (c.patient == "P2" ? "" : "V1"));
-    CHECK(c.start_time_ns < c.end_time_ns);
+// frugal: verifies REQ-084  owner 2026-11-29: every role sends each stay it closes to the store after the commit (one row per feed and
+// key: the visit, or a placeholder stay's patient); a checkpoint drops the feed's rows that ended before the newest message time minus
+// the window (the bound is sent with the save), keeping the ones at the bound and the other feeds'
+TEST_CASE("adt store: every role sends its closed stays after the commit; a save drops those past the window", "[bed_rows][req084]") {
+  for (const AdtStoreRole role : {AdtStoreRole::writer, AdtStoreRole::reader}) {
+    INFO("role " << static_cast<int>(role));
+    FakeStore st;
+    AdtClosedStay other;
+    other.visit = "VO", other.patient = "PO", other.end_time_ns = 0;
+    st.put_closed("feed-other", other);
+    Session a(emory());
+    a.attach_adt_store(&st, "feed-a", role);
+    a.add(adt_at("A01", "P1", kBedX, "V1", "202401020300"));
+    CHECK(st.cputs == 1);   // the other feed's row only
+    a.add(adt_at("A03", "P1", "", "V1", "202401020500"));
+    CHECK(st.cputs == 2);
+    a.add(adt_at("A01", "P2", kBedY, "", "202401020510"));
+    a.add(adt_at("A01", "P3", kBedY, "", "202401020520"));   // P2's placeholder stay displaced (an inferred end)
+    REQUIRE(st.closed.size() == 3);
+    const AdtClosedStay& v1 = st.closed.at({"feed-a", false, "V1"});
+    CHECK(v1.patient == "P1");
+    CHECK_FALSE(v1.placeholder);
+    REQUIRE(v1.start_time_ns.has_value());
+    CHECK(*v1.start_time_ns < v1.end_time_ns);
+    const AdtClosedStay& p2 = st.closed.at({"feed-a", true, "P2"});
+    CHECK(p2.visit.empty());
+    CHECK(p2.placeholder);
+    CHECK(p2.bed.raw == kBedY);
+    a.add(adt_at("A08", "P3", kBedY, "", "202401030500"));   // 24 h after V1's end: at the bound, kept
+    a.adt_checkpoint();
+    CHECK(st.closed.size() == 3);
+    AdtSnapshot pos;
+    a.adt_export(pos);
+    REQUIRE(pos.position.msh_time_ns.has_value());
+    CHECK(st.last_bound == *pos.position.msh_time_ns - kAdtClosedWindowNs);
+    a.add(adt_at("A08", "P3", kBedY, "", "202401030515"));   // past V1's end + 24 h
+    a.adt_checkpoint();
+    REQUIRE(st.closed.size() == 2);
+    CHECK(st.closed.count({"feed-a", true, "P2"}) == 1);
+    CHECK(st.closed.count({"feed-other", false, "VO"}) == 1);   // another feed's rows: not this save's
   }
-  auto& st = const_cast<detail::AdtState&>(detail::adt_state_of(a));
-  CHECK(AdtStateTest::closed(st) == 2);
-  a.add(adt_at("A08", "P3", kBedY, "", "202401030500"));   // 24 h after the first end: still in the window
-  a.adt_export(s);
-  CHECK(s.closed.size() == 2);
-  a.add(adt_at("A08", "P3", kBedY, "", "202401030430"));   // older: the window does not move back
-  a.add(adt_at("A08", "P3", kBedY, "", "202401030515"));   // past the first end + 24 h
-  a.adt_export(s);
-  REQUIRE(s.closed.size() == 1);
-  CHECK(s.closed[0].patient == "P2");
-  CHECK(AdtStateTest::closed(st) == 2);   // kept until the sweep
-  AdtStateTest::sweep(st);
-  CHECK(AdtStateTest::closed(st) == 1);
-  Session b(emory());
-  b.adt_import(s);
-  CHECK(restored_dump(b) == restored_dump(a));
 }
 
-// frugal: verifies REQ-084  an A13 within 24 h of the discharge reopens the stay: its next closing row carries the start it would have
-// had with no discharge; the A13's own row is the start row it was (ISS-517); past the window, or into another bed, as before
+// frugal: verifies REQ-084  memory follows the pruning policy (owner 2026-11-29): a closed stay pins nothing, so the sweep drops its
+// patient, visit and raw location names as any single entity's, with a store attached or not
+TEST_CASE("adt state: the sweep frees a closed stay's names", "[bed_rows][req084]") {
+  SessionReport::V2b c;
+  for (const bool with_store : {false, true}) {
+    INFO(with_store);
+    FakeStore fs;
+    detail::AdtState st;
+    if (with_store) st.set_store(&fs, true, "f");
+    detail::AdtState::Obs o;
+    o.patient = "P1", o.visit = "V1", o.bed = {"RAWX", "H", "U", "X", "X"}, o.time = 10;
+    st.mark(), st.msg_time(10), st.observe(o, c), st.commit();
+    o.time = 20;
+    st.mark(), st.msg_time(20), st.end(o, c), st.commit();
+    CHECK(st.closed_pending() == (with_store ? 1u : 0u));
+    using detail::KeyKind;
+    REQUIRE(AdtStateTest::has_name(st, KeyKind::visit, "V1"));
+    AdtStateTest::sweep(st);
+    CHECK_FALSE(AdtStateTest::has_name(st, KeyKind::visit, "V1"));
+    CHECK_FALSE(AdtStateTest::has_name(st, KeyKind::patient, "P1"));
+    CHECK_FALSE(AdtStateTest::has_name(st, KeyKind::raw, "RAWX"));
+  }
+}
+
+// frugal: verifies REQ-084  an A13 within the window (24 h by default) of the discharge reopens the stay through the store: its next
+// closing row carries the start it would have had with no discharge; the A13's own row is the start row it was (ISS-517) and the
+// store's row goes after the commit; past the window, or into another bed, as before. With no store attached an A13 starts a new stay
+// (the rows before ISS-496)
 TEST_CASE("adt state: an A13 reopens a stay closed within the window", "[bed_rows][req084]") {
   const auto site = emory();
-  const auto run = [&](const std::vector<string>& msgs) {
+  const auto run = [&](const std::vector<string>& msgs, FakeStore* st = nullptr) {
+    FakeStore own;
+    Session s(site);
+    s.attach_adt_store(st ? st : &own, "feed", AdtStoreRole::writer);
+    for (const string& m : msgs) REQUIRE(s.add(m).err == SessionErr::ok);
+    return v2b_lines(s);
+  };
+  const auto run_bare = [&](const std::vector<string>& msgs) {   // no store attached
     Session s(site);
     for (const string& m : msgs) REQUIRE(s.add(m).err == SessionErr::ok);
     return v2b_lines(s);
@@ -5764,19 +5879,37 @@ TEST_CASE("adt state: an A13 reopens a stay closed within the window", "[bed_row
   const string a01 = adt_at("A01", "P1", kBedX, "V1", "202401020300");
   const std::vector<string> plain = run({a01, adt_at("A03", "P1", "", "V1", "202401020700")});
   REQUIRE(plain.size() == 2);
-  const std::vector<string> cancelled = run({a01, adt_at("A03", "P1", "", "V1", "202401020500"),
-                                             adt_at("A13", "P1", kBedX, "V1", "202401020600"), adt_at("A03", "P1", "", "V1", "202401020700")});
+  const std::vector<string> cancel_msgs = {a01, adt_at("A03", "P1", "", "V1", "202401020500"),
+                                           adt_at("A13", "P1", kBedX, "V1", "202401020600"), adt_at("A03", "P1", "", "V1", "202401020700")};
+  FakeStore cst;
+  const std::vector<string> cancelled = run(cancel_msgs, &cst);
   REQUIRE(cancelled.size() == 4);
   CHECK(cancelled[3] == plain[1]);   // the final closing row: A01's start
   CHECK(cancelled[2] == "0 P1 V1 -");   // the A13's row: a start, as before
-  // a placeholder stay (no visit ID) too, and across a restore between the A03 and the A13
+  CHECK(cst.cfinds == 1);    // asked once
+  CHECK(cst.cremoves == 1);  // the reopened stay's row went; the final A03 put it back with A01's start
+  REQUIRE(cst.closed.size() == 1);
+  // no store: the A13 starts a new stay (its closing row carries the A13's time), as before ISS-496
+  const std::vector<string> bare = run_bare(cancel_msgs);
+  const std::vector<string> bare_ref = run_bare({adt_at("A01", "P1", kBedX, "V1", "202401020600"), adt_at("A03", "P1", "", "V1", "202401020700")});
+  REQUIRE(bare.size() == 4);
+  CHECK(bare[2] == "0 P1 V1 -");
+  CHECK(bare[3] == bare_ref[1]);
+  CHECK(bare[3] != plain[1]);
+  // a placeholder stay (no visit ID) too, and across a restore between the A03 and the A13 (the restored session gets the store as
+  // it was at the checkpoint)
   {
+    FakeStore sa;
     Session a(site);
+    a.attach_adt_store(&sa, "feed", AdtStoreRole::writer);
     a.add(adt_at("A01", "P1", kBedX, "", "202401020300"));
     a.add(adt_at("A03", "P1", "", "", "202401020500"));
+    REQUIRE(sa.closed.count({"feed", true, "P1"}) == 1);
     AdtSnapshot s;
     a.adt_export(s);
+    FakeStore sb = sa;
     Session b(site);
+    b.attach_adt_store(&sb, "feed", AdtStoreRole::reader);
     b.adt_import(s);
     for (Session* x : {&a, &b}) {
       x->add(adt_at("A13", "P1", kBedX, "", "202401020600"));
@@ -5786,6 +5919,26 @@ TEST_CASE("adt state: an A13 reopens a stay closed within the window", "[bed_row
     REQUIRE(la.size() == 4);
     CHECK(la[3] == la[1]);
     CHECK(lb == std::vector<string>(la.begin() + 2, la.end()));
+    CHECK(sb.closed_text() == sa.closed_text());
+  }
+  // a find_closed that throws fails the A13 (rolled back: no rows, no removal); added again, it reopens
+  {
+    FakeStore st;
+    Session s(site);
+    s.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+    s.add(a01);
+    s.add(adt_at("A03", "P1", "", "V1", "202401020500"));
+    const string out0 = canon_of(s.outputs()), dump0 = restored_dump(s);
+    st.throw_cfind = true;
+    CHECK_THROWS_AS(s.add(adt_at("A13", "P1", kBedX, "V1", "202401020600")), std::runtime_error);
+    CHECK(canon_of(s.outputs()) == out0);
+    CHECK(restored_dump(s) == dump0);
+    CHECK(st.cremoves == 0);
+    CHECK(st.closed.size() == 1);
+    st.throw_cfind = false;
+    REQUIRE(s.add(adt_at("A13", "P1", kBedX, "V1", "202401020600")).err == SessionErr::ok);
+    CHECK(st.cremoves == 1);
+    CHECK(st.closed.empty());
   }
   // past the window: the A13's start, as before
   const std::vector<string> late = run({a01, adt_at("A03", "P1", "", "V1", "202401020500"), adt_at("A13", "P1", kBedX, "V1", "202401030501"),
@@ -5807,9 +5960,9 @@ TEST_CASE("adt state: an A13 reopens a stay closed within the window", "[bed_row
   CHECK(a12[3] == a12_ref[1]);
 }
 
-// frugal: verifies REQ-084  the closed stays take part in the message undo: a message that closed a stay (or reopened one), rolled back,
-// leaves the table as before; committed, as a state that never failed
-TEST_CASE("adt state: roll_back of a message that closed or reopened a stay restores the closed stays", "[bed_rows][req084][iss504]") {
+// frugal: verifies REQ-084  the closed-stay notes follow the message undo: a message that closed a stay (or reopened one), rolled back,
+// sends no closed stay and no removal; committed, its notes are drained in order after the commit
+TEST_CASE("adt state: a rolled-back message sends no closed stay and no removal", "[bed_rows][req084][iss504]") {
   SessionReport::V2b c;
   const auto obs = [&](detail::AdtState& st, const char* p, const char* v, const char* b, std::int64_t t, bool reopen = false) {
     detail::AdtState::Obs o;
@@ -5823,27 +5976,43 @@ TEST_CASE("adt state: roll_back of a message that closed or reopened a stay rest
     st.msg_time(t);
     return st.end(o, c);
   };
+  FakeStore fs;
+  const auto drain = [&](detail::AdtState& st) {
+    st.drain_closed([&](const AdtClosedStay& x) { fs.put_closed("f", x); },
+                    [&](bool ph, std::string_view k) { fs.remove_closed("f", ph, k); });
+  };
   detail::AdtState st;
+  st.set_store(&fs, true, "f");
   st.mark(), obs(st, "P1", "V1", "X", 10), st.commit();
   st.mark(), obs(st, "P2", "V2", "Y", 11), st.commit();
+  CHECK(st.closed_pending() == 0);
   const string start = AdtStateTest::dump(st);
   st.mark();
   end(st, "P1", "V1", 20);
   obs(st, "P3", "V3", "Y", 20);   // displaces P2: a second closed stay
-  CHECK(AdtStateTest::closed(st) == 2);
+  CHECK(st.closed_pending() == 2);
   st.roll_back();
-  CHECK(AdtStateTest::closed(st) == 0);
+  CHECK(st.closed_pending() == 0);   // nothing to send
   CHECK(AdtStateTest::dump(st) == start);
   st.mark(), end(st, "P1", "V1", 20), st.commit();
-  CHECK(AdtStateTest::closed(st) == 1);
-  const string closed = AdtStateTest::dump(st);
+  REQUIRE(st.closed_pending() == 1);
+  drain(st);
+  CHECK(fs.cputs == 1);
+  REQUIRE(fs.closed.count({"f", false, "V1"}) == 1);
+  CHECK(fs.closed.at({"f", false, "V1"}).start_time_ns == std::optional<std::int64_t>(10));
+  CHECK(fs.closed.at({"f", false, "V1"}).end_time_ns == 20);
   st.mark();
-  REQUIRE(obs(st, "P1", "V1", "X", 30, true).size() == 1);   // the A13: reopened (the closed stay leaves)
-  CHECK(AdtStateTest::closed(st) == 0);
+  REQUIRE(obs(st, "P1", "V1", "X", 30, true).size() == 1);   // the A13: reopened (a removal noted)
+  CHECK(fs.cfinds == 1);
+  CHECK(st.closed_pending() == 1);
   st.roll_back();
-  CHECK(AdtStateTest::closed(st) == 1);
-  CHECK(AdtStateTest::dump(st) == closed);
+  CHECK(st.closed_pending() == 0);   // no removal
+  CHECK(fs.cremoves == 0);
+  CHECK(fs.closed.size() == 1);
   st.mark(), obs(st, "P1", "V1", "X", 30, true), st.commit();
+  drain(st);
+  CHECK(fs.cremoves == 1);
+  CHECK(fs.closed.empty());
   st.mark();
   const auto rows = end(st, "P1", "V1", 40);
   REQUIRE(rows.size() == 1);
@@ -5851,45 +6020,52 @@ TEST_CASE("adt state: roll_back of a message that closed or reopened a stay rest
   st.commit();
 }
 
-// ---- REQ-084 (ISS-496 step 3): the store hooks (reader on a miss, writer after commit, checkpoints)
+// frugal: verifies REQ-084  the closed window is a session option (SessionOptions::adt_closed_window_ns, set_adt_closed_window; default
+// 24 h): it bounds the A13 lookup and the bound a save sends; a negative window is an argument error
+TEST_CASE("adt store: the closed window option bounds the A13 reopen and the save's prune bound", "[bed_rows][req084]") {
+  const auto site = emory();
+  constexpr std::int64_t kHour = 3600LL * 1000000000;
+  const std::vector<string> msgs = {adt_at("A01", "P1", kBedX, "V1", "202401020300"), adt_at("A03", "P1", "", "V1", "202401020500"),
+                                    adt_at("A13", "P1", kBedX, "V1", "202401020700"), adt_at("A03", "P1", "", "V1", "202401020800")};
+  const auto final_start = [&](SessionOptions o, std::int64_t set = -1) {
+    FakeStore st;
+    Session s(site, o);
+    if (set >= 0) s.set_adt_closed_window(set);
+    s.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+    for (const string& m : msgs) REQUIRE(s.add(m).err == SessionErr::ok);
+    s.adt_checkpoint();
+    AdtSnapshot pos;
+    s.adt_export(pos);
+    CHECK(st.last_bound == *pos.position.msh_time_ns - (set >= 0 ? set : o.adt_closed_window_ns));
+    const std::vector<string> l = v2b_lines(s);
+    REQUIRE(l.size() == 4);
+    return std::make_pair(l[3], st.cremoves);
+  };
+  SessionOptions def;
+  CHECK(def.adt_closed_window_ns == kAdtClosedWindowNs);
+  CHECK(kAdtClosedWindowNs == 24 * kHour);
+  const auto d = final_start(def);   // 2 h after the discharge: reopened
+  CHECK(d.second == 1);
+  SessionOptions one;
+  one.adt_closed_window_ns = kHour;   // 1 h: past it, a new stay
+  const auto o1 = final_start(one);
+  CHECK(o1.second == 0);
+  CHECK(o1.first != d.first);
+  const auto s3 = final_start(one, 3 * kHour);   // the setter: 3 h, reopened again
+  CHECK(s3.second == 1);
+  CHECK(s3.first == d.first);
+  SessionOptions zero;
+  zero.adt_closed_window_ns = 0;   // 0: only a stay closed at the newest message time
+  CHECK(final_start(zero).second == 0);
+  SessionOptions neg;
+  neg.adt_closed_window_ns = -1;
+  CHECK_THROWS_AS(Session(site, neg), std::invalid_argument);
+  Session s(site);
+  CHECK_THROWS_AS(s.set_adt_closed_window(-1), std::invalid_argument);
+  CHECK(detail::adt_state_of(s).closed_window() == kAdtClosedWindowNs);   // unchanged by the rejected call
+}
 
-namespace {
-// an in-memory AdtStore: checkpoints per feed, every name of a group mapped to its group; each call counted (find_group's texts kept)
-struct FakeStore : AdtStore {
-  std::map<string, AdtSnapshot> ck;
-  std::map<std::pair<int, string>, AdtSnapshot::Group> groups;
-  int saves = 0, loads = 0, finds = 0, puts = 0;
-  std::vector<string> found;
-  bool throw_find = false, throw_put = false;
-  void save(std::string_view feed, const AdtSnapshot& s) override {
-    ++saves;
-    ck[string(feed)] = s;
-  }
-  bool load(std::string_view feed, AdtSnapshot& s) override {
-    ++loads;
-    const auto it = ck.find(string(feed));
-    if (it == ck.end()) return false;
-    s = it->second;
-    return true;
-  }
-  bool find_group(AdtSnapshot::Kind k, std::string_view t, AdtSnapshot::Group& g) override {
-    ++finds;
-    found.emplace_back(t);
-    if (throw_find) throw std::runtime_error("store: find_group");
-    const auto it = groups.find({k, string(t)});
-    if (it == groups.end()) return false;
-    g = it->second;
-    return true;
-  }
-  void put_merge(AdtSnapshot::Kind k, std::string_view s, const std::vector<string>& a) override {
-    ++puts;
-    if (throw_put) throw std::runtime_error("store: put_merge");
-    const AdtSnapshot::Group g{static_cast<std::uint8_t>(k), string(s), a};
-    groups[{k, g.surviving}] = g;
-    for (const string& x : a) groups[{k, x}] = g;
-  }
-};
-}  // namespace
+// ---- REQ-084 (ISS-496 step 3): the store hooks (reader on a miss, writer after commit, checkpoints)
 
 // frugal: verifies REQ-084  a reader that meets an ID it does not know asks the store once; the writer's group joins its state before
 // the message goes on, so its rows carry the surviving ID (and later messages under either name are the same entity)
@@ -6081,7 +6257,7 @@ TEST_CASE("adt store: no store attached (or an empty one) gives the same rows", 
   FakeStore e1, e2, e3;
   const auto ref = run(nullptr, AdtStoreRole::writer, false);
   CHECK(run(&e1, AdtStoreRole::writer, true) == ref);
-  CHECK(e1.finds + e1.puts + e1.saves == 0);
+  CHECK(e1.finds + e1.puts + e1.saves + e1.cputs + e1.cfinds + e1.cremoves == 0);
   CHECK(run(&e2, AdtStoreRole::reader, false) == ref);
   CHECK(e2.finds > 0);
   CHECK(run(&e3, AdtStoreRole::writer, false) == ref);

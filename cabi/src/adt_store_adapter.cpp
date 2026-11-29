@@ -50,14 +50,16 @@ static_assert(HL7C_ADT_PATIENT == hl7core::AdtSnapshot::patient && HL7C_ADT_VISI
 static_assert(HL7C_ADT_WRITER == static_cast<int>(hl7core::AdtStoreRole::writer) &&
               HL7C_ADT_READER == static_cast<int>(hl7core::AdtStoreRole::reader));
 
-// frugal: REQ-084  the library's side of load / find_group (hl7c_adt_sink): records copied into a snapshot (load) or one group
-// (find_group). A failed call is remembered (failed), so a store that ignores it still fails the call.
+// frugal: REQ-084  the library's side of load / find_group / find_closed (hl7c_adt_sink): records copied into a snapshot (load), one
+// group (find_group) or one closed stay (find_closed). A failed call is remembered (failed), so a store that ignores it still fails
+// the call.
 struct Sink {
   hl7core::AdtSnapshot* snap = nullptr;           // load
   hl7core::AdtSnapshot::Group* group = nullptr;   // find_group
+  hl7core::AdtClosedStay* closed = nullptr;       // find_closed
   std::int32_t want_kind = 0;
   bool meta = false;
-  int groups = 0;
+  int groups = 0, closeds = 0;
   std::int32_t failed = HL7C_OK;
 };
 
@@ -128,17 +130,18 @@ std::int32_t sink_placement(void* lib, const hl7c_adt_placement* p) {
   });
 }
 
+// frugal: REQ-084  find_closed's one row (a load pushes none: closed stays are not in the checkpoint)
 std::int32_t sink_closed(void* lib, const hl7c_adt_closed* c) {
   return sink_call(lib, [&](Sink& k) -> std::int32_t {
-    if (!c || !k.snap || !k.meta || !valid_source(c->source)) return HL7C_E_ARG;
-    hl7core::AdtSnapshot::ClosedStay o;
+    if (!c || !k.closed || ++k.closeds > 1 || !valid_source(c->source)) return HL7C_E_ARG;
+    hl7core::AdtClosedStay& o = *k.closed;
     if (!read_text(c->visit, o.visit) || !read_text(c->patient, o.patient) || !read_text(c->account, o.account) || !read_bed(c->bed, o.bed))
       return HL7C_E_ARG;
+    o.start_time_ns.reset();
     if (c->has_start_time) o.start_time_ns = c->start_time_ns;
     o.end_time_ns = c->end_time_ns;
     o.source = static_cast<std::uint8_t>(c->source);
     o.placeholder = c->placeholder != 0;
-    k.snap->closed.push_back(std::move(o));
     return HL7C_OK;
   });
 }
@@ -167,8 +170,16 @@ void sink_done(const Sink& k, std::int32_t rc) {
 
 // a table the library accepts: the ABI 10 size at least, every callback set
 bool valid_store(const hl7c_adt_store& v) {
-  return v.size >= sizeof(hl7c_adt_store) && v.save_begin && v.put_group && v.put_placement && v.put_closed && v.put_top && v.save_end &&
-         v.load && v.find_group && v.put_merge;
+  return v.size >= sizeof(hl7c_adt_store) && v.save_begin && v.put_group && v.put_placement && v.put_top && v.save_end && v.load &&
+         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.remove_closed;
+}
+
+hl7c_adt_closed closed_of(const hl7core::AdtClosedStay& p) {
+  hl7c_adt_closed c{};
+  c.visit = text_of(p.visit), c.patient = text_of(p.patient), c.account = text_of(p.account), c.bed = bed_of(p.bed);
+  c.start_time_ns = p.start_time_ns.value_or(0), c.has_start_time = p.start_time_ns.has_value();
+  c.end_time_ns = p.end_time_ns, c.source = p.source, c.placeholder = p.placeholder;
+  return c;
 }
 
 template <class X>
@@ -220,14 +231,14 @@ hl7c_status position_impl(const X& x, std::string& keep, hl7c_adt_position* out)
 }  // namespace
 
 // frugal: REQ-084
-void CAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s) {
+void CAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns) {
   hl7c_adt_meta m{};
   m.format_version = s.format_version;
   m.visit_id_source_count = static_cast<std::uint32_t>(s.visit_id_sources.size());
   m.hash_rule = s.hash_rule;
   m.visit_id_sources = s.visit_id_sources.data();
   position_of(s.position, m.position);
-  store_check(v_.save_begin(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), &m));
+  store_check(v_.save_begin(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), &m, closed_before_ns));
   try {
     for (const auto& g : s.groups) {
       const hl7c_adt_group cg = group_of(g.kind, g.surviving, g.aliases);
@@ -239,13 +250,6 @@ void CAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s) {
       c.time_ns = p.time_ns.value_or(0), c.has_time = p.time_ns.has_value();
       c.source = p.source, c.placeholder = p.placeholder, c.indexed = p.indexed;
       store_check(v_.put_placement(v_.ctx, &c));
-    }
-    for (const auto& p : s.closed) {
-      hl7c_adt_closed c{};
-      c.visit = text_of(p.visit), c.patient = text_of(p.patient), c.account = text_of(p.account), c.bed = bed_of(p.bed);
-      c.start_time_ns = p.start_time_ns.value_or(0), c.has_start_time = p.start_time_ns.has_value();
-      c.end_time_ns = p.end_time_ns, c.source = p.source, c.placeholder = p.placeholder;
-      store_check(v_.put_closed(v_.ctx, &c));
     }
     for (std::size_t i = 0; i < s.tops.size(); ++i) {
       hl7c_adt_top c{};
@@ -291,6 +295,31 @@ bool CAdtStore::find_group(hl7core::AdtSnapshot::Kind kind, std::string_view tex
 void CAdtStore::put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) {
   const hl7c_adt_group g = group_of(kind, surviving, aliases);
   store_check(v_.put_merge(v_.ctx, kind, g.surviving.ptr, g.surviving.len, g.aliases, g.alias_count));
+}
+
+// frugal: REQ-084
+void CAdtStore::put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) {
+  const hl7c_adt_closed cc = closed_of(c);
+  store_check(v_.put_closed(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), &cc));
+}
+
+// frugal: REQ-084
+bool CAdtStore::find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) {
+  Sink k;
+  k.closed = &c;
+  const hl7c_adt_sink sink = sink_table(&k);
+  int32_t found = 0;
+  sink_done(k, v_.find_closed(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), placeholder ? 1 : 0, key.data(),
+                              static_cast<int64_t>(key.size()), &sink, &found));
+  if (!found) return false;
+  if (k.closeds != 1) throw StoreFailure(HL7C_E_ARG);   // found, but no row pushed
+  return true;
+}
+
+// frugal: REQ-084
+void CAdtStore::remove_closed(std::string_view feed, bool placeholder, std::string_view key) {
+  store_check(v_.remove_closed(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), placeholder ? 1 : 0, key.data(),
+                               static_cast<int64_t>(key.size())));
 }
 
 hl7c_adt_group CAdtStore::group_of(std::uint8_t kind, std::string_view surviving, const std::vector<std::string>& aliases) {

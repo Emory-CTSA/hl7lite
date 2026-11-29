@@ -4,12 +4,16 @@
 //   adt_meta         one row per feed: the snapshot's versions, the save's wall-clock time and the resume position
 //   adt_group_name   every name of a merge group -> its survivor (kind, text); shared by all feeds, written only by put_merge
 //   adt_feed_group   the feed's checkpoint groups as saved (pos -1: the survivor's own row, then the aliases in order)
-//   adt_placement, adt_closed_stay, adt_stale_top: the feed's open placements, closed stays and stale-rule times, in snapshot order
+//   adt_placement, adt_stale_top: the feed's open placements and stale-rule times, in snapshot order
+//   adt_closed_stay  the feed's closed stays (owner 2026-11-29: not in the checkpoint): one row per (feed, placeholder, stay_key),
+//                    stay_key the visit text or, for a placeholder stay, the patient text; written by put_closed, read by
+//                    find_closed, deleted by remove_closed and by save (end_time_ns below its bound)
 // frugal: REQ-084
 // frugal: DES-059
 #include "sql_store.hpp"
 
 #include <chrono>
+#include <cstdint>
 
 #include "hl7store/adt_store.hpp"   // kSchemaVersion
 #include <set>
@@ -19,6 +23,7 @@ namespace hl7store::detail {
 
 namespace {
 
+using hl7core::AdtClosedStay;
 using hl7core::AdtSnapshot;
 
 constexpr const char* kDdl[] = {
@@ -35,10 +40,11 @@ constexpr const char* kDdl[] = {
     "account TEXT NOT NULL, bed_hospital TEXT NOT NULL, bed_unit TEXT NOT NULL, bed_id TEXT NOT NULL, bed_raw TEXT NOT NULL, "
     "time_ns BIGINT, source BIGINT NOT NULL, placeholder BIGINT NOT NULL, in_bed_index BIGINT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS adt_placement_feed ON adt_placement (feed)",
-    "CREATE TABLE IF NOT EXISTS adt_closed_stay (feed TEXT NOT NULL, seq BIGINT NOT NULL, visit TEXT NOT NULL, patient TEXT NOT NULL, "
-    "account TEXT NOT NULL, bed_hospital TEXT NOT NULL, bed_unit TEXT NOT NULL, bed_id TEXT NOT NULL, bed_raw TEXT NOT NULL, "
-    "start_time_ns BIGINT, end_time_ns BIGINT NOT NULL, source BIGINT NOT NULL, placeholder BIGINT NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS adt_closed_stay_feed ON adt_closed_stay (feed)",
+    "CREATE TABLE IF NOT EXISTS adt_closed_stay (feed TEXT NOT NULL, placeholder BIGINT NOT NULL, stay_key TEXT NOT NULL, "
+    "visit TEXT NOT NULL, patient TEXT NOT NULL, account TEXT NOT NULL, bed_hospital TEXT NOT NULL, bed_unit TEXT NOT NULL, "
+    "bed_id TEXT NOT NULL, bed_raw TEXT NOT NULL, start_time_ns BIGINT, end_time_ns BIGINT NOT NULL, source BIGINT NOT NULL, "
+    "PRIMARY KEY (feed, placeholder, stay_key))",
+    "CREATE INDEX IF NOT EXISTS adt_closed_stay_end ON adt_closed_stay (feed, end_time_ns)",
     "CREATE TABLE IF NOT EXISTS adt_stale_top (feed TEXT NOT NULL, source BIGINT NOT NULL, t1 BIGINT, t2 BIGINT)",
     "CREATE INDEX IF NOT EXISTS adt_stale_top_feed ON adt_stale_top (feed)",
 };
@@ -78,9 +84,10 @@ void run(Stmt& s) {
 }  // namespace
 
 struct SqlAdtStore::Stmts {
-  std::unique_ptr<Stmt> put_meta, del_place, del_closed, del_top, del_fgroup, put_place, put_closed, put_top, put_fgroup;
-  std::unique_ptr<Stmt> get_meta, get_place, get_closed, get_top, get_fgroup;
+  std::unique_ptr<Stmt> put_meta, del_place, del_top, del_fgroup, put_place, put_top, put_fgroup;
+  std::unique_ptr<Stmt> get_meta, get_place, get_top, get_fgroup;
   std::unique_ptr<Stmt> survivor_of, repoint, put_name, get_group;
+  std::unique_ptr<Stmt> put_closed, get_closed, del_closed, prune_closed;   // frugal: REQ-084
 };
 
 SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
@@ -116,15 +123,22 @@ SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
       "hash_rule = excluded.hash_rule, saved_at = excluded.saved_at, source_offset = excluded.source_offset, "
       "control_id = excluded.control_id, msh_time_ns = excluded.msh_time_ns, visit_id_sources = excluded.visit_id_sources");
   s.del_place = db_->prepare("DELETE FROM adt_placement WHERE feed = ?");
-  s.del_closed = db_->prepare("DELETE FROM adt_closed_stay WHERE feed = ?");
   s.del_top = db_->prepare("DELETE FROM adt_stale_top WHERE feed = ?");
   s.del_fgroup = db_->prepare("DELETE FROM adt_feed_group WHERE feed = ?");
   s.put_place = db_->prepare(
       "INSERT INTO adt_placement (feed, seq, visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, time_ns, source, "
       "placeholder, in_bed_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   s.put_closed = db_->prepare(
-      "INSERT INTO adt_closed_stay (feed, seq, visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, start_time_ns, "
-      "end_time_ns, source, placeholder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      "INSERT INTO adt_closed_stay (feed, placeholder, stay_key, visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, "
+      "start_time_ns, end_time_ns, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (feed, placeholder, stay_key) "
+      "DO UPDATE SET visit = excluded.visit, patient = excluded.patient, account = excluded.account, "
+      "bed_hospital = excluded.bed_hospital, bed_unit = excluded.bed_unit, bed_id = excluded.bed_id, bed_raw = excluded.bed_raw, "
+      "start_time_ns = excluded.start_time_ns, end_time_ns = excluded.end_time_ns, source = excluded.source");
+  s.get_closed = db_->prepare(
+      "SELECT visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, start_time_ns, end_time_ns, source "
+      "FROM adt_closed_stay WHERE feed = ? AND placeholder = ? AND stay_key = ?");
+  s.del_closed = db_->prepare("DELETE FROM adt_closed_stay WHERE feed = ? AND placeholder = ? AND stay_key = ?");
+  s.prune_closed = db_->prepare("DELETE FROM adt_closed_stay WHERE feed = ? AND end_time_ns < ?");
   s.put_top = db_->prepare("INSERT INTO adt_stale_top (feed, source, t1, t2) VALUES (?, ?, ?, ?)");
   s.put_fgroup = db_->prepare("INSERT INTO adt_feed_group (feed, grp, pos, kind, surviving, alias) VALUES (?, ?, ?, ?, ?, ?)");
   s.get_meta = db_->prepare(
@@ -132,9 +146,6 @@ SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
   s.get_place = db_->prepare(
       "SELECT visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, time_ns, source, placeholder, in_bed_index "
       "FROM adt_placement WHERE feed = ? ORDER BY seq");
-  s.get_closed = db_->prepare(
-      "SELECT visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, start_time_ns, end_time_ns, source, placeholder "
-      "FROM adt_closed_stay WHERE feed = ? ORDER BY seq");
   s.get_top = db_->prepare("SELECT t1, t2 FROM adt_stale_top WHERE feed = ? ORDER BY source");
   s.get_fgroup = db_->prepare("SELECT grp, pos, kind, surviving, alias FROM adt_feed_group WHERE feed = ? ORDER BY grp, pos");
   s.survivor_of = db_->prepare("SELECT surviving FROM adt_group_name WHERE kind = ? AND text = ?");
@@ -168,8 +179,9 @@ void SqlAdtStore::in_write(F&& f) {
 }
 
 // frugal: DES-059  the feed's rows (its groups in adt_feed_group included) replaced in one transaction; the shared adt_group_name
-// is left alone (a reader's stale checkpoint must not undo the writer's merges)
-void SqlAdtStore::save(std::string_view feed, const AdtSnapshot& snap) {
+// is left alone (a reader's stale checkpoint must not undo the writer's merges). frugal: REQ-084  the feed's closed stays that
+// ended before closed_before_ns go in the same transaction (INT64_MIN: none)
+void SqlAdtStore::save(std::string_view feed, const AdtSnapshot& snap, std::int64_t closed_before_ns) {
   const std::lock_guard<std::mutex> lock(mu_);
   Stmts& s = *st_;
   const std::int64_t now =
@@ -187,43 +199,35 @@ void SqlAdtStore::save(std::string_view feed, const AdtSnapshot& snap) {
       s.put_meta->bind_text(8, sources_text(snap.visit_id_sources));
       run(*s.put_meta);
     }
-    for (Stmt* d : {s.del_place.get(), s.del_closed.get(), s.del_top.get(), s.del_fgroup.get()}) {
+    for (Stmt* d : {s.del_place.get(), s.del_top.get(), s.del_fgroup.get()}) {
       Use u(*d);
       d->bind_text(1, feed);
       run(*d);
     }
-    const auto bind_stay = [&](Stmt& q, std::int64_t seq, const std::string& visit, const std::string& patient,
-                               const std::string& account, const AdtSnapshot::Bed& bed) {
+    if (closed_before_ns != INT64_MIN) {   // frugal: REQ-084
+      Stmt& q = *s.prune_closed;
+      Use u(q);
       q.bind_text(1, feed);
-      q.bind_i64(2, seq);
-      q.bind_text(3, visit);
-      q.bind_text(4, patient);
-      q.bind_text(5, account);
-      q.bind_text(6, bed.hospital);
-      q.bind_text(7, bed.unit);
-      q.bind_text(8, bed.id);
-      q.bind_text(9, bed.raw);
-    };
+      q.bind_i64(2, closed_before_ns);
+      run(q);
+    }
     for (std::size_t i = 0; i < snap.placements.size(); ++i) {
       const AdtSnapshot::Placement& p = snap.placements[i];
       Stmt& q = *s.put_place;
       Use u(q);
-      bind_stay(q, static_cast<std::int64_t>(i), p.visit, p.patient, p.account, p.bed);
+      q.bind_text(1, feed);
+      q.bind_i64(2, static_cast<std::int64_t>(i));
+      q.bind_text(3, p.visit);
+      q.bind_text(4, p.patient);
+      q.bind_text(5, p.account);
+      q.bind_text(6, p.bed.hospital);
+      q.bind_text(7, p.bed.unit);
+      q.bind_text(8, p.bed.id);
+      q.bind_text(9, p.bed.raw);
       q.bind_opt(10, p.time_ns);
       q.bind_i64(11, p.source);
       q.bind_i64(12, p.placeholder ? 1 : 0);
       q.bind_i64(13, p.indexed ? 1 : 0);
-      run(q);
-    }
-    for (std::size_t i = 0; i < snap.closed.size(); ++i) {
-      const AdtSnapshot::ClosedStay& c = snap.closed[i];
-      Stmt& q = *s.put_closed;
-      Use u(q);
-      bind_stay(q, static_cast<std::int64_t>(i), c.visit, c.patient, c.account, c.bed);
-      q.bind_opt(10, c.start_time_ns);
-      q.bind_i64(11, c.end_time_ns);
-      q.bind_i64(12, c.source);
-      q.bind_i64(13, c.placeholder ? 1 : 0);
       run(q);
     }
     for (std::size_t i = 0; i < snap.tops.size(); ++i) {
@@ -288,20 +292,6 @@ bool SqlAdtStore::load(std::string_view feed, AdtSnapshot& out) {
           p.placeholder = q.i64(9) != 0;
           p.indexed = q.i64(10) != 0;
           snap.placements.push_back(std::move(p));
-        }
-      }
-      {
-        Stmt& q = *s.get_closed;
-        Use u(q);
-        q.bind_text(1, feed);
-        while (q.step()) {
-          AdtSnapshot::ClosedStay c;
-          c.visit = q.text(0), c.patient = q.text(1), c.account = q.text(2), c.bed = bed(q);
-          c.start_time_ns = q.opt(7);
-          c.end_time_ns = q.i64(8);
-          c.source = static_cast<std::uint8_t>(q.i64(9));
-          c.placeholder = q.i64(10) != 0;
-          snap.closed.push_back(std::move(c));
         }
       }
       {
@@ -394,6 +384,62 @@ bool SqlAdtStore::find_group(AdtSnapshot::Kind kind, std::string_view text, AdtS
   if (r.aliases.empty()) return false;
   g = std::move(r);
   return true;
+}
+
+// frugal: REQ-084  one upsert (its own transaction): a later close of the key replaces the row
+void SqlAdtStore::put_closed(std::string_view feed, const AdtClosedStay& c) {
+  const std::lock_guard<std::mutex> lock(mu_);
+  Stmt& q = *st_->put_closed;
+  in_write([&] {
+    Use u(q);
+    q.bind_text(1, feed);
+    q.bind_i64(2, c.placeholder ? 1 : 0);
+    q.bind_text(3, c.key());
+    q.bind_text(4, c.visit);
+    q.bind_text(5, c.patient);
+    q.bind_text(6, c.account);
+    q.bind_text(7, c.bed.hospital);
+    q.bind_text(8, c.bed.unit);
+    q.bind_text(9, c.bed.id);
+    q.bind_text(10, c.bed.raw);
+    q.bind_opt(11, c.start_time_ns);
+    q.bind_i64(12, c.end_time_ns);
+    q.bind_i64(13, c.source);
+    run(q);
+  });
+}
+
+// frugal: REQ-084  one statement (its own snapshot)
+bool SqlAdtStore::find_closed(std::string_view feed, bool placeholder, std::string_view key, AdtClosedStay& c) {
+  const std::lock_guard<std::mutex> lock(mu_);
+  Stmt& q = *st_->get_closed;
+  Use u(q);
+  q.bind_text(1, feed);
+  q.bind_i64(2, placeholder ? 1 : 0);
+  q.bind_text(3, key);
+  if (!q.step()) return false;
+  AdtClosedStay r;
+  r.visit = q.text(0), r.patient = q.text(1), r.account = q.text(2);
+  r.bed = AdtSnapshot::Bed{q.text(3), q.text(4), q.text(5), q.text(6)};
+  r.start_time_ns = q.opt(7);
+  r.end_time_ns = q.i64(8);
+  r.source = static_cast<std::uint8_t>(q.i64(9));
+  r.placeholder = placeholder;
+  c = std::move(r);
+  return true;
+}
+
+// frugal: REQ-084
+void SqlAdtStore::remove_closed(std::string_view feed, bool placeholder, std::string_view key) {
+  const std::lock_guard<std::mutex> lock(mu_);
+  Stmt& q = *st_->del_closed;
+  in_write([&] {
+    Use u(q);
+    q.bind_text(1, feed);
+    q.bind_i64(2, placeholder ? 1 : 0);
+    q.bind_text(3, key);
+    run(q);
+  });
 }
 
 }  // namespace hl7store::detail

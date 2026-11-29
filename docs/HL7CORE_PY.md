@@ -357,7 +357,9 @@ A51 and the MRG of other events are logged in adt_event only (`errors.mrg_ignore
 binding treats a cancel as an observation; an A13 (cancel discharge) writes a start row and leaves the earlier closing row, so
 one real stay shows as two with a false end at the A03 time; A12 (cancel transfer) likewise for the first bed. The consumer
 rule, on `event_code`: a start row with event A13 for a visit whose latest row is a closing row reopens that stay (drop the
-closing row's end); a move row with event A12 restores the bed of the earlier row. Revisit with real A13 counts. Join key:
+closing row's end); a move row with event A12 restores the bed of the earlier row. Revisit with real A13 counts. With an ADT
+store attached (below), an A13 within the closed window also reopens the stay in the state, so the stay's next closing row carries
+its original start; the A13's own row is unchanged, so the consumer rule still applies. Join key:
 `visit_id` follows `options.visit_id_sources` (null for a stay with no visit ID); after a merge, join a row's earlier IDs
 through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier rows carried). Single assigning authority (owner 2026-11-28, ISS-496): the ADT state identifies a patient, account or visit by its ID text only (the CX.1 component of PID-3, PID-18 or PV1-19); the assigning authority (CX.4) and the assigning facility (CX.6) are not part of the identity. A deployment assumes one ID space: every feed it reads shares one MRN, account and visit numbering. Two issuers that reuse an ID text for different people would share one identity, so feeds from separate ID spaces need separate deployments (separate state and store). The rule is frozen once identities are persisted. ADT state persistence (ISS-496, REQ-084, DES-059; in progress, plan `.frugal/plans/concurrent-humming-giraffe.md`): a session checkpoints its ADT state to a store and a restarted session loads it, then the caller re-feeds the messages after the checkpoint's position. Two store adapters ship (owner 2026-11-28); pick by how the feeds run: feeds in one process (one session per feed thread) use the DuckDB store, because DuckDB lets one process read and write a database file and its threads share it, but blocks other processes from it while that process writes; feeds in separate processes or containers use the SQLite store (WAL mode: one writer at a time and concurrent readers across processes), so each feed process saves its checkpoint and the merge-group writer and the readers share one file. Other databases (PostgreSQL, a TSDB) plug in through the same C store interface. `visit_to_bed.obs` counts the
 observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.placements` (the open placements;
@@ -376,14 +378,25 @@ closes it at the end of the block (the same error if a Session still holds it th
   session per store that sends merge groups (after each commit that merged), else a reader (an ID it does not know is looked up in
   the store first); `checkpoint_every=N` saves after every N committed messages. `store=None` detaches. The session holds a
   reference to the store while it is attached, so the store cannot close under it.
+- Closed stays (owner 2026-11-29): they live in the store only, never in the session's memory (a closed stay's IDs are swept like
+  any other). Every attached session, writer or reader, sends each stay it closes to the store after the message commits (one row
+  per feed and visit ID, or a placeholder stay's patient ID; a later close replaces it). An A13 whose visit has no open placement
+  asks the store once: a stay that closed within the closed window, for the same surviving patient, in the same bed, is reopened
+  with its original start (its next closing row carries that start; the A13's own row is the start row it was, ISS-517) and its
+  store row is dropped after the commit. A rolled-back message sends nothing. With no store attached an A13 starts a new stay.
+  Each checkpoint drops the feed's closed stays older than the window. The permanent record of stays is the visit_to_bed rows;
+  the store is working state.
+- `Session(site, adt_closed_window_ns=N)`: the closed window in ns of message time (None: 24 h); an A13 reopens a stay whose end is
+  at least the newest message time minus N, and a checkpoint keeps those. A negative value (or a non-int) is a `ValueError`.
 - `adt_checkpoint()`: save now; `adt_load() -> bool`: replace the ADT state with the feed's checkpoint (False: none, state
   unchanged); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns)`, the last committed message
   (after a load: the checkpoint's; `source_offset` is the one given to `add`/`add_list`). After a restart, load, then re-feed the
   messages after `adt_position`.
 - Errors raise `hl7core.StoreError` (an `Error`): `.detail` is the store's message (e.g. `put_merge: database is locked`); `.code`
   the store call's code (8 a database error), -1 for a checkpoint the library rejects (another format version, hash rule or
-  `visit_id_sources`); for `add`/`add_list`, `.committed` is False when a reader's lookup failed (the message was rolled back: add
-  it again) and True when the merge send or a `checkpoint_every` save failed after the commit (the rows are stored; a due
+  `visit_id_sources`); for `add`/`add_list`, `.committed` is False when a reader's lookup or an A13's closed-stay lookup failed
+  (the message was rolled back: add it again) and True when the merge send, a closed-stay send or removal, or a
+  `checkpoint_every` save failed after the commit (the rows are stored; a due
   checkpoint is retried at the next commit); `add_list` also gives `.index` (earlier messages stay added) and `.outcomes`, an
   `Outcomes` of messages `0..index-1` (what `add_list` would have returned for them; `add_many` too). Nothing is lost when the
   caller goes on with message `index` (`.committed` False) or `index+1` (`.committed` True; that message's rows are stored, its

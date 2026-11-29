@@ -4,12 +4,14 @@
 schema header sits at the path the public header includes, `hl7core/generated/records/hl7core_schema.h`). Never edit them.
 ABI 10 added the ADT store: `hl7c_adt_store` (a table of C callbacks a caller implements), its records (`hl7c_text`,
 `hl7c_adt_position`, `hl7c_adt_meta`, `hl7c_adt_group`, `hl7c_adt_bed`, `hl7c_adt_placement`, `hl7c_adt_closed`, `hl7c_adt_top`,
-`hl7c_adt_sink`), `HL7C_E_STORE`, and `hl7c_session_attach_adt_store`, `_adt_save`, `_adt_load`, `_adt_position` with their
-site-extractor forms, and `hl7c_format_time` with `HL7C_TIME_*` (ISS-556; docs/ABI_CHANGES.md). Each baseline directory holds its own old client and stand-ins, so an earlier ABI's
+`hl7c_adt_sink`), `HL7C_E_STORE`, and `hl7c_session_attach_adt_store`, `_adt_save`, `_adt_load`, `_adt_position`,
+`_set_adt_closed_window` with their site-extractor forms, and `hl7c_format_time` with `HL7C_TIME_*` (ISS-556; docs/ABI_CHANGES.md).
+Re-pinned 2026-11-29 before ABI 10 shipped (owner: closed stays live in the store only): the table's closed-stay callbacks
+(`put_closed(feed, ...)`, `find_closed`, `remove_closed`), `save_begin`'s prune bound, and the closed window setters. Each baseline directory holds its own old client and stand-ins, so an earlier ABI's
 client stays as it was written:
 
 - `compat_client.c`: built against ONLY this directory, run against the current library (ctest `abi_compat_abi10`): the ABI 9
-  flows plus a checkpoint, load, failure and detach through an ADT store written in C, and hl7c_format_time; `abi_surface_test compat` checks that
+  flows plus a checkpoint, load, failure, closed stays and detach through an ADT store written in C, and hl7c_format_time; `abi_surface_test compat` checks that
   everything declared here still exists unchanged in the live header and library exports (`abi_compat_abi10_surface`, negative
   test `abi_compat_abi10_detects_break`).
 - `older_lib_shim.c`, `detect_client.c`, `stand_ins.cmake`: the live client's feature detection against stand-in older

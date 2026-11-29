@@ -1,4 +1,4 @@
-// The SQL logic both adapters share (REQ-084, DES-059): one schema, the save / load / put_merge / find_group statements, over a small
+// The SQL logic both adapters share (REQ-084, DES-059): one schema, the save / load / put_merge / find_group and closed-stay statements, over a small
 // engine interface (Db, Stmt) that duckdb_store.cpp and sqlite_store.cpp implement. Internal to hl7store.
 // frugal: REQ-084
 // frugal: DES-059
@@ -50,10 +50,14 @@ class SqlAdtStore {
  public:
   explicit SqlAdtStore(std::unique_ptr<Db> db);   // creates the schema on first open; another schema version: std::runtime_error
   ~SqlAdtStore();
-  void save(std::string_view feed, const hl7core::AdtSnapshot& s);
+  void save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns);
   bool load(std::string_view feed, hl7core::AdtSnapshot& s);
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g);
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases);
+  // frugal: REQ-084  the feed's closed stays (one row per feed, placeholder, key)
+  void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c);
+  bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c);
+  void remove_closed(std::string_view feed, bool placeholder, std::string_view key);
 
  private:
   void merge(std::int64_t kind, std::string_view surviving, const std::vector<std::string>& aliases);   // inside a write transaction

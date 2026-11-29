@@ -380,6 +380,20 @@ def test_max_message_bytes_from_the_site_and_the_session_keyword(emory_json, pro
         assert (e.value.code, e.value.path) == (code, "/options/max_message_bytes")
 
 
+# frugal: verifies REQ-084  the ADT closed window keyword (ns of message time; None: 24 h): any non-negative int64 is taken (with no
+# store attached it changes no row), anything else is a ValueError before a session is made
+def test_adt_closed_window_keyword(prof):
+    rows = []
+    for w in (None, 0, 3600 * 10**9, 2**63 - 1):
+        s = hc.Session(prof, adt_closed_window_ns=w)
+        s.add_many([adt("A01"), adt("A03")])
+        rows.append(s.take().visit_to_bed.to_row_dicts())
+    assert all(r == rows[0] for r in rows)
+    for bad in (-1, 1.5, True, "1", 2**63):
+        with pytest.raises(ValueError, match="adt_closed_window_ns"):
+            hc.Session(prof, adt_closed_window_ns=bad)
+
+
 # frugal: verifies ISS-445
 def test_adt_event_rows_carry_their_own_kind(emory_json, prof):
     d = json.loads(emory_json)   # a second adt-family kind: adt_upd (ADT^A08)

@@ -82,6 +82,10 @@ struct SessionOptions {
   bool no_bed = false;             // frugal: ISS-358  emit no bed kind (kinds must be empty): only fixed outputs are named
   std::size_t memo_entries = 0;    // frugal: ISS-410  entries per memo (recipe sets, OBX-3, dispatch); 0: the site's options.memo_entries, else derived from the site (derived_memo_entries); else at least 2
   std::uint64_t max_message_bytes = 0;  // frugal: ISS-397  a longer message is rejected as errors.too_large (message_error row); 0: no limit
+  // frugal: REQ-084  the ADT closed window (owner 2026-11-29), ns of message time: with a store attached an A13 reopens a stay that
+  // closed at most this long before the newest message, and a checkpoint drops the feed's older closed stays from the store.
+  // Default 24 h (kAdtClosedWindowNs); negative: std::invalid_argument
+  std::int64_t adt_closed_window_ns = 24LL * 3600 * 1000000000;
 };
 
 // The time counters (TimeCounter, parsers/report.hpp): TimeErr values 0..kTimeErrSlots-1 (names: time_err_name; 7, 8 retired, never

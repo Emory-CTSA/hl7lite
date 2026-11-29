@@ -867,6 +867,9 @@ class ParsePlanExtractor {
   // frugal: DES-059  the ADT store hooks (Session::attach_adt_store says what they do); attach with no site: std::logic_error (nullptr:
   // nothing); adt_checkpoint / adt_load with no store attached: std::logic_error
   void attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every = 0);
+  // frugal: REQ-084  SessionOptions::adt_closed_window_ns after construction; std::invalid_argument when negative, std::logic_error
+  // with no site
+  void set_adt_closed_window(std::int64_t ns);
   void adt_checkpoint();
   bool adt_load();
   void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)

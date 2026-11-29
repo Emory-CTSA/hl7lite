@@ -123,9 +123,44 @@ def test_restart_round_trip(prof, tmp_path, Store, name):
         rows_b = _rows(b.take())
         assert any(rows_a.values())
         assert rows_b == rows_a
-        assert rows_a == rows_plain
+        # owner 2026-11-29: an A13 reopens a stay only through a store, so the visit_to_bed rows may differ from the run with
+        # none (a reopened stay's later closing row carries its original start); every other output is the same
+        assert {n: r for n, r in rows_a.items() if n != "visit_to_bed"} == {n: r for n, r in rows_plain.items() if n != "visit_to_bed"}
         del b, st2
         gc.collect()
+
+
+# frugal: verifies REQ-084  closed stays live in the store (owner 2026-11-29): an A13 within the window reopens the stay through the
+# store, in either role (its later closing row carries A01's start); with no store, or past the window (Session(...,
+# adt_closed_window_ns=)), it starts a new stay; the window must be a non-negative int
+@pytest.mark.parametrize("Store,name", ENGINES)
+def test_a13_reopens_through_the_store_and_the_window_option(prof, tmp_path, Store, name):
+    bed = "EUH-4TN-T410"
+    msgs = [_adt("A01", "P1", bed, "V1", 0), _adt("A03", "P1", "", "V1", 60), _adt("A13", "P1", bed, "V1", 120),
+            _adt("A03", "P1", "", "V1", 180)]
+    st = Store(tmp_path / f"a13.{name}")
+
+    def last_start(feed=None, writer=False, **kw):
+        s = hc.Session(prof, **kw)
+        if feed is not None:
+            s.attach_adt_store(st, feed, writer=writer)
+        for m in msgs:
+            assert s.add(m).error is None
+        v = s.take().visit_to_bed.to_row_dicts()
+        assert len(v) == 4
+        if feed is not None:
+            s.attach_adt_store(None)
+        return v[3]["start_time_ns"]
+
+    assert last_start("a") == _ns(0)                # a reader: reopened, A01's start
+    assert last_start("w", writer=True) == _ns(0)   # a writer too
+    assert last_start() == _ns(120)                 # no store: the A13's start (before ISS-496)
+    hour = 3600 * 10**9
+    assert last_start("b", adt_closed_window_ns=hour) == _ns(0)          # the A13 1 h after the A03: at the bound
+    assert last_start("c", adt_closed_window_ns=hour // 2) == _ns(120)   # 30 min: past it
+    for bad in (-1, 1.5, True, "1", 2**63):
+        with pytest.raises(ValueError, match="adt_closed_window_ns"):
+            hc.Session(prof, adt_closed_window_ns=bad)
 
 
 # frugal: verifies REQ-084  a writer and a reader Session sharing one store: the reader resolves an alias the writer merged
@@ -372,7 +407,10 @@ def test_add_list_store_error_outcomes_resume(prof, tmp_path):
         i += n + (1 if i + n < len(MSGS) else 0)  # committed: go on after the failed message
     assert len(failed) >= 5
     assert all(got[j] == full.outcome(j) for j in got) and len(got) == len(MSGS) - len(failed)
-    assert _rows(w.take()) == rows_plain
+    # the writer has a store, so its A13s reopen through it (owner 2026-11-29): its visit_to_bed rows may differ from the run with
+    # none; every other output is the same
+    rows_w = _rows(w.take())
+    assert {n: x for n, x in rows_w.items() if n != "visit_to_bed"} == {n: x for n, x in rows_plain.items() if n != "visit_to_bed"}
 
     r = hc.Session(prof)
     head = r.add_list(MSGS[:5], offs[:5])  # P0 known before the store comes
