@@ -12,8 +12,10 @@ instruction screen first and on cycles only on a quiet machine.
   only with a store attached (an evicted group comes back through the reader reload); the owner's ISS-558 counts set the default
   later without a code change.
 - Also before timing: ISS-488 (re-check of the 13 suspect items: done, 6 pass, 6 item texts reworded, no code change).
-- Quiet-machine timing batch: gate.py reg vs f09ea83; ISS-436 A/B; ISS-415 cycles; ISS-416 store-loop row; the two pstat cycle
-  flags from ISS-496 (mixed new g100, hl7-2-large store; instructions flat); REQ-034 re-measured. Closes REQ-083.
+- Quiet-machine timing, two parts (owner 2026-11-29):
+  1. Gates (about 2 h, after ISS-552): gate.py reg vs f09ea83; ISS-436 A/B; ISS-415 cycles; ISS-416 store-loop row; the two
+     pstat cycle flags from ISS-496 (mixed new g100, hl7-2-large store; instructions flat).
+  2. Benchmarks (2-3 h, overnight): tree/4 and hl7core-py rows, REQ-034 re-measured, ISS-220 kernel record. Closes REQ-083.
 - Then: finalise `docs/history/2026-11-21-phase-e-review-fixes.md` (TBD rows), close ISS-391 and ISS-447, tag the phase.
 
 ## 1. Python and packaging
