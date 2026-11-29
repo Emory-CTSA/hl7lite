@@ -51,6 +51,7 @@
   "tools/build.sh": "bench-harness",
   "tools/agent_worktree.sh": "agent-worktree",
   "eval/perf/gate.py": "bench-harness",
+  "eval/perf/adt_screen.py": "bench-harness",
   "eval/perf/symhash.sh": "bench-harness",
   "eval/benches/extract_audit.py": "bench-harness",
   "eval/benches/extract_records.py": "bench-harness",

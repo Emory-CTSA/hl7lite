@@ -27,14 +27,17 @@ def matrix(tmp_path):
     bin_.mkdir()
     # cmake fails for the presets in FAIL_BUILD; ctest reports failures for the build dirs in FAIL_TESTS
     _exe(bin_ / "cmake", 'case " $FAIL_BUILD " in *" $2 "*) exit 1;; esac\nexit 0\n')
-    _exe(bin_ / "ctest", f'case " $FAIL_TESTS " in *" ${{2##*/}} "*) echo "{FAIL}"; exit 8;; esac\necho "{PASS}"\n')
+    _exe(bin_ / "ctest", 'echo "$@" >> "$CTEST_ARGS"\n'
+         f'case " $FAIL_TESTS " in *" ${{2##*/}} "*) echo "{FAIL}"; exit 8;; esac\necho "{PASS}"\n')
     _exe(bin_ / "setarch", 'shift 2\nexec "$@"\n')
 
-    def run(*args, fail_build="", fail_tests=""):
-        env = dict(os.environ, PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", HL7_TEST_JOBS="1",
-                   FAIL_BUILD=fail_build, FAIL_TESTS=fail_tests)
+    def run(*args, fail_build="", fail_tests="", **extra):
+        env = {k: v for k, v in os.environ.items() if k != "HL7_MATRIX_SLOW"}
+        env.update(PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", HL7_TEST_JOBS="1", FAIL_BUILD=fail_build,
+                   FAIL_TESTS=fail_tests, CTEST_ARGS=str(tmp_path / "ctest_args"), **extra)
         return subprocess.run(["sh", str(tmp_path / "eval/perf/test_matrix.sh"), *args], env=env,
                               capture_output=True, text=True, timeout=60)
+    run.ctest_args = lambda: (tmp_path / "ctest_args").read_text()
     return run
 
 
@@ -56,6 +59,14 @@ def test_one_failing_preset_of_several_exits_nonzero(matrix):
     r = matrix("scalar", "test-avx2", "tsan", fail_tests="avx2")
     assert r.returncode != 0
     assert r.stdout.splitlines() == ["scalar: PASS 670", f"test-avx2: FAIL {FAIL}", "tsan: PASS 670"]
+
+
+# owner 2026-11-29 (docs/AGENT_PROMPT.md): slow corpus tests run by default; HL7_MATRIX_SLOW=0 leaves them out under sanitizers
+def test_slow_tests_run_by_default_and_skip_with_the_switch(matrix):
+    assert matrix("stage").returncode == 0
+    assert matrix.ctest_args().split("-LE ")[1].split()[0] == "packaging"
+    assert matrix("stage", HL7_MATRIX_SLOW="0").returncode == 0
+    assert matrix.ctest_args().splitlines()[-1].split("-LE ")[1].split()[0] == "packaging|slow"
 
 
 # frugal: verifies ISS-330
