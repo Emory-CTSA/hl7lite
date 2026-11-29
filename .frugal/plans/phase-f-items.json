@@ -1,0 +1,18 @@
+[
+  {"ref": "$count", "type": "issue", "title": "Real-feed counts for the ADT store defaults: A03-to-A13 delay histogram, merges per day, prior-ID lag after a merge",
+   "tags": ["task"],
+   "body": "Phase F (plan .frugal/plans/phase-f.md section 1). A script the owner runs on the real corpus from the CLI; it prints counts only (no IDs, no message text): A03 -> A13 delay per visit as a histogram (< 1 h, 1-24 h, 1-3 d, > 3 d) plus A13 with no earlier A03; merges (A34/A35/A36/A40/A41/A42/A44/A47/A50) per day; time from a merge to the last message naming the prior ID.\n\nAcceptance: runs on the synthetic corpora in a test; the owner's scrubbed output sets the adt_closed_window_ns default and unblocks ISS-552.",
+   "links": {"part_of": ["REQ-084"]}},
+  {"ref": "$tag", "type": "issue", "title": "Release wheels as manylinux_2_28 x86_64, built in the pypa manylinux_2_28 image with cibuildwheel",
+   "tags": ["task"],
+   "body": "Decision 2026-11-29 (owner asked the lead to decide): host-built wheels carry the build host's glibc tag (manylinux_2_39 on the Xeon LXC host) and stay development-only; release wheels are built in the manylinux_2_28 container so they install on glibc 2.28+ systems. Needs podman (or docker) on the build host. ISA floor stays x86-64-v3 until REQ-047.\n\nAcceptance: a script builds the plain and the store wheel in the container; auditwheel show reports manylinux_2_28; the clean-venv packaging check passes on both.",
+   "links": {"part_of": ["REQ-068"]}},
+  {"ref": "$abi", "type": "issue", "title": "One abi3 wheel per platform; free-threaded wheels only through ISS-547",
+   "tags": ["task"],
+   "body": "Decision 2026-11-29: the cp312-abi3 wheel covers every GIL CPython 3.12+, so no per-version wheels are built. Free-threaded builds (cp314t, later abi3t on 3.15) come with ISS-547. Documented in docs/HL7CORE_PY.md packaging and in the wheel build script.\n\nAcceptance: the build script produces exactly one abi3 wheel per distribution; the docs state the supported interpreters.",
+   "links": {"part_of": ["REQ-068"], "depends_on": ["$tag"]}},
+  {"ref": "$dist", "type": "issue", "title": "hl7core-store as its own distribution so pip install hl7core[store] works",
+   "tags": ["task"],
+   "body": "Decision 2026-11-29: the ADT store adapters (today the _store extension compiled into a separately built hl7core wheel, 22.9 MB with libduckdb) move to a distribution hl7core-store (module hl7core_store, libduckdb and libsqlite bundled by auditwheel), pinned to the same hl7core version; the hl7core extra store requires it. It reaches _core only through the C ABI 10 hl7c_adt_store table and checks the ABI version at import. hl7core.store stays the import path (re-exports hl7core_store, else a clear ImportError).\n\nAcceptance: pip install hl7core[store] in a clean venv installs both; the DuckDB and SQLite round trips pass; the plain hl7core wheel has no store code; sdist of each builds.",
+   "links": {"part_of": ["REQ-084"], "depends_on": ["$tag"]}}
+]
