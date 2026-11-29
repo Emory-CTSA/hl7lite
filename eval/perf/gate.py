@@ -32,7 +32,9 @@ pairs discarded for in-run load). Synthetic data only.
 ISS-435: operation rows (parse, get, validate: runner tasks; store: the C ABI store loop, runner --c-store) on pstat.OP_CORPORA
 (hl7-2-large, mixed); --rows auto maps files to them (rowmap.CLASS_ROWS). A runner without --c-store skips the store row.
 ISS-548: every completed run (PASS without timing too) appends one line to eval/benches/results/gates.jsonl (gate_base.record_gate).
-frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367, ISS-435, ISS-548
+ISS-566: CORPORA also holds stays-mixed and stays-vitals (eval/benches/data/synth_stays, realistic stays; synth_churn is the
+worst case), sized and time-shifted like the others; a target name ("new g1") covers them, a key ("stays-vitals/new g1") one row.
+frugal: DES-053, ISS-324, ISS-325, ISS-349, ISS-376, ISS-377, ISS-367, ISS-435, ISS-548, ISS-566
 """
 import argparse
 import json
@@ -55,7 +57,9 @@ import gate_base  # noqa: E402  ISS-376
 import rowmap  # noqa: E402  ISS-349
 import pstat  # noqa: E402  rows, pin_core, stat (perf), Quiet
 
-CORPORA = ("mixed", "vitals", "waveform")  # pstat.SYNTH/<name>.hl7: eval/benches/data/synth_churn (frugal: ISS-377, ISS-518)
+# pstat.synth_path: pstat.SYNTH/<name>.hl7, eval/benches/data/synth_churn (frugal: ISS-377, ISS-518); frugal: ISS-566  the realistic-stays
+# rows beside them: stays-<name> -> pstat.STAYS/<name>.hl7 (eval/benches/data/synth_stays), sized and shifted like the others
+CORPORA = ("mixed", "vitals", "waveform", "stays-mixed", "stays-vitals")
 KEEP_TARGET = 0.99  # G-keep: target row cycles -1% (step5-refactor.md)
 NO_ROW = 1.005  # G-keep / G-reg: no row +0.5%
 REG_INSTR = 1.002  # screen for a correctness item: instructions rise at most 0.2%
@@ -71,7 +75,7 @@ class Row:
     def __init__(self, corpus, name, args, side_args=([], [])):
         self.corpus, self.name, self.args, self.side_args = corpus, name, args, side_args
         self.key = f"{corpus}/{name}"
-        self.path = pstat.SYNTH / f"{corpus}.hl7"   # frugal: HL7CORE_SYNTH_DIR selects the set (pstat.SYNTH)
+        self.path = pstat.synth_path(corpus)   # frugal: HL7CORE_SYNTH_DIR selects the set (pstat.SYNTH); ISS-566: stays-<name> -> pstat.STAYS
         self.limit, self.target = NO_ROW, False
         self.instr, self.cycles, self.ratios = ([], []), ([], []), []
         self.decision, self.reason, self.quiet = None, "", None

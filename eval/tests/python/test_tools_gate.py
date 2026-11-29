@@ -225,6 +225,11 @@ def test_pstat_screen_appends_one_ledger_line(tmp_path, monkeypatch, _ledger):
     msg = "MSH|^~\\&|A|B|C|D|20250101120000+0000||ORU^R01|1|P|2.5\rPID|1||X\r"  # synthetic
     for c in ("vitals", "mixed", "waveform"):
         (synth / f"{c}.hl7").write_text(msg)
+    stays = tmp_path / "stays"   # frugal: verifies ISS-566  the synth_stays rows follow the churn ones
+    stays.mkdir()
+    for c in ("vitals", "mixed"):
+        (stays / f"{c}.hl7").write_text(msg)
+    monkeypatch.setattr(pstat, "STAYS", stays)
 
     class Q:
         limit, others = 2.0, {0}
@@ -251,8 +256,9 @@ def test_pstat_screen_appends_one_ledger_line(tmp_path, monkeypatch, _ledger):
     pstat.main(["a", "b", "1", "nog1"])
     (line,) = _lines(_ledger)
     assert (line["schema"], line["tool"], line["mode"], line["verdict"], line["source"]) == ("gate/1", "pstat.py", "screen", None, "run")
-    assert line["corpora"] == ["mixed", "vitals20", "waveform"] and line["note"] == "best of 1"
-    assert [r["row"] for r in line["rows"]] == [f"{c}/{n}" for c in ("vitals20", "mixed", "waveform") for n in ("new g100", "bed g100")]
+    assert line["corpora"] == ["mixed", "stays-mixed", "stays-vitals20", "vitals20", "waveform"] and line["note"] == "best of 1"
+    assert [r["row"] for r in line["rows"]] == [f"{c}/{n}" for c in ("vitals20", "mixed", "waveform", "stays-vitals20", "stays-mixed")
+                                                for n in ("new g100", "bed g100")]
     r = line["rows"][0]
     assert (r["a_instr"], r["b_instr"], r["instr_ratio"], r["cycles_ratio"], r["busy"]) == (100, 101, 1.01, 0.98, "1% run 0%")
 
@@ -485,6 +491,47 @@ def test_hl7_2_large_corpus_is_generated_synthetic_data(tmp_path):  # frugal: ve
 def test_row_corpus_follows_synth_dir(tmp_path, monkeypatch):  # frugal: verifies DES-053  HL7CORE_SYNTH_DIR (pstat.SYNTH)
     monkeypatch.setattr(pstat, "SYNTH", tmp_path)
     assert gate.Row("mixed", "r", []).path == tmp_path / "mixed.hl7"
+
+
+def test_stays_rows_beside_the_churn_rows_keep_the_churn_names(tmp_path, monkeypatch):  # frugal: verifies ISS-566
+    rows = gate.make_rows("reg")
+    keys = {r.key for r in rows}
+    for c in ("mixed", "vitals", "waveform"):   # the churn rows keep their names (ledger history, cached layout bands)
+        assert {f"{c}/new g100", f"{c}/new g1", f"{c}/bed g100"} <= keys
+    for c in ("stays-mixed", "stays-vitals"):
+        assert {f"{c}/new g100", f"{c}/new g1", f"{c}/bed g100"} <= keys
+        assert not {f"{c}/{n}" for n, _ in pstat.OPS} & keys   # operation rows stay on pstat.OP_CORPORA
+    monkeypatch.setattr(pstat, "STAYS", tmp_path / "stays")
+    assert gate.Row("stays-vitals", "new g1", []).path == tmp_path / "stays" / "vitals.hl7"
+    assert gate.Row("vitals", "new g1", []).path == pstat.SYNTH / "vitals.hl7"
+    assert gate_base.band_corpus("stays-vitals20") == "stays-vitals"   # the pstat screen row finds the gate row's layout band
+    # targets: a name covers the stays rows too, a key one row
+    assert {r.key for r in gate.make_rows("keep", ["new g1"]) if r.target} >= {"stays-mixed/new g1", "stays-vitals/new g1"}
+    assert {r.key for r in gate.make_rows("keep", ["stays-vitals/new g100"]) if r.target} == {"stays-vitals/new g100"}
+
+
+def test_auto_rows_session_and_adt_files_reach_the_stays_rows():  # frugal: verifies ISS-566
+    rows = gate.make_rows("keep")
+    for f in ("core/parse/session.cpp", "core/parse/adt_state.cpp", "core/parse/extract.cpp"):
+        keys = {r.key for r in gate.auto_rows(rows, "keep", gate.rowmap.classify([f])[0])}
+        assert {"stays-vitals/new g1", "stays-vitals/new g100", "stays-mixed/new g1", "stays-mixed/new g100"} <= keys, f
+        assert {"vitals/new g1", "mixed/new g100"} <= keys, f
+    keys = {r.key for r in gate.auto_rows(rows, "keep", gate.rowmap.classify(["core/parse/session.cpp"])[0])}
+    assert "stays-vitals/bed g100" not in keys and "vitals/bed g100" not in keys   # session only: the new rows, as for churn
+
+
+def test_stays_gate_corpus_is_shifted_like_the_churn_ones(tmp_path, monkeypatch):  # frugal: verifies ISS-566
+    stays = tmp_path / "stays"
+    stays.mkdir()
+    (stays / "vitals.hl7").write_text("MSH|^~\\&|A|B|C|D|20250101120000+0000||ORU^R01|1|P|2.5\rPID|1||X\r\n\n"
+                                      "MSH|^~\\&|A|B|C|D|20250101120009+0000||ORU^R01|2|P|2.5\rPID|1||X\r")   # synthetic
+    monkeypatch.setattr(pstat, "STAYS", stays)
+    row = gate.make_rows("reg", ["stays-vitals/new g1"])
+    (r,) = [x for x in row if x.key == "stays-vitals/new g1"]
+    gate.size_rows([r], lambda row, p: 4 / gate.PASS_S, tmp_path, log=lambda *a, **k: None)   # 4 msgs per pass: two copies
+    recs = gate._records(str(r.path))
+    assert len(recs) == 4 and [x.split("|")[6] for x in recs] == [
+        "20250101120000+0000", "20250101120009+0000", "20250101120010+0000", "20250101120019+0000"]
 
 
 def test_auto_rows_validate_files_reach_only_validate_rows():  # frugal: verifies ISS-435

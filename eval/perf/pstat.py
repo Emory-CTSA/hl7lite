@@ -9,6 +9,8 @@ Before each repeat, waits (bounded, printed) until the other allowed CPUs are qu
 short /proc/stat window (ISS-323) at most BUSY_FRACTION x the allowed CPUs; each row prints its worst busy share. Corpora: vitals20 (20 copies of
 vitals.hl7 as one continuous feed, copy k shifted by k x the file's time span, ISS-519; built in a temp dir), mixed, waveform, all from
 eval/benches/data/synth_churn/ (ISS-518: a new patient per message, times increasing, so the stale rule ignores nothing). Synthetic data only.
+ISS-566: the extraction rows also run on stays-vitals20 (the vitals20 feed of synth_stays/vitals.hl7) and stays-mixed
+(eval/benches/data/synth_stays/: each bed keeps its patient, the realistic case; synth_churn stays the worst case). HL7CORE_STAYS_DIR selects the set.
 ISS-367: Quiet also measures the other CPUs' busy load during each timed pair (/proc/stat before and after); eval/perf/gate.py
 discards a pair above run_limit (one CPU) and retries it after a strict quiet wait.
 ISS-378: pin_core prefers a core whose SMT siblings (sysfs thread_siblings_list) are all allowed; the pre-pair wait and the
@@ -22,7 +24,7 @@ ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task 
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
 ISS-549: a completed screen appends one line (tool pstat.py, mode screen, no verdict) to eval/benches/results/gates.jsonl
 (gate_base.record_gate).
-frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545, ISS-546, ISS-549
+frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545, ISS-546, ISS-549, ISS-566
 """
 import datetime
 import json
@@ -41,6 +43,10 @@ sys.path.append(str(Path(__file__).resolve().parent))  # frugal: ISS-545  gate_b
 import gate_base  # noqa: E402
 # HL7CORE_SYNTH_DIR: another synthetic corpus set (e.g. a worktree's regenerated eval/benches/gen_synth_corpus.py output)
 SYNTH = Path(os.environ.get("HL7CORE_SYNTH_DIR") or ROOT / "eval/benches/data/synth_churn")  # frugal: ISS-518  was data/synth (frozen: its random times are stale under ISS-511)
+# frugal: ISS-566  realistic stays (each bed keeps its patient; the ISS-505 no-change shortcut hits ~99.9%): the "stays-<name>" corpora
+STAYS = Path(os.environ.get("HL7CORE_STAYS_DIR") or ROOT / "eval/benches/data/synth_stays")
+STAYS_PREFIX = "stays-"
+EXTRACTION = ("vitals20", "mixed", "waveform", "stays-vitals20", "stays-mixed")  # frugal: ISS-566  the extraction rows' screen corpora
 if str(ROOT / "eval/benches") not in sys.path:  # appended: must not shadow other modules
     sys.path.append(str(ROOT / "eval/benches"))
 import gen_repro_corpus  # noqa: E402  frugal: ISS-435  the hl7-2-large message
@@ -329,11 +335,33 @@ def continuous_feed(data, copies):
     return b"\n\n".join(shift_times(data, k * span) for k in range(copies))
 
 
+def synth_path(corpus):
+    """frugal: ISS-566  The synthetic file of a corpus name: STAYS/<name>.hl7 for "stays-<name>" (eval/benches/data/synth_stays),
+    else SYNTH/<corpus>.hl7 (eval/benches/data/synth_churn)."""
+    if corpus.startswith(STAYS_PREFIX):
+        return STAYS / f"{corpus[len(STAYS_PREFIX):]}.hl7"
+    return SYNTH / f"{corpus}.hl7"
+
+
+def screen_corpora(tmp):
+    """frugal: ISS-519, ISS-566  {screen corpus: file} of the extraction rows (EXTRACTION): "<x>20" is 20 copies of <x> as one
+    continuous feed (continuous_feed, written to tmp), the others the file itself (synth_path)."""
+    out = {}
+    for c in EXTRACTION:
+        base = gate_base.band_corpus(c)
+        if base == c:
+            out[c] = synth_path(c)
+        else:
+            out[c] = Path(tmp) / f"{c}.hl7"
+            out[c].write_bytes(continuous_feed(synth_path(base).read_bytes(), int(c[len(base):])))
+    return out
+
+
 def corpus_file(name, tmp, nbytes=0):
-    """frugal: ISS-435  The corpus file of a row corpus: SYNTH/<name>.hl7 (eval/benches/data/synth_churn), or (hl7-2-large) the generator's message
+    """frugal: ISS-435  The corpus file of a row corpus: SYNTH/<name>.hl7 (eval/benches/data/synth_churn; ISS-566: synth_path), or (hl7-2-large) the generator's message
     repeated to at least nbytes (one message when 0) in tmp. Synthetic data only."""
     if name not in REPRO:
-        return SYNTH / f"{name}.hl7"
+        return synth_path(name)
     msg = REPRO[name]()
     p = Path(tmp) / f"{name}.hl7"
     p.write_bytes(("\n\n".join([msg] * max(1, -(-nbytes // len(msg)))) + "\n\n").encode("latin-1"))
@@ -456,14 +484,12 @@ def main(argv=None):
     ledger = []   # frugal: ISS-549  one row per printed table row, appended to the gate ledger after the run
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        vitals20 = tmp / "vitals20.hl7"
-        vitals20.write_bytes(continuous_feed((SYNTH / "vitals.hl7").read_bytes(), 20))   # frugal: ISS-519
-        corp = {"vitals20": vitals20, "mixed": SYNTH / "mixed.hl7", "waveform": SYNTH / "waveform.hl7"}
+        corp = screen_corpora(tmp)   # frugal: ISS-519, ISS-566  vitals20 / stays-vitals20 continuous feeds, then the files
         # frugal: ISS-435  hl7-2-large repeated to the size of mixed (the same bytes per row, from the same synthetic source)
         corp["hl7-2-large"] = corpus_file("hl7-2-large", tmp, corp["mixed"].stat().st_size)
         for c, path in corp.items():
             for name, args in cfg:
-                if c not in row_corpora(name, ("vitals20", "mixed", "waveform")):
+                if c not in row_corpora(name, EXTRACTION):
                     continue
                 if reuses(args):   # frugal: ISS-435  passes derived on side A, both sides run the same count
                     args = with_passes(args, op_passes(core, a, side_args(name, args, eng[0]), path, tmp))

@@ -288,6 +288,29 @@ def test_continuous_feed_shifts_each_copy_by_the_time_span(tmp_path):
     assert recs[2].count(b"20300101000040-0500") == 4   # MSH-7, OBR-7, OBR-8, OBX-14 all shifted
 
 
+def test_screen_corpora_add_the_stays_feeds_beside_the_churn_ones(tmp_path, monkeypatch):  # frugal: verifies ISS-566
+    msg = b"MSH|^~\\&|A|B|C|D|20250101120000+0000||ORU^R01|1|P|2.5\rPID|1||X\r\n\nMSH|^~\\&|A|B|C|D|20250101120004+0000||ORU^R01|2|P|2.5\r"
+    churn, stays = tmp_path / "churn", tmp_path / "stays"   # synthetic
+    for d, names in ((churn, ("vitals", "mixed", "waveform")), (stays, ("vitals", "mixed"))):
+        d.mkdir()
+        for n in names:
+            (d / f"{n}.hl7").write_bytes(msg.replace(b"|A|B|", f"|{d.name}|{n}|".encode()))
+    monkeypatch.setattr(pstat, "SYNTH", churn)
+    monkeypatch.setattr(pstat, "STAYS", stays)
+    assert pstat.synth_path("stays-mixed") == stays / "mixed.hl7" and pstat.synth_path("mixed") == churn / "mixed.hl7"
+    out = tmp_path / "out"
+    out.mkdir()
+    corp = pstat.screen_corpora(out)
+    assert list(corp) == ["vitals20", "mixed", "waveform", "stays-vitals20", "stays-mixed"]   # churn names unchanged, stays after
+    assert corp["mixed"] == churn / "mixed.hl7" and corp["stays-mixed"] == stays / "mixed.hl7"
+    for c, src in (("vitals20", churn), ("stays-vitals20", stays)):
+        data = corp[c].read_bytes()
+        assert corp[c].parent == out and data == pstat.continuous_feed((src / "vitals.hl7").read_bytes(), 20)
+        assert data.count(b"MSH|") == 40 and data.count(f"|{src.name}|vitals|".encode()) == 40
+    assert all(pstat.row_corpora(n, pstat.EXTRACTION) == pstat.EXTRACTION for n in ("new g1", "new g100", "bed g100"))
+    assert "stays-mixed" not in pstat.row_corpora("parse", pstat.EXTRACTION)
+
+
 # frugal: verifies ISS-519
 def test_vitals20_feed_has_no_stale_message(tmp_path):
     hl7core = pytest.importorskip("hl7core")
