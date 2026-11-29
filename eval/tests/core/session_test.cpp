@@ -4584,6 +4584,62 @@ TEST_CASE("batch pool: a returned table is zeroed", "[bed_rows][iss397]") {
   CHECK(zero);
 }
 
+// ISS-563: give() zeroes and resets in one walk (make() no longer resets a spare): a reused table holds no values (lengths 0,
+// validity and data empty, offsets {0}, children likewise), no earlier byte of a variable-width column or of a child, and a
+// narrower later batch leaves the wider earlier one's bytes zero.
+// frugal: verifies ISS-397, ISS-563
+TEST_CASE("batch pool: a returned table comes back reset and zeroed, children and narrower reuse too", "[bed_rows][iss397]") {
+  auto pool = std::make_shared<BatchPool>(1);
+  auto all_zero = [](const Column& c, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i)
+      if (c.data.data()[i] != 0) return false;
+    return true;
+  };
+  auto fill = [](RecordBatch& b, std::size_t bytes) {
+    Column& c = const_cast<Column&>(b.column(0));
+    c.length = 2;
+    c.validity.assign(1, 0x3);
+    c.data.assign(bytes, 0xAB);
+    c.offsets.assign({0, 3, static_cast<std::int64_t>(bytes)});
+    if (c.children.empty()) c.children.emplace_back();
+    Column& ch = c.children[0];
+    ch.length = 5;
+    ch.data.assign(bytes / 2, 0xCD);
+    ch.offsets.assign({0, static_cast<std::int64_t>(bytes / 2)});
+  };
+  auto check_reset = [](const Column& c) {
+    CHECK(c.length == 0);
+    CHECK(c.validity.empty());
+    CHECK(c.data.empty());
+    REQUIRE(c.offsets.size() == 1);
+    CHECK(c.offsets[0] == 0);
+    REQUIRE(c.children.size() == 1);
+    CHECK(c.children[0].length == 0);
+    CHECK(c.children[0].data.empty());
+    REQUIRE(c.children[0].offsets.size() == 1);
+    CHECK(c.children[0].offsets[0] == 0);
+  };
+  {
+    RecordBatch b = BatchPool::make(pool, 0, 0, nullptr);
+    fill(b, 64);
+  }
+  {
+    RecordBatch b = BatchPool::make(pool, 0, 0, nullptr);   // the spare
+    const Column& c = b.column(0);
+    check_reset(c);
+    REQUIRE(c.data.capacity() >= 64);
+    REQUIRE(c.children[0].data.capacity() >= 32);
+    CHECK(all_zero(c, 64));
+    CHECK(all_zero(c.children[0], 32));
+    fill(b, 8);   // a narrower batch on the same table
+  }
+  const RecordBatch next = BatchPool::make(pool, 0, 0, nullptr);
+  const Column& c = next.column(0);
+  check_reset(c);
+  CHECK(all_zero(c, 64));
+  CHECK(all_zero(c.children[0], 32));
+}
+
 // ISS-397 (a): opt-in max_message_bytes rejects a longer message as a counted too_large error (a message_error row); default no limit.
 // frugal: verifies ISS-397
 TEST_CASE("session: max_message_bytes rejects an over-size message as too_large", "[bed_rows][iss397]") {

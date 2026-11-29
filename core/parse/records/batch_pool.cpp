@@ -20,15 +20,15 @@
 namespace hl7core {
 namespace {
 
-// owner D4: a spare's buffers are poisoned while in the pool (a read through a stale pointer is an ASan error), unpoisoned on reuse
-template <class V>
-void poison_buf([[maybe_unused]] V& v, [[maybe_unused]] bool on) noexcept {
+// owner D4: a spare's buffers are poisoned while in the pool (a read through a stale pointer is an ASan error), unpoisoned on reuse.
+// frugal: ISS-563  Without ASan, poison() is empty: its walk over the columns (and children) is not compiled.
 #ifdef HL7CORE_POOL_ASAN
+template <class V>
+void poison_buf(V& v, bool on) noexcept {
   if (!v.capacity()) return;
   const std::size_t n = v.capacity() * sizeof(typename V::value_type);
   if (on) ASAN_POISON_MEMORY_REGION(v.data(), n);
   else ASAN_UNPOISON_MEMORY_REGION(v.data(), n);
-#endif
 }
 void poison(std::vector<Column>& cols, bool on) noexcept {
   for (Column& c : cols) {
@@ -36,18 +36,23 @@ void poison(std::vector<Column>& cols, bool on) noexcept {
     poison(c.children, on);
   }
 }
+#else
+void poison(std::vector<Column>&, bool) noexcept {}
+#endif
 
-// frugal: ISS-397  PHI hygiene: the used value bytes of a returned table are zeroed (a kept spare and a freed one alike). Bytes past size() were
-// zeroed on an earlier return or never written, except those a discard_open_rows() cut off.
-template <class V>
-void zero_buf(V& v) noexcept {
-  if (!v.empty()) std::memset(v.data(), 0, v.size() * sizeof(typename V::value_type));
-}
-void zero(std::vector<Column>& cols) noexcept {
-  for (Column& c : cols) {
-    zero_buf(c.data);   // the value bytes; validity bits and offsets (lengths) hold no value
-    zero(c.children);
-  }
+// frugal: ISS-397, ISS-563  PHI hygiene and reset in one walk, at return (give): the used value bytes of a returned table are zeroed
+// (a kept spare and a freed one alike), then the column holds no values with its buffers kept (offsets back to {0}). Bytes past
+// size() were zeroed on an earlier return or never written, except those a discard_open_rows() cut off. A kept spare is so
+// already reset when make() hands it out: make() does not walk it again (ISS-563: the separate zero walk at give and reset walk
+// at make cost 6-10% of the instructions per message at group 1, where most of a take's tables are empty).
+void scrub(Column& c) noexcept {
+  if (!c.data.empty()) std::memset(c.data.data(), 0, c.data.size() * sizeof(c.data[0]));   // validity bits and offsets hold no value
+  c.length = 0;
+  c.validity.clear();
+  c.data.clear();
+  if (!c.offsets.empty()) c.offsets.resize(1), c.offsets[0] = 0;
+  if (!c.children.empty())
+    for (Column& ch : c.children) scrub(ch);
 }
 
 std::size_t capacity_bytes(const std::vector<Column>& cols) noexcept {
@@ -55,15 +60,6 @@ std::size_t capacity_bytes(const std::vector<Column>& cols) noexcept {
   for (const Column& c : cols)
     n += c.validity.capacity() + c.data.capacity() + c.offsets.capacity() * sizeof(std::int64_t) + capacity_bytes(c.children);
   return n;
-}
-
-// no values, buffers kept (offsets back to {0})
-void reset(Column& c) noexcept {
-  c.length = 0;
-  c.validity.clear();
-  c.data.clear();
-  if (!c.offsets.empty()) c.offsets.resize(1), c.offsets[0] = 0;
-  for (Column& ch : c.children) reset(ch);
 }
 
 }  // namespace
@@ -103,10 +99,7 @@ RecordBatch BatchPool::make(const std::shared_ptr<BatchPool>& p, std::uint32_t s
     cols.swap(p->spare_[s]);
   }
   const bool hit = !cols.empty();
-  if (hit) {
-    poison(cols, false);
-    for (Column& c : cols) reset(c);
-  }
+  if (hit) poison(cols, false);   // reset at give (scrub)
   RecordBatch b = hit ? RecordBatch(std::move(cols), kind) : RecordBatch(kind);
   if (!hit && like) b.reserve_like(*like);
   b.home_ = p;
@@ -116,7 +109,7 @@ RecordBatch BatchPool::make(const std::shared_ptr<BatchPool>& p, std::uint32_t s
 
 void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols, bool oversized) noexcept {
   std::vector<Column> drop;   // freed after the lock
-  zero(cols);
+  for (Column& c : cols) scrub(c);
   {
     std::lock_guard<std::mutex> g(mu_);
     if (closed_ || oversized) {   // close() emptied spare_: a batch freed after its builder must not index it; oversized (ISS-397): not kept
