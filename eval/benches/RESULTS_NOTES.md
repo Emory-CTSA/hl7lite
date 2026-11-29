@@ -227,6 +227,28 @@ Equivalence: `.equiv.json` 0 mismatches except tree (4, the known hl7lite hl7-2-
 - extract, hl7core (source `operations_class_t3_extract_l1.json`, L1): adt 1,366,419 (t2 1,350,140); mixed 207,735 (t2 208,035).
 - req034 Python rows: separate report, `req034_py_2026-11-22.json`.
 
+### Operation results t4 (2026-11-29; full report `eval/benches/results/operations_class_t4.md`)
+Phase E timing round 2: the t3 row set rerun at HEAD dcab1a8, `HL7CORE_CALIBRATE=OFF`, on a **new machine** (Xeon E3-1230 v5, lxc, gcc 15.2;
+t1-t3: i7-11850H). Numbers are not comparable with t1-t3; ratios within t4 are. The host's 1-min load was 1.6-2.4 during the runs
+(busy limit 1.75; load from outside the container), so differences under about 10% are noise. Marks as t3. Equivalence: 0 mismatches
+except tree (4, the known hl7lite hl7-2-large PV1 rejection, as t2/t3).
+- tree/4, all contestants, six classes (126 measured rows): per-class tables in `operations_class_t4.md` (source `operations_class_t4_tree.json`).
+- validate (source `operations_class_t4_validate.json`, `validate/2`; non-comparable):
+
+| class | hl7core | hl7core-py |
+|---|--:|--:|
+| adt | 564,092 | 404,412 w |
+| vitals | 37,224 | 34,792 w |
+| waveform | 452,136 | 279,725 w |
+| mixed | 148,730 | 132,349 w |
+| hl7-2-small | 1,494,447 | 743,740 w |
+| hl7-2-large | 12,996 | 12,880 w |
+
+- get, hl7core-py (source `operations_class_t4_get_py.json`, `get/3`): adt 550,368; vitals 458,521; waveform 358,235; mixed 513,869; hl7-2-small 569,962; hl7-2-large 427,064 (all w).
+- get, hl7core hl7-2-large (source `operations_class_t4_get_large.json`, ISS-436): 3,533,906.
+- extract (REQ-034 / REQ-083): `req034_2026-11-29.json` and the REQ-083 recheck `req034_py_2026-11-29_recheck.json`; cpp-split-baseline rows
+  are `missing_runner` (manifest `cmd` lacks a space: `split_baseline--task`).
+
 Checksum relations to the oracle (fixtures and corpus heads); every pair not listed is exact:
 - `len_le` (decoded text, length shorter where escapes are present): rust-hl7-2 get (its `get` decodes).
 - `len_ge` (the library holds decoded text and our checksum re-escapes it with the library's escape: hex and formatting escapes such as

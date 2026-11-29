@@ -1,0 +1,16 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "hl7core",
+   "class": "hl7-2-large",
+   "task": "get",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 22274,
+    "obx": 7400,
+    "values": 7400
+   }
+  }
+ ]
+}

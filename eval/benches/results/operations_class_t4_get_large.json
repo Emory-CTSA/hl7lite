@@ -1,0 +1,41 @@
+[
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "get",
+  "class": "hl7-2-large",
+  "messages": 37,
+  "bytes": 1076848,
+  "passes": 9156,
+  "seconds": 1e-05,
+  "msgs_per_s": 3533906.4,
+  "mb_per_s": 102850.81,
+  "p50_us": 0.279,
+  "p99_us": 0.318,
+  "peak_rss_kb": 10568,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "prefix_checks": {
+   "segments": 22274,
+   "obx": 7400,
+   "values": 7400
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 1,
+  "layer": "lib",
+  "semantics": "get/3",
+  "reuse_parsed": true,
+  "stream_files": 1,
+  "stream_bytes": 1076922
+ }
+]
