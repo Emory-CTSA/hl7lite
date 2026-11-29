@@ -40,6 +40,9 @@ using AdtId = std::uint32_t;
 constexpr AdtId kSeqMask = 0x3fffffffu;
 inline AdtId id_xor(AdtId a, AdtId b) { return a ^ b; }
 inline bool has_id(AdtId a) { return a != 0; }
+// frugal: REQ-084  a slot-indexed vector's new length for slot need - 1: doubled when it grows (one resize per doubling, not per new
+// slot: the closed stays pin their slots, so the slot count grows with them)
+inline std::size_t grown(std::size_t have, std::size_t need) { return need <= have ? have : std::max(need, 2 * have); }
 
 // frugal: ISS-505  test hook: a state built while this is false never takes the no-change shortcut (the rows must be the same)
 inline bool adt_shortcut_default = true;
@@ -132,11 +135,6 @@ class UndoTab {
   void each(F&& f) const {
     for (const auto& [k, v] : m_) f(k, v);
   }
-  // frugal: REQ-084  drops the entries `p` names, outside a message (no record live: commit() came first); not logged
-  template <class P>
-  void erase_if(P&& p) {
-    for (auto it = m_.begin(); it != m_.end();) it = p(it->first, it->second) ? m_.erase(it) : std::next(it);
-  }
   std::size_t size() const { return m_.size(); }
   std::size_t records() const { return n_; }   // test access: the message's records
 
@@ -155,7 +153,7 @@ class UndoTab {
   void log(K k, const V* cur) {
     const std::uint32_t s = static_cast<std::uint32_t>(k) & kSeqMask;
     if (s < stamp_.size() && stamp_[s] == *ep_) return;
-    if (s >= stamp_.size()) stamp_.resize(s + 1, 0u);
+    if (s >= stamp_.size()) stamp_.resize(grown(stamp_.size(), s + 1), 0u);
     if (n_ == rec_.size()) rec_.emplace_back();
     Rec& r = rec_[n_];
     r.k = k, r.had = cur != nullptr;
@@ -188,8 +186,8 @@ class UndoVec {
   void put(std::uint32_t k, const V& v) {
     const std::uint32_t i = k & kSeqMask;
     if (i >= has_.size()) {   // has_ is the bound: a failed resize of any leaves it as it was
-      if (v_.size() < i + 1) v_.resize(i + 1);
-      if (stamp_.size() < i + 1) stamp_.resize(i + 1, 0u);
+      if (v_.size() < i + 1) v_.resize(grown(v_.size(), i + 1));
+      if (stamp_.size() < i + 1) stamp_.resize(grown(stamp_.size(), i + 1), 0u);
       has_.resize(i + 1, 0);
     }
     log(i);
@@ -204,8 +202,8 @@ class UndoVec {
   }
   std::uint32_t push(const V& v) {   // a memo slot (a new id): not logged
     const std::size_t i = has_.size();
-    if (v_.size() < i + 1) v_.resize(i + 1);
-    if (stamp_.size() < i + 1) stamp_.resize(i + 1, 0u);
+    if (v_.size() < i + 1) v_.resize(grown(v_.size(), i + 1));
+    if (stamp_.size() < i + 1) stamp_.resize(grown(stamp_.size(), i + 1), 0u);
     v_[i] = v;
     has_.push_back(1);
     ++live_;
@@ -243,6 +241,12 @@ class UndoVec {
   }
   std::size_t size() const { return live_; }
   std::size_t slots() const { return has_.size(); }   // live and free
+  // frugal: REQ-084  drops the entries `p` names, outside a message (no record live: commit() came first); not logged
+  template <class P>
+  void erase_if(P&& p) {
+    for (std::uint32_t i = 0; i < has_.size(); ++i)
+      if (has_[i] && p(tag_ | i, v_[i])) has_[i] = 0, --live_;
+  }
 
  private:
   struct Rec {
@@ -287,6 +291,7 @@ class AdtState {
     std::string text;
     Link link;
     std::uint32_t ep = 0;   // frugal: ISS-522  the epoch of its link record (set_link)
+    mutable std::uint32_t pin = 0;   // frugal: REQ-084  a raw location name: the last sweep that found a placement or closed stay on it
   };
   struct Bed3 {
     std::string key, hospital, unit, id;   // key: the compared text (its hash finds the bed; compared on every lookup)
@@ -459,12 +464,14 @@ class AdtState {
   std::array<std::vector<std::uint32_t>, 4> free_;  // freed slots per kind, reused by the next new id
   UndoVec<AdtId> occ_{&lep_.cur};    // bed id -> visit id
   // frugal: REQ-084  visit id -> its stay as it closed (the latest), with the closing message's time; a stay closed within
-  // kClosedWindowNs of the newest message time can be reopened by an A13. The sweep drops the others and pins what these hold.
+  // kClosedWindowNs of the newest message time can be reopened by an A13. The sweep drops the others and pins what these hold (the
+  // name table then holds them too, so the sweep comes as much later: its cost per new name is as before). By visit slot, as keys_
+  // (no hash, no node per stay).
   struct Closed {
     Entry e;
     std::int64_t end = 0;
   };
-  UndoTab<Closed, AdtId, std::hash<AdtId>> closed_{&lep_.cur};
+  UndoVec<Closed> closed_{&lep_.cur, 2u << 30};
   std::optional<std::int64_t> etime_;   // frugal: REQ-084  msg_time()
   std::vector<AdtId> ph_;            // patient slot -> its placeholder visit id (memo)
   std::uint32_t nbeds_ = 0;
@@ -522,7 +529,7 @@ class AdtState {
   std::size_t bsweep_at_ = sweep_start();   // frugal: ISS-524  the bed table + bed cache size that starts the next sweep
   std::array<std::vector<std::uint8_t>, 4> pin_;
   std::vector<std::uint8_t> bpin_;   // frugal: ISS-524  by bed id: a placement or the bed index holds it
-  std::vector<const Name*> rawpin_;
+  std::uint32_t rawpin_ = 0;   // frugal: REQ-084  the sweep's stamp: a raw name whose pin equals it is held (Name::pin)
   std::size_t sweep_start() const {
     return sweep_ == SweepMode::off ? SIZE_MAX : sweep_ == SweepMode::always ? 0 : 1;
   }
@@ -575,8 +582,10 @@ class AdtState {
   [[gnu::noinline]] void stay_closed(AdtId vk, const Entry& e);
   [[gnu::cold, gnu::noinline]] void reopen(AdtId vk, Entry& ne);
   std::optional<std::int64_t> newest() const;   // the newest message time the stale rule has seen (adt and pid sources: MSH-7)
-  bool in_window(const Closed& c) const;
-  bool closed_live(AdtId vk, const Closed& c) const;   // in the window, and its patient and visit still name it
+  std::int64_t window_lo() const;               // the oldest end time in the window (INT64_MIN: no message time yet)
+  // in the window (lo: window_lo()), and its patient and visit still name it
+  bool closed_live(AdtId vk, const Closed& c, std::int64_t lo) const;
+  bool closed_live(AdtId vk, const Closed& c) const { return closed_live(vk, c, window_lo()); }
   void prune_closed();
   // frugal: REQ-084  import_snapshot's steps (AdtStateTest calls import_into on a state it planted names in)
   void import_into(const AdtSnapshot& s);

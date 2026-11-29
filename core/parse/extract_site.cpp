@@ -1779,8 +1779,9 @@ void ParsePlanExtractor::reset_adt_state() {
   site_->gauges();
 }
 // frugal: REQ-084
-// frugal: DES-059  the ADT state and the resume position as plain data, and back (AdtState::export_snapshot / import_snapshot)
-void ParsePlanExtractor::adt_export(AdtSnapshot& out) const {
+// frugal: DES-059  the ADT state and the resume position as plain data, and back (AdtState::export_snapshot / import_snapshot).
+// These and the store hooks below are cold: they leave the unit's inlining budget to the per-message paths.
+[[gnu::cold]] void ParsePlanExtractor::adt_export(AdtSnapshot& out) const {
   if (!site_) {   // no site: no state
     out = AdtSnapshot{};
     return;
@@ -1788,7 +1789,7 @@ void ParsePlanExtractor::adt_export(AdtSnapshot& out) const {
   site_->state_.export_snapshot(out);
   out.position = site_->pos_;
 }
-void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
+[[gnu::cold]] void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
   if (!site_) throw std::logic_error("site: adt_import needs a site extractor");
   try {
     site_->state_.import_snapshot(in);
@@ -1801,7 +1802,7 @@ void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
 }
 // frugal: REQ-084
 // frugal: DES-059  the store hooks (plan design 2): the state's reader / writer hooks, and checkpoints here (after commit)
-void ParsePlanExtractor::attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every) {
+[[gnu::cold]] void ParsePlanExtractor::attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every) {
   if (!site_) {
     if (store) throw std::logic_error("site: attach_adt_store needs a site extractor");
     return;
@@ -1814,11 +1815,11 @@ void ParsePlanExtractor::attach_adt_store(AdtStore* store, std::string feed, Adt
   s.since_ = 0;
   s.state_.set_store(store, s.writer_);
 }
-void ParsePlanExtractor::adt_checkpoint() {
+[[gnu::cold]] void ParsePlanExtractor::adt_checkpoint() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_checkpoint needs an attached ADT store");
   site_->checkpoint();
 }
-bool ParsePlanExtractor::adt_load() {
+[[gnu::cold]] bool ParsePlanExtractor::adt_load() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_load needs an attached ADT store");
   AdtSnapshot s;
   if (!site_->store_->load(site_->feed_, s)) return false;
