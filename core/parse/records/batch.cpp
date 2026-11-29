@@ -712,6 +712,14 @@ void RecordBatch::end_rows(std::size_t n) {
 }
 
 namespace {
+// frugal: ISS-565  data cut back to its first n bytes, the cut bytes zeroed first: resize keeps them in the buffer's capacity,
+// where a reused region could expose them (ISS-397 S6; the pool's scrub zeroes only [0, size()))
+void cut_data(BufVec<std::uint8_t>& d, std::size_t n) noexcept {
+  if (d.size() <= n) return;
+  std::memset(d.data() + n, 0, d.size() - n);
+  d.resize(n);
+}
+
 // frugal: ISS-270  c cut back to its first n values: length, validity (bits past n cleared), fixed data, offsets, varlen data,
 // and the children of a list/extras column down to the item count n values end at
 void truncate_column(Column& c, std::int64_t n) {
@@ -725,9 +733,9 @@ void truncate_column(Column& c, std::int64_t n) {
     for (auto& ch : c.children) truncate_column(ch, c.offsets.back());
   } else if (is_varlen(c.desc.type)) {
     if (c.offsets.size() > un + 1) c.offsets.resize(un + 1);
-    c.data.resize(static_cast<std::size_t>(c.offsets.back()));
+    cut_data(c.data, static_cast<std::size_t>(c.offsets.back()));
   } else {
-    c.data.resize(un * fixed_width(c.desc.type));
+    cut_data(c.data, un * fixed_width(c.desc.type));
   }
 }
 }  // namespace

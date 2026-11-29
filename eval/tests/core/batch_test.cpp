@@ -795,6 +795,53 @@ TEST_CASE("text runs: open_run and close_rows across calls equal append mode; th
     }
 }
 
+// ISS-565: a failed message's cells cut by discard_open_rows leave zero bytes behind in the buffers (fixed-width data, string
+// data, list children's data, a list<string> child's string data); the kept rows are unchanged.
+// frugal: verifies ISS-565
+TEST_CASE("discard_open_rows zeroes the cut bytes of every column and child; kept rows unchanged", "[batch][iss565]") {
+  constexpr ColumnDesc cols[] = {{"i", HL7C_T_INT32, HL7C_T_INT32, true}, {"s", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"lf", HL7C_T_LIST, HL7C_T_FLOAT32, false}, {"ls", HL7C_T_LIST, HL7C_T_STRING, false}};
+  const auto kept = [](RecordBatch& b) {
+    b.append_i32(0, 0x01020304), b.append_bytes(1, "keep"), b.list_push_f32(2, 1.5f), b.end_list(2);
+    b.list_push_bytes(3, "kk"), b.end_list(3), b.end_row();
+  };
+  RecordBatch ref{std::span<const ColumnDesc>(cols)}, b{std::span<const ColumnDesc>(cols)};
+  kept(ref), kept(b);
+  const auto data_of = [](const RecordBatch& x) {   // the data buffers: i, s, lf's items, ls's item strings
+    return std::vector<const Column*>{&x.column(0), &x.column(1), &x.column(2).children[0], &x.column(3).children[0]};
+  };
+  for (const int how : {0, 1}) {
+    INFO("how " << how);
+    // the failed message: how 0 one open row (discard_open_rows), how 1 a closed row and an open one (truncate_rows: the
+    // roll-back of a message that ended rows before it failed)
+    if (how == 1) {
+      b.append_i32(0, -1), b.append_bytes(1, "ghost value one"), b.list_push_f32(2, -7.0f), b.list_push_f32(2, -8.0f);
+      b.end_list(2), b.list_push_bytes(3, "ghost item"), b.list_push_bytes(3, "ghost"), b.end_list(3), b.end_row();
+    }
+    b.append_i32(0, -2), b.append_bytes(1, "ghost two"), b.list_push_f32(2, -9.0f), b.end_list(2);
+    b.list_push_bytes(3, "ghost three");
+    std::vector<std::size_t> was;
+    for (const Column* c : data_of(b)) was.push_back(c->data.size());
+    if (how == 0) b.discard_open_rows();
+    else b.truncate_rows(1);
+    REQUIRE(b.rows() == 1);
+    for (std::size_t c = 0; c < std::size(cols); ++c) {
+      INFO("column " << c);
+      CHECK(same_col(ref.column(c), b.column(c)));   // kept row: every buffer as if the failed cells were never written
+    }
+    const auto got = data_of(b);
+    for (std::size_t k = 0; k < got.size(); ++k) {
+      INFO("buffer " << k);
+      const Column& c = *got[k];
+      REQUIRE(was[k] > c.data.size());
+      REQUIRE(c.data.capacity() >= was[k]);
+      bool zero = true;
+      for (std::size_t i = c.data.size(); i < was[k]; ++i) zero = zero && c.data.data()[i] == 0;   // the cut tail, in capacity
+      CHECK(zero);
+    }
+  }
+}
+
 // frugal: verifies ISS-273
 TEST_CASE("text runs: a call that throws is cut back by discard_open_rows (token cleared); the reopened runs store as append mode",
           "[batch][iss273]") {

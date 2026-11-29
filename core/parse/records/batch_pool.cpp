@@ -42,7 +42,7 @@ void poison(std::vector<Column>&, bool) noexcept {}
 
 // frugal: ISS-397, ISS-563  PHI hygiene and reset in one walk, at return (give): the used value bytes of a returned table are zeroed
 // (a kept spare and a freed one alike), then the column holds no values with its buffers kept (offsets back to {0}). Bytes past
-// size() were zeroed on an earlier return or never written, except those a discard_open_rows() cut off. A kept spare is so
+// size() were zeroed on an earlier return or by a discard_open_rows() cut (ISS-565), or never written. A kept spare is so
 // already reset when make() hands it out: make() does not walk it again (ISS-563: the separate zero walk at give and reset walk
 // at make cost 6-10% of the instructions per message at group 1, where most of a take's tables are empty).
 void scrub(Column& c) noexcept {
