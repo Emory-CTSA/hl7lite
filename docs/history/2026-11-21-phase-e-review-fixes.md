@@ -49,8 +49,7 @@ frugal usage phase label: `phase-e` (176 tasks, 561,718,339 tokens; collected 20
 - ISS-410 core literals from the spec or site profile: MSH-9 component map generated (a96c100), `default_version` (d272b20),
   error-text cap named (2c3a4fe), memo size derived and `memo_entries` option (1c6358a), period units with UCUM defaults
   (1c0c24d), `kJump`/`kLinearMax` calibrated at configure time (a36e816).
-- ISS-402 (D2) header cycles: not committed at the time of this draft; the work is staged in the working tree
-  (`site_types.hpp`, `batch_report.hpp`, `parse_batch.hpp`, `parsers/time_zone.hpp`).
+- ISS-402 (D2) header cycles: `site_types.hpp`, `batch_report.hpp`, `parse_batch.hpp`, `parsers/time_zone.hpp` (944f12d).
 
 ### ABI 8, nanobind, Python Message and Validator
 - ABI 8 (ccbd7fb, dfe2bbf): `hl7c_message_*` over core `Message`/`field_part` (REQ-077, ISS-432); `HL7C_NO_EXTRAS` (D5, ISS-405);
@@ -65,20 +64,45 @@ frugal usage phase label: `phase-e` (176 tasks, 561,718,339 tokens; collected 20
 - Field-rule table generator, SHA pinned (060e006, ISS-424, ISS-431); `FieldRuleTable` and `Validator` in core/parse
   (f13cd68, ISS-425); bench runner validate task (3c96c5b, ISS-426); `max_issues` capped at 2^20 with a warning (3656a06).
 
+### ADT log, ADT state, restart and persistence (REQ-078..084, owner 2026-11-22..29)
+- ADT log, visit_to_bed change rows and MRG merges (a293b8a, ISS-474..479, REQ-078..082); first-only review fixes
+  ISS-439..446. ADT state redesign (plan adt-state-redesign.md): 128-bit identities with the ID text kept (ISS-523), name tables
+  (ISS-501, c24b787..8a9a4f8), visit_to_bed in ABI 9 (ISS-506), stale rule and sweep (ISS-515, a3f072a..e942591), synth_churn and
+  shifted vitals20 corpora (ISS-518, ISS-519). ISS-497 write-up `docs/ADT_IDENTIFIERS.md` (2c2dc63..e8def3b).
+- ISS-496 restart (REQ-084, DES-059; plan concurrent-humming-giraffe.md): AdtSnapshot export/import and core store hooks
+  (8a29d4d, 02ec614); C ABI 10 store table (0ac4e5f; owner review moved extractor wiring, the binding rule and format_time into
+  core, ISS-554..557); hl7store with DuckDB and SQLite adapters (cfdb9a9); Python store bindings and the store wheel (a222f1a,
+  98b1cce). Owner 2026-11-29: closed stays live in the store only, lookback window a session option (8aed698); closed-stay rows
+  versioned by commit seq and rolled back on load (0126fe4). ISS-551 time-fold state in the checkpoint (c7a0fef); ISS-552 LRU
+  eviction of merge groups backed by the store (5f68af3) and merge groups versioned by seq (cfaa0b4); ISS-558 owner-run real-feed
+  counts script (eb872d0). Restored sessions emit the same rows as uninterrupted ones (core:adt_restore and core:adt_eviction_*).
+
+### Phase E cost walk (owner 2026-11-29)
+- The gate screen vs f09ea83 failed on Session rows (mixed g1 +15%). The attribution walk over 22 commits (tmp/phase-e-walk.md)
+  traced it to a293b8a (two change rows per message on synth_churn, where every message changes the bed: +13-19%) and 8d73581
+  (ISS-397 c BatchPool zeroing: +7-10% at g1). On realistic stays (synth_stays) HEAD ran at 0.88-0.99 of f09ea83; the owner
+  accepted the churn cost of the change rows.
+- Fixes: ISS-562 gate.py time-shifts repeated corpus copies (fbcb521; the unshifted copies had hidden the vitals/waveform rise);
+  ISS-563 one scrub walk per returned table (d1ca943; g1 vitals 68,255 -> 57,229 instructions per message, back to before the
+  zeroing); ISS-565 zero the bytes of cut rows (5853a15); ISS-566 synth_stays Session rows in pstat and gate.py (8175d21);
+  ISS-564 profile and cuts (77dc42c: ASCII fast path before valid_utf8, direct null append, 4x sweep growth).
+- Instructions per message vs 59725174 after the walk: churn Session rows 0.95-0.98 (g100), 0.81-0.88 (g1); stays rows 0.99
+  (g100), 0.79-0.85 (g1); extractor and operation rows 1.000.
+
 ### Speed items and gate outcome so far
 | item | result | state |
 |---|---|---|
 | ISS-412 I2 slice_field fallback dropped (e544674) | instructions B/A 0.999-1.000 on 9 rows; escape-heavy rows unmeasured | implemented |
 | ISS-422 O1 skip valid_utf8 for ASCII | bed rows over the 0.2% limit | dropped (7d5df60) |
-| ISS-415 I5 one Outcome per site (460ed7d) | instructions -0.4..-0.9% on Session rows; cycle gate waits for a quiet machine | accepted, not implemented |
-| ISS-416 I6 store binding cache per (binding, version, batch) (3d806af) | no gate row reaches the path yet; needs the ISS-435 store-loop row | accepted, not implemented |
-| ISS-436 find_segment 4-byte heads (772061f) | hl7-2-large get -75% instructions, parse +3.6%; owner: redo cheaper | accepted, gate pending |
+| ISS-415 I5 one Outcome per site (460ed7d) | instructions -0.4..-0.9% on Session rows (walk: -0.2..-0.6%); timed gate 1485b2b vs 460ed7d: TBD | implemented, gate pending |
+| ISS-416 I6 store binding cache per (binding, version, batch) (3d806af) | the store row arrived with ISS-435 (e708511); timed gate e708511 vs e708511 with ISS-416 reverted (0ca2c30, refs/gate/iss416-revert): TBD | implemented, gate pending |
+| ISS-436 find_segment 4-byte heads (772061f) | hl7-2-large get -75% instructions, parse +3.6% (HEAD vs f09ea83: get 0.363, parse 1.028; owner accepted the parse cost); timed gate 4419b97 vs 772061f: TBD | implemented, gate pending |
 Gate outcome after the timing batch: TBD.
 
 ## Benchmarks
 - tree/4: every contestant times parse plus visit; `--reuse-parsed` removed from tree; earlier tree rows superseded (8625bfb, ISS-437).
 - hl7core-py rows for parse, get and validate; op checksums equal `hl7core_runner` (34a01fc, ISS-434).
-- ISS-435 operation gate rows (parse, get, validate x corpora, plus store-loop row): not built yet.
+- ISS-435 operation gate rows (parse, get, validate x corpora, plus store-loop row): e708511. Realistic-stays Session rows beside synth_churn: ISS-566 (8175d21).
 
 ## Dev loop and agent workflow
 - Slow ctests skipped by default, narrower component rules, bench trees rebuilt by a fixture (d1573e9); pre-check step
@@ -90,9 +114,9 @@ Gate outcome after the timing batch: TBD.
 - d8aa045: `session_test` modified `n` twice in one expression (`-Wsequence-point` UB), fixed.
 
 ## Open and why
-- ISS-415, ISS-416, ISS-436: speed gates pending a quiet machine and the ISS-435 rows.
-- ISS-402: staged, uncommitted; ISS-391 (parent) closes after ISS-402, 415, 416.
-- ISS-435: rows not built; ISS-300 stays deferred until after I2, I5, I6 (planner designs "open only needed rows").
+- ISS-415, ISS-416, ISS-436: timed item gates (running 2026-11-29); ISS-391 and ISS-447 close after them.
+- REQ-083 (Python targets) and ISS-220 (kernel record): the overnight benchmark part of the timing.
+- ISS-558: the owner's real-feed counts set the adt_closed_window_ns and adt_max_groups defaults.
 - Stage 12 (spec YAML update) waits for the hl7 spec update; ISS-220 (kernel record) waits for a quiet-machine slot.
 - Waiting for the owner: ISS-108, ISS-275 (see `frugal plan status`).
 
@@ -120,5 +144,17 @@ Gate outcome after the timing batch: TBD.
 - Builds were started twice after a `sleep` returned while the first still ran; wait for the completion notice (AGENTS.md rule).
 - Load from overlapping builds and tests disturbed timing; timing runs take the lock in the main checkout (80fdb91).
 - Agent reports were lost when a run ended without a report file; frugal issue 14 (enforce at SubagentStop), report file in 7b73d20.
+- A whole-phase gate against the previous phase's end is a record, not a pass/fail check: the 0.2% reg limit suits one
+  correctness item, not a phase that changed semantics. The 2026-11-29 run failed at the screen; the commit walk then found the
+  causes in one pass. Item gates compare each item's own before and after builds.
+- Gate corpora must look like real use. synth_churn (a bed change on every message) is the worst case; synth_stays rows were
+  added (ISS-566). gate.py repeated corpus copies without shifting their times, so the stale rule skipped the copies and hid
+  the vitals rise (0.946 shown, 1.215 real; ISS-562).
+- A security fix can cost more in its loop structure than in its work: ISS-397 c's memset was 0.2%, the per-column walks
+  (zero, reset, a release-build no-op poison walk) were about 20% at g1 (ISS-563).
+- Sanitizer runs in agent loops took 20-60 min, mostly the slow corpus tests under TSan; agents now run ASan only (TSan for
+  threads or the store) with HL7_MATRIX_SLOW=0, and the stage-end matrix keeps the slow tests (4a5241b).
+- frugal 0.4.0 refuses `frugal test --all` from agents and from the lead when an edit reaches many tests; `--changed` widens to
+  the full selection by itself. It also writes files as mode 755 (frugal issues 17-19).
 - frugal problems seen (set-status groups, stale worktree trace links, one-label ctest exclusion, commit hook judging the
   whole command line, no index in a new worktree) are sent upstream in `docs/reviews/2026-11-21-frugal-issues.md`.
