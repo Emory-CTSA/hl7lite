@@ -121,5 +121,9 @@ Observed with 3 parallel agents in manually created git worktrees (`git worktree
 - Wish: frugal compares `CMAKE_HOME_DIRECTORY` in cov-build's cache with the root and rebuilds the tree when they differ, as
   it does for a stale `build/` ("rebuilt stale build tree").
 
+### 19. frugal 0.4.0 writes files as mode 755 (2026-11-29)
+- Seen: `frugal install` and `frugal <type> edit` left `.frugal/items/*.md` and the install records at 100755 (were 100644),
+  so git reports a mode change on every edited item. Wish: keep the existing mode, and create new files 0644.
+
 ## Open from earlier
 - frugal issue 3 of the earlier review is still untested here.
