@@ -37,7 +37,7 @@ an entity has several IDs, and which one is current can change with each later m
   then; the alias table maps it forward.
 
 ## Several feeds (with ISS-496 persistence)
-Merge groups are shared by all feeds of a deployment through the ADT store (ISS-496, REQ-084, DES-059; in progress). It is
+Merge groups are shared by all feeds of a deployment through the ADT store (ISS-496, REQ-084, DES-059; implemented 2026-11-29). It is
 not known whether every feed receives every MRG message, so (owner 2026-11-28):
 - **One writer.** One session is configured as the merge writer; it alone writes merge groups to the store, at the commit of
   the message that made them. Other sessions never write groups, so two feeds cannot record opposite merge directions.

@@ -107,6 +107,15 @@ uninterrupted session, for every k sampled on the corpus files.
 7. Speed: instruction screen on the adt and mixed corpora with no store attached (parse path must not regress); the gate run
    waits for the quiet-machine timing batch with the other phase E timing work.
 
+## Outcome (2026-11-29)
+- Steps 1-7 done: 8a29d4d, 02ec614, 0ac4e5f (C ABI 10), cfdb9a9 (hl7store, both adapters, `tools/migrate_setup.sh --store`),
+  a222f1a and 98b1cce (Python, store wheel), 8f50acb (docs, matrix), 4d57bab and 63183b6 (cost cuts), 8aed698 (owner 2026-11-29:
+  closed stays in the store only, `adt_closed_window_ns` option), 0126fe4 (closed-stay rows versioned by commit seq; `adt_load`
+  rolls the feed's rows back to the checkpoint).
+- Instruction screen vs 59725174, no store attached: every Session row at or below base (adt g100 0.9987); extractor rows 1.000.
+  The cycle flags pstat raised (mixed, hl7-2-large store) wait for gate.py timed pairs in the quiet-machine batch.
+- Audit lines "DuckDbAdtStore ... SqliteAdtStore" and "`tools/migrate_setup.sh --store`" are done in cfdb9a9 (part of ISS-496).
+
 ## Verification
 - New ctest `core:adt_restore`: for each of the 9 corpus files (as `[adt_replay]`, `eval/tests/core/session_test.cpp:5052`),
   checkpoint at sampled k (every 97th message, first and last), restore into a fresh session, feed the rest: rows equal the
