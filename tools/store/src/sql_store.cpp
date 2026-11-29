@@ -11,6 +11,10 @@
 //                    seq read by find_closed, deleted by rollback_closed (seq above a bound) and by save (end_time_ns below its
 //                    bound; a tombstone carries its stay's end time, so the pair goes together)
 //   adt_meta.seq     the checkpoint's commit sequence (the bound a load rolls the closed stays back to)
+//   adt_meta.tl_*    frugal: ISS-551  the fold stream's message begun last (AdtSnapshot::time.last; tl_outcome NULL: none; tl_flags
+//                    bits 1 have, 2 near, 4 fold, 8 pre_have, 16 pre_second, as HL7C_ADT_LAST_*)
+//   adt_time_sender  frugal: ISS-551  the feed's fold-stream senders (AdtSnapshot::time.senders), in snapshot order; flags bits 1
+//                    anchored, 2 sticky, 4 content_second (as HL7C_ADT_TIME_*)
 // frugal: REQ-084
 // frugal: DES-059
 #include "sql_store.hpp"
@@ -33,7 +37,12 @@ constexpr const char* kDdl[] = {
     "CREATE TABLE IF NOT EXISTS adt_schema (version BIGINT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS adt_meta (feed TEXT PRIMARY KEY, format_version BIGINT NOT NULL, hash_rule BIGINT NOT NULL, "
     "saved_at BIGINT NOT NULL, source_offset BIGINT, control_id TEXT NOT NULL, msh_time_ns BIGINT, visit_id_sources TEXT NOT NULL, "
-    "seq BIGINT NOT NULL)",
+    "seq BIGINT NOT NULL, tl_outcome BIGINT, tl_flags BIGINT, tl_fold_seconds BIGINT, tl_msh3 TEXT, tl_msh4 TEXT, tl_msh7 TEXT, "
+    "tl_msh10 TEXT, tl_a_ns BIGINT, tl_first_ns BIGINT, tl_pre_ns BIGINT, tl_pre_s BIGINT)",
+    "CREATE TABLE IF NOT EXISTS adt_time_sender (feed TEXT NOT NULL, seq BIGINT NOT NULL, msh3 TEXT NOT NULL, msh4 TEXT NOT NULL, "
+    "flags BIGINT NOT NULL, last_ns BIGINT NOT NULL, sticky_s BIGINT NOT NULL, delay_ns BIGINT NOT NULL, delay_at_ns BIGINT NOT NULL, "
+    "gap_ns BIGINT NOT NULL, gap_at_ns BIGINT NOT NULL, content_ns BIGINT NOT NULL, content_s BIGINT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS adt_time_sender_feed ON adt_time_sender (feed)",
     "CREATE TABLE IF NOT EXISTS adt_group_name (kind BIGINT NOT NULL CHECK (kind BETWEEN 1 AND 3), text TEXT NOT NULL, "
     "surviving TEXT NOT NULL, PRIMARY KEY (kind, text))",
     "CREATE INDEX IF NOT EXISTS adt_group_name_surviving ON adt_group_name (kind, surviving)",
@@ -92,6 +101,7 @@ struct SqlAdtStore::Stmts {
   std::unique_ptr<Stmt> get_meta, get_place, get_top, get_fgroup;
   std::unique_ptr<Stmt> survivor_of, repoint, put_name, get_group;
   std::unique_ptr<Stmt> put_closed, get_closed, rollback_closed, prune_closed;   // frugal: REQ-084
+  std::unique_ptr<Stmt> del_time, put_time, get_time;                             // frugal: ISS-551
 };
 
 SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
@@ -122,11 +132,22 @@ SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
   st_ = std::make_unique<Stmts>();
   Stmts& s = *st_;
   s.put_meta = db_->prepare(
-      "INSERT INTO adt_meta (feed, format_version, hash_rule, saved_at, source_offset, control_id, msh_time_ns, visit_id_sources, seq) "
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (feed) DO UPDATE SET format_version = excluded.format_version, "
+      "INSERT INTO adt_meta (feed, format_version, hash_rule, saved_at, source_offset, control_id, msh_time_ns, visit_id_sources, seq, "
+      "tl_outcome, tl_flags, tl_fold_seconds, tl_msh3, tl_msh4, tl_msh7, tl_msh10, tl_a_ns, tl_first_ns, tl_pre_ns, tl_pre_s) "
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (feed) DO UPDATE SET "
+      "format_version = excluded.format_version, "
       "hash_rule = excluded.hash_rule, saved_at = excluded.saved_at, source_offset = excluded.source_offset, "
       "control_id = excluded.control_id, msh_time_ns = excluded.msh_time_ns, visit_id_sources = excluded.visit_id_sources, "
-      "seq = excluded.seq");
+      "seq = excluded.seq, tl_outcome = excluded.tl_outcome, tl_flags = excluded.tl_flags, tl_fold_seconds = excluded.tl_fold_seconds, "
+      "tl_msh3 = excluded.tl_msh3, tl_msh4 = excluded.tl_msh4, tl_msh7 = excluded.tl_msh7, tl_msh10 = excluded.tl_msh10, "
+      "tl_a_ns = excluded.tl_a_ns, tl_first_ns = excluded.tl_first_ns, tl_pre_ns = excluded.tl_pre_ns, tl_pre_s = excluded.tl_pre_s");
+  s.del_time = db_->prepare("DELETE FROM adt_time_sender WHERE feed = ?");   // frugal: ISS-551
+  s.put_time = db_->prepare(
+      "INSERT INTO adt_time_sender (feed, seq, msh3, msh4, flags, last_ns, sticky_s, delay_ns, delay_at_ns, gap_ns, gap_at_ns, "
+      "content_ns, content_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  s.get_time = db_->prepare(
+      "SELECT msh3, msh4, flags, last_ns, sticky_s, delay_ns, delay_at_ns, gap_ns, gap_at_ns, content_ns, content_s "
+      "FROM adt_time_sender WHERE feed = ? ORDER BY seq");
   s.del_place = db_->prepare("DELETE FROM adt_placement WHERE feed = ?");
   s.del_top = db_->prepare("DELETE FROM adt_stale_top WHERE feed = ?");
   s.del_fgroup = db_->prepare("DELETE FROM adt_feed_group WHERE feed = ?");
@@ -149,7 +170,8 @@ SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
   s.put_top = db_->prepare("INSERT INTO adt_stale_top (feed, source, t1, t2) VALUES (?, ?, ?, ?)");
   s.put_fgroup = db_->prepare("INSERT INTO adt_feed_group (feed, grp, pos, kind, surviving, alias) VALUES (?, ?, ?, ?, ?, ?)");
   s.get_meta = db_->prepare(
-      "SELECT format_version, hash_rule, source_offset, control_id, msh_time_ns, visit_id_sources, seq FROM adt_meta WHERE feed = ?");
+      "SELECT format_version, hash_rule, source_offset, control_id, msh_time_ns, visit_id_sources, seq, tl_outcome, tl_flags, "
+      "tl_fold_seconds, tl_msh3, tl_msh4, tl_msh7, tl_msh10, tl_a_ns, tl_first_ns, tl_pre_ns, tl_pre_s FROM adt_meta WHERE feed = ?");
   s.get_place = db_->prepare(
       "SELECT visit, patient, account, bed_hospital, bed_unit, bed_id, bed_raw, time_ns, source, placeholder, in_bed_index "
       "FROM adt_placement WHERE feed = ? ORDER BY seq");
@@ -205,9 +227,24 @@ void SqlAdtStore::save(std::string_view feed, const AdtSnapshot& snap, std::int6
       s.put_meta->bind_opt(7, snap.position.msh_time_ns);
       s.put_meta->bind_text(8, sources_text(snap.visit_id_sources));
       s.put_meta->bind_i64(9, static_cast<std::int64_t>(snap.position.seq));
+      if (const auto& l = snap.time.last) {   // frugal: ISS-551
+        s.put_meta->bind_i64(10, l->outcome);
+        s.put_meta->bind_i64(11, (l->have ? 1 : 0) | (l->near ? 2 : 0) | (l->fold ? 4 : 0) | (l->pre_have ? 8 : 0) | (l->pre_second ? 16 : 0));
+        s.put_meta->bind_i64(12, l->fold_seconds);
+        s.put_meta->bind_text(13, l->msh3);
+        s.put_meta->bind_text(14, l->msh4);
+        s.put_meta->bind_text(15, l->msh7);
+        s.put_meta->bind_text(16, l->msh10);
+        s.put_meta->bind_i64(17, l->a_ns);
+        s.put_meta->bind_i64(18, l->first_ns);
+        s.put_meta->bind_i64(19, l->pre_ns);
+        s.put_meta->bind_i64(20, l->pre_s);
+      } else {
+        for (int i = 10; i <= 20; ++i) s.put_meta->bind_null(i);
+      }
       run(*s.put_meta);
     }
-    for (Stmt* d : {s.del_place.get(), s.del_top.get(), s.del_fgroup.get()}) {
+    for (Stmt* d : {s.del_place.get(), s.del_top.get(), s.del_fgroup.get(), s.del_time.get()}) {
       Use u(*d);
       d->bind_text(1, feed);
       run(*d);
@@ -245,6 +282,25 @@ void SqlAdtStore::save(std::string_view feed, const AdtSnapshot& snap, std::int6
       q.bind_i64(2, static_cast<std::int64_t>(i));
       q.bind_opt(3, snap.tops[i].t1);
       q.bind_opt(4, snap.tops[i].t2);
+      run(q);
+    }
+    for (std::size_t i = 0; i < snap.time.senders.size(); ++i) {   // frugal: ISS-551
+      const hl7core::TimeStreamState::Sender& t = snap.time.senders[i];
+      Stmt& q = *s.put_time;
+      Use u(q);
+      q.bind_text(1, feed);
+      q.bind_i64(2, static_cast<std::int64_t>(i));
+      q.bind_text(3, t.msh3);
+      q.bind_text(4, t.msh4);
+      q.bind_i64(5, (t.anchored ? 1 : 0) | (t.sticky ? 2 : 0) | (t.content_second ? 4 : 0));
+      q.bind_i64(6, t.last_ns);
+      q.bind_i64(7, t.sticky_s);
+      q.bind_i64(8, t.delay_ns);
+      q.bind_i64(9, t.delay_at_ns);
+      q.bind_i64(10, t.gap_ns);
+      q.bind_i64(11, t.gap_at_ns);
+      q.bind_i64(12, t.content_ns);
+      q.bind_i64(13, t.content_s);
       run(q);
     }
     for (std::size_t i = 0; i < snap.groups.size(); ++i) {
@@ -285,6 +341,16 @@ bool SqlAdtStore::load(std::string_view feed, AdtSnapshot& out) {
         snap.position.msh_time_ns = q.opt(4);
         snap.visit_id_sources = sources_of(q.text(5));
         snap.position.seq = static_cast<std::uint64_t>(q.i64(6));
+        if (!q.is_null(7)) {   // frugal: ISS-551
+          hl7core::TimeStreamState::Last l;
+          l.outcome = static_cast<std::uint8_t>(q.i64(7));
+          const std::int64_t f = q.i64(8);
+          l.have = f & 1, l.near = f & 2, l.fold = f & 4, l.pre_have = f & 8, l.pre_second = f & 16;
+          l.fold_seconds = static_cast<std::int32_t>(q.i64(9));
+          l.msh3 = q.text(10), l.msh4 = q.text(11), l.msh7 = q.text(12), l.msh10 = q.text(13);
+          l.a_ns = q.i64(14), l.first_ns = q.i64(15), l.pre_ns = q.i64(16), l.pre_s = q.i64(17);
+          snap.time.last = std::move(l);
+        }
       }
     }
     if (found) {
@@ -308,6 +374,20 @@ bool SqlAdtStore::load(std::string_view feed, AdtSnapshot& out) {
         Use u(q);
         q.bind_text(1, feed);
         while (q.step()) snap.tops.push_back({q.opt(0), q.opt(1)});
+      }
+      {   // frugal: ISS-551
+        Stmt& q = *s.get_time;
+        Use u(q);
+        q.bind_text(1, feed);
+        while (q.step()) {
+          hl7core::TimeStreamState::Sender t;
+          t.msh3 = q.text(0), t.msh4 = q.text(1);
+          const std::int64_t f = q.i64(2);
+          t.anchored = f & 1, t.sticky = f & 2, t.content_second = f & 4;
+          t.last_ns = q.i64(3), t.sticky_s = q.i64(4), t.delay_ns = q.i64(5), t.delay_at_ns = q.i64(6);
+          t.gap_ns = q.i64(7), t.gap_at_ns = q.i64(8), t.content_ns = q.i64(9), t.content_s = q.i64(10);
+          snap.time.senders.push_back(std::move(t));
+        }
       }
       {
         Stmt& q = *s.get_fgroup;

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -117,6 +118,35 @@ void position_of(const AdtSnapshot::Position& p, hl7c_adt_position& o) {
   o.seq = p.seq;   // frugal: REQ-084
 }
 
+// frugal: ISS-551  the fold stream's records: the message begun last (the meta's time_last) and one sender (put_time, sink->time)
+using TimeLast = hl7core::TimeStreamState::Last;
+using TimeSender = hl7core::TimeStreamState::Sender;
+void last_of(const std::optional<TimeLast>& l, hl7c_adt_time_last& o) {
+  o = hl7c_adt_time_last{};
+  if (!l) return;
+  o.present = 1;
+  o.outcome = l->outcome;
+  o.flags = (l->have ? HL7C_ADT_LAST_HAVE : 0) | (l->near ? HL7C_ADT_LAST_NEAR : 0) | (l->fold ? HL7C_ADT_LAST_FOLD : 0) |
+            (l->pre_have ? HL7C_ADT_LAST_PRE_HAVE : 0) | (l->pre_second ? HL7C_ADT_LAST_PRE_SECOND : 0);
+  o.fold_seconds = l->fold_seconds;
+  o.msh3 = text_of(l->msh3), o.msh4 = text_of(l->msh4), o.msh7 = text_of(l->msh7), o.msh10 = text_of(l->msh10);
+  o.a_ns = l->a_ns, o.first_ns = l->first_ns, o.pre_ns = l->pre_ns, o.pre_s = l->pre_s;
+}
+void read_last(const hl7c_adt_time_last& t, std::optional<TimeLast>& out) {
+  out.reset();
+  if (!t.present) return;
+  TimeLast l;
+  if (t.outcome < 0 || t.outcome > 255 || !read_text(t.msh3, l.msh3) || !read_text(t.msh4, l.msh4) || !read_text(t.msh7, l.msh7) ||
+      !read_text(t.msh10, l.msh10))
+    throw Fail{HL7C_E_ARG, "bad time_last"};
+  l.outcome = static_cast<std::uint8_t>(t.outcome);
+  l.have = t.flags & HL7C_ADT_LAST_HAVE, l.near = t.flags & HL7C_ADT_LAST_NEAR, l.fold = t.flags & HL7C_ADT_LAST_FOLD;
+  l.pre_have = t.flags & HL7C_ADT_LAST_PRE_HAVE, l.pre_second = t.flags & HL7C_ADT_LAST_PRE_SECOND;
+  l.fold_seconds = t.fold_seconds;
+  l.a_ns = t.a_ns, l.first_ns = t.first_ns, l.pre_ns = t.pre_ns, l.pre_s = t.pre_s;
+  out = std::move(l);
+}
+
 int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m, int64_t closed_before_ns) {
   return guard("save_begin", [&]() -> int32_t {
     hl7store_handle& h = handle(ctx);
@@ -134,6 +164,7 @@ int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_
     if (m->position.has_msh_time) s.position.msh_time_ns = m->position.msh_time_ns;
     s.position.seq = m->position.seq;
     if (!read_text(m->position.control_id, s.position.control_id)) throw Fail{HL7C_E_ARG, "bad control_id"};
+    read_last(m->time_last, s.time.last);   // frugal: ISS-551
     const std::lock_guard<std::mutex> l(h.mu);
     h.saves[std::this_thread::get_id()] = std::move(p);   // replaces a save never ended
     return HL7C_OK;
@@ -184,6 +215,22 @@ int32_t cb_put_top(void* ctx, const hl7c_adt_top* t) {
   });
 }
 
+// frugal: REQ-084
+// frugal: ISS-551  one fold-stream sender of the save in progress
+int32_t cb_put_time(void* ctx, const hl7c_adt_time* t) {
+  return guard("put_time", [&]() -> int32_t {
+    AdtSnapshot& s = pending(handle(ctx));
+    TimeSender o;
+    if (!t || !read_text(t->msh3, o.msh3) || !read_text(t->msh4, o.msh4)) throw Fail{HL7C_E_ARG, "bad time record"};
+    o.anchored = t->flags & HL7C_ADT_TIME_ANCHORED, o.sticky = t->flags & HL7C_ADT_TIME_STICKY;
+    o.content_second = t->flags & HL7C_ADT_TIME_CONTENT_SECOND;
+    o.last_ns = t->last_ns, o.sticky_s = t->sticky_s, o.delay_ns = t->delay_ns, o.delay_at_ns = t->delay_at_ns;
+    o.gap_ns = t->gap_ns, o.gap_at_ns = t->gap_at_ns, o.content_ns = t->content_ns, o.content_s = t->content_s;
+    s.time.senders.push_back(std::move(o));
+    return HL7C_OK;
+  });
+}
+
 // commit 0: the partial save is dropped (the feed's previous checkpoint stays)
 int32_t cb_save_end(void* ctx, int32_t commit) {
   return guard("save_end", [&]() -> int32_t {
@@ -227,6 +274,7 @@ int32_t cb_load(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_si
     m.hash_rule = s.hash_rule;
     m.visit_id_sources = s.visit_id_sources.data();
     position_of(s.position, m.position);
+    last_of(s.time.last, m.time_last);   // frugal: ISS-551
     sink_check(sink->meta(sink->lib, &m));
     std::vector<hl7c_text> texts;
     for (const AdtSnapshot::Group& g : s.groups) {
@@ -246,6 +294,15 @@ int32_t cb_load(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_si
       c.has_t1 = s.tops[i].t1.has_value(), c.t1 = s.tops[i].t1.value_or(0);
       c.has_t2 = s.tops[i].t2.has_value(), c.t2 = s.tops[i].t2.value_or(0);
       sink_check(sink->top(sink->lib, &c));
+    }
+    for (const TimeSender& t : s.time.senders) {   // frugal: ISS-551
+      hl7c_adt_time c{};
+      c.msh3 = text_of(t.msh3), c.msh4 = text_of(t.msh4);
+      c.flags = (t.anchored ? HL7C_ADT_TIME_ANCHORED : 0) | (t.sticky ? HL7C_ADT_TIME_STICKY : 0) |
+                (t.content_second ? HL7C_ADT_TIME_CONTENT_SECOND : 0);
+      c.last_ns = t.last_ns, c.sticky_s = t.sticky_s, c.delay_ns = t.delay_ns, c.delay_at_ns = t.delay_at_ns;
+      c.gap_ns = t.gap_ns, c.gap_at_ns = t.gap_at_ns, c.content_ns = t.content_ns, c.content_s = t.content_s;
+      sink_check(sink->time(sink->lib, &c));
     }
     return HL7C_OK;
   });
@@ -360,6 +417,7 @@ hl7c_status open_with(const char* name, const char* path, int64_t len, hl7c_adt_
   t.put_closed = cb_put_closed;
   t.find_closed = cb_find_closed;
   t.rollback_closed = cb_rollback_closed;
+  t.put_time = cb_put_time;   // frugal: ISS-551
   *h = x.release();
   return ok();
 }

@@ -62,8 +62,8 @@ extern "C" {
    HL7C_SESSION_NO_PATIENT_TO_BED -> HL7C_SESSION_NO_VISIT_TO_BED, hl7c_outcome.patient_to_bed -> visit_to_bed, counters
    patient_to_bed.* -> visit_to_bed.* (ISS-506); every record's visit_id follows options.visit_id_sources (ISS-507);
    10: the ADT store (hl7c_adt_store, hl7c_session_attach_adt_store, _adt_save, _adt_load, _adt_position,
-   _set_adt_closed_window and the site-extractor forms), HL7C_E_STORE (REQ-084, DES-059); hl7c_format_time (ISS-556)
-   (docs/ABI_CHANGES.md) */
+   _set_adt_closed_window and the site-extractor forms), HL7C_E_STORE (REQ-084, DES-059); the fold stream in the checkpoint
+   (hl7c_adt_time, put_time, hl7c_adt_meta.time_last; ISS-551); hl7c_format_time (ISS-556) (docs/ABI_CHANGES.md) */
 
 typedef enum hl7c_result {
   HL7C_OK = 0,
@@ -406,12 +406,35 @@ typedef struct hl7c_adt_position {   /* the last message the session committed *
                              checkpoint's count carries on); the closed-stay rows carry it, a load rolls the store back to it */
 } hl7c_adt_position;
 
+/* frugal: ISS-551  the fold stream (hl7core/parse/parsers/time_state.hpp; the DST fold window, DES-049): the message begun last on it,
+ * so a resend of that message right after the restore is the no-op it is uninterrupted. present 0: none (the other fields 0). */
+#define HL7C_ADT_LAST_HAVE 1         /* flags: MSH-7 parsed (an anchor) */
+#define HL7C_ADT_LAST_NEAR 2         /* the anchor is near a fold window */
+#define HL7C_ADT_LAST_FOLD 4         /* MSH-7 is an offset-less time inside a fold */
+#define HL7C_ADT_LAST_PRE_HAVE 8     /* the sender's content flag before the message was taken (pre_ns, pre_s, PRE_SECOND) */
+#define HL7C_ADT_LAST_PRE_SECOND 16
+typedef struct hl7c_adt_time_last {
+  int32_t present;
+  int32_t outcome;        /* what the message's MSH-7 decided (0..9, TimeResolver::Anchor) */
+  int32_t flags;          /* HL7C_ADT_LAST_* */
+  int32_t fold_seconds;   /* the fold's length (FOLD) */
+  hl7c_text msh3;         /* the sender (raw MSH-3, MSH-4), MSH-7 component 1 and MSH-10 as begun */
+  hl7c_text msh4;
+  hl7c_text msh7;
+  hl7c_text msh10;
+  int64_t a_ns;           /* the anchor, UTC ns */
+  int64_t first_ns;       /* MSH-7's first occurrence (FOLD) */
+  int64_t pre_ns;         /* the sender's content flag before the message (PRE_HAVE) */
+  int64_t pre_s;
+} hl7c_adt_time_last;
+
 typedef struct hl7c_adt_meta {   /* a checkpoint's header: the library checks the first three on load */
   uint32_t format_version;           /* of the snapshot layout */
   uint32_t visit_id_source_count;
   uint64_t hash_rule;                /* the identity seed in effect */
   const uint8_t* visit_id_sources;   /* the site's options.visit_id_sources (0 PV1-19, 1 PID-18) */
   hl7c_adt_position position;        /* the resume position: the caller re-feeds the messages after it */
+  hl7c_adt_time_last time_last;      /* frugal: ISS-551  the fold stream's message begun last */
 } hl7c_adt_meta;
 
 typedef struct hl7c_adt_group {   /* a merge group: the name rows carry and its other names */
@@ -464,6 +487,26 @@ typedef struct hl7c_adt_top {   /* the stale rule's two newest message times of 
   int64_t t2;
 } hl7c_adt_top;
 
+/* frugal: ISS-551  one sender's fold-stream state (DES-049 rules 3 and 5): what a restored session needs to resolve the DST fold window
+ * as the uninterrupted one does (one record per sender, raw MSH-3 + MSH-4, at most once in a checkpoint) */
+#define HL7C_ADT_TIME_ANCHORED 1         /* flags: the sender has MSH-7 history (last_ns, delay, gap meaningful) */
+#define HL7C_ADT_TIME_STICKY 2           /* sticky in the fold window sticky_s (the clock walked back) */
+#define HL7C_ADT_TIME_CONTENT_SECOND 4   /* rule 5: the last scanned message ended on the second occurrence */
+typedef struct hl7c_adt_time {
+  hl7c_text msh3;
+  hl7c_text msh4;
+  int32_t flags;          /* HL7C_ADT_TIME_* */
+  int32_t reserved;       /* 0 */
+  int64_t last_ns;        /* the sender's last anchor, UTC ns */
+  int64_t sticky_s;       /* the fold window (transition, UTC s) */
+  int64_t delay_ns;       /* the learned delay, -1: none */
+  int64_t delay_at_ns;    /* the MSH-7 time it was learned at (it decays from there) */
+  int64_t gap_ns;         /* the learned in-order gap, -1: none */
+  int64_t gap_at_ns;
+  int64_t content_ns;     /* rule 5: the latest start of the last scanned message */
+  int64_t content_s;      /* its fold window (0: none) */
+} hl7c_adt_time;
+
 /* The library's side of load, find_group and find_closed: the store pushes records through it, each copied during the call. A sink callback
  * returns HL7C_OK, HL7C_E_ARG (a record the library rejects: an unknown kind, a source past 255, a negative length, a NULL text
  * with a length, a second meta) or HL7C_E_NOMEM; the store then stops and returns that code. The library remembers a failed sink
@@ -475,19 +518,22 @@ typedef struct hl7c_adt_sink {
   int32_t (*placement)(void* lib, const hl7c_adt_placement* p);
   int32_t (*closed)(void* lib, const hl7c_adt_closed* c);   /* find_closed only */
   int32_t (*top)(void* lib, const hl7c_adt_top* t);
+  int32_t (*time)(void* lib, const hl7c_adt_time* t);   /* frugal: ISS-551  load only */
 } hl7c_adt_sink;
 
 /* The store. size: sizeof(hl7c_adt_store) as the store's code was compiled (a later ABI may append callbacks; the library reads
  * only what size covers; less than the ABI 10 table: HL7C_E_ARG). Every callback is required (NULL: HL7C_E_ARG). The table is
  * copied at attach; ctx must stay valid until the store is detached or the handle freed.
  *   save (hl7c_session_adt_save, and checkpoint_every): save_begin(feed, meta, closed_before_ns), then put_group per merge group,
- *     put_placement per open placement, put_top per source, then save_end(ctx, 1). After a save_begin that returned HL7C_OK,
+ *     put_placement per open placement, put_top per source, put_time per fold-stream sender (ISS-551), then save_end(ctx, 1). After a save_begin that returned HL7C_OK,
  *     save_end is called exactly once: with commit 0 when a put failed, and the store then discards the partial save (the feed's
  *     previous checkpoint stays); its return is ignored then. A committed save replaces the feed's checkpoint and drops the feed's
  *     closed stays whose end_time_ns is below closed_before_ns (INT64_MIN: none), in the same transaction: the bound is the newest
  *     message time minus the session's closed window, so the store needs no clock.
  *   load(feed, sink, &found): *found 0 when the feed has no checkpoint; else 1 and the checkpoint pushed through sink: meta first
- *     (exactly once), then its groups, placements and tops in any order. found 1 without a meta: HL7C_E_STORE, position HL7C_E_ARG.
+ *     (exactly once), then its groups, placements, tops and time records in any order. found 1 without a meta: HL7C_E_STORE,
+ *     position HL7C_E_ARG. The meta's time_last and the time records are kept with the checkpoint as given (the library checks a
+ *     sender given twice and the outcome's range on load: HL7C_E_STORE, position -1).
  *   find_group(kind, text, sink, &found) (a reader, on a miss): *found 1 and the group of `text` (a surviving name or an alias of
  *     that kind) pushed with sink->group once; *found 0 when the store knows no group of it. found 1 without a group (or with
  *     two): HL7C_E_STORE, position HL7C_E_ARG.
@@ -521,6 +567,7 @@ typedef struct hl7c_adt_store {
   int32_t (*find_closed)(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len,
                          const hl7c_adt_sink* sink, int32_t* found);
   int32_t (*rollback_closed)(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq);
+  int32_t (*put_time)(void* ctx, const hl7c_adt_time* t);   /* frugal: ISS-551  save: one fold-stream sender */
 } hl7c_adt_store;
 
 /* frugal: REQ-084  Attaches a store for the session's feed (Session::attach_adt_store): store NULL detaches (feed, role and checkpoint_every are

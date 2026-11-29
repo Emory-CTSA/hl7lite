@@ -44,6 +44,44 @@ bool read_bed(const hl7c_adt_bed& b, hl7core::AdtSnapshot::Bed& o) {
   return read_text(b.hospital, o.hospital) && read_text(b.unit, o.unit) && read_text(b.id, o.id) && read_text(b.raw, o.raw);
 }
 
+// frugal: ISS-551  the fold stream's records: the message begun last (in the meta) and one sender
+void last_of(const std::optional<hl7core::TimeStreamState::Last>& l, hl7c_adt_time_last& o) {
+  o = hl7c_adt_time_last{};
+  if (!l) return;
+  o.present = 1;
+  o.outcome = l->outcome;
+  o.flags = (l->have ? HL7C_ADT_LAST_HAVE : 0) | (l->near ? HL7C_ADT_LAST_NEAR : 0) | (l->fold ? HL7C_ADT_LAST_FOLD : 0) |
+            (l->pre_have ? HL7C_ADT_LAST_PRE_HAVE : 0) | (l->pre_second ? HL7C_ADT_LAST_PRE_SECOND : 0);
+  o.fold_seconds = l->fold_seconds;
+  o.msh3 = text_of(l->msh3), o.msh4 = text_of(l->msh4), o.msh7 = text_of(l->msh7), o.msh10 = text_of(l->msh10);
+  o.a_ns = l->a_ns, o.first_ns = l->first_ns, o.pre_ns = l->pre_ns, o.pre_s = l->pre_s;
+}
+// false: a bad text or an outcome outside 0..255
+bool read_last(const hl7c_adt_time_last& t, std::optional<hl7core::TimeStreamState::Last>& out) {
+  out.reset();
+  if (!t.present) return true;
+  if (t.outcome < 0 || t.outcome > 255) return false;
+  hl7core::TimeStreamState::Last l;
+  if (!read_text(t.msh3, l.msh3) || !read_text(t.msh4, l.msh4) || !read_text(t.msh7, l.msh7) || !read_text(t.msh10, l.msh10))
+    return false;
+  l.outcome = static_cast<std::uint8_t>(t.outcome);
+  l.have = t.flags & HL7C_ADT_LAST_HAVE, l.near = t.flags & HL7C_ADT_LAST_NEAR, l.fold = t.flags & HL7C_ADT_LAST_FOLD;
+  l.pre_have = t.flags & HL7C_ADT_LAST_PRE_HAVE, l.pre_second = t.flags & HL7C_ADT_LAST_PRE_SECOND;
+  l.fold_seconds = t.fold_seconds;
+  l.a_ns = t.a_ns, l.first_ns = t.first_ns, l.pre_ns = t.pre_ns, l.pre_s = t.pre_s;
+  out = std::move(l);
+  return true;
+}
+hl7c_adt_time time_of(const hl7core::TimeStreamState::Sender& s) {
+  hl7c_adt_time c{};
+  c.msh3 = text_of(s.msh3), c.msh4 = text_of(s.msh4);
+  c.flags = (s.anchored ? HL7C_ADT_TIME_ANCHORED : 0) | (s.sticky ? HL7C_ADT_TIME_STICKY : 0) |
+            (s.content_second ? HL7C_ADT_TIME_CONTENT_SECOND : 0);
+  c.last_ns = s.last_ns, c.sticky_s = s.sticky_s, c.delay_ns = s.delay_ns, c.delay_at_ns = s.delay_at_ns;
+  c.gap_ns = s.gap_ns, c.gap_at_ns = s.gap_at_ns, c.content_ns = s.content_ns, c.content_s = s.content_s;
+  return c;
+}
+
 bool valid_kind(std::int32_t k) { return k >= HL7C_ADT_PATIENT && k <= HL7C_ADT_ACCOUNT; }
 bool valid_source(std::int32_t s) { return s >= 0 && s <= 255; }
 static_assert(HL7C_ADT_PATIENT == hl7core::AdtSnapshot::patient && HL7C_ADT_VISIT == hl7core::AdtSnapshot::visit &&
@@ -92,6 +130,7 @@ std::int32_t sink_meta(void* lib, const hl7c_adt_meta* m) {
     if (p.has_msh_time) s.position.msh_time_ns = p.msh_time_ns;
     s.position.seq = p.seq;
     if (!read_text(p.control_id, s.position.control_id)) return HL7C_E_ARG;
+    if (!read_last(m->time_last, s.time.last)) return HL7C_E_ARG;   // frugal: ISS-551
     k.meta = true;
     return HL7C_OK;
   });
@@ -163,7 +202,23 @@ std::int32_t sink_top(void* lib, const hl7c_adt_top* t) {
   });
 }
 
-hl7c_adt_sink sink_table(Sink* k) { return {k, sink_meta, sink_group, sink_placement, sink_closed, sink_top}; }
+// frugal: REQ-084
+// frugal: ISS-551  one fold-stream sender of a load
+std::int32_t sink_time(void* lib, const hl7c_adt_time* t) {
+  return sink_call(lib, [&](Sink& k) -> std::int32_t {
+    if (!t || !k.snap || !k.meta) return HL7C_E_ARG;
+    hl7core::TimeStreamState::Sender o;
+    if (!read_text(t->msh3, o.msh3) || !read_text(t->msh4, o.msh4)) return HL7C_E_ARG;
+    o.anchored = t->flags & HL7C_ADT_TIME_ANCHORED, o.sticky = t->flags & HL7C_ADT_TIME_STICKY;
+    o.content_second = t->flags & HL7C_ADT_TIME_CONTENT_SECOND;
+    o.last_ns = t->last_ns, o.sticky_s = t->sticky_s, o.delay_ns = t->delay_ns, o.delay_at_ns = t->delay_at_ns;
+    o.gap_ns = t->gap_ns, o.gap_at_ns = t->gap_at_ns, o.content_ns = t->content_ns, o.content_s = t->content_s;
+    k.snap->time.senders.push_back(std::move(o));
+    return HL7C_OK;
+  });
+}
+
+hl7c_adt_sink sink_table(Sink* k) { return {k, sink_meta, sink_group, sink_placement, sink_closed, sink_top, sink_time}; }
 
 // after the store's load / find_group returned rc: the sink's own failure first (an allocation failure as std::bad_alloc), then rc
 void sink_done(const Sink& k, std::int32_t rc) {
@@ -175,7 +230,7 @@ void sink_done(const Sink& k, std::int32_t rc) {
 // a table the library accepts: the ABI 10 size at least, every callback set
 bool valid_store(const hl7c_adt_store& v) {
   return v.size >= sizeof(hl7c_adt_store) && v.save_begin && v.put_group && v.put_placement && v.put_top && v.save_end && v.load &&
-         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.rollback_closed;
+         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.rollback_closed && v.put_time;
 }
 
 hl7c_adt_closed closed_of(const hl7core::AdtClosedStay& p) {
@@ -243,6 +298,7 @@ void CAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s, std::
   m.hash_rule = s.hash_rule;
   m.visit_id_sources = s.visit_id_sources.data();
   position_of(s.position, m.position);
+  last_of(s.time.last, m.time_last);   // frugal: ISS-551
   store_check(v_.save_begin(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), &m, closed_before_ns));
   try {
     for (const auto& g : s.groups) {
@@ -262,6 +318,10 @@ void CAdtStore::save(std::string_view feed, const hl7core::AdtSnapshot& s, std::
       c.has_t1 = s.tops[i].t1.has_value(), c.t1 = s.tops[i].t1.value_or(0);
       c.has_t2 = s.tops[i].t2.has_value(), c.t2 = s.tops[i].t2.value_or(0);
       store_check(v_.put_top(v_.ctx, &c));
+    }
+    for (const auto& t : s.time.senders) {   // frugal: ISS-551
+      const hl7c_adt_time c = time_of(t);
+      store_check(v_.put_time(v_.ctx, &c));
     }
   } catch (...) {
     v_.save_end(v_.ctx, 0);   // the store discards the partial save; the first failure is reported

@@ -5482,6 +5482,16 @@ string snap_text(const AdtSnapshot& s) {
     l.push_back("place " + p.visit + "|" + p.patient + "|" + p.account + "|" + bed(p.bed) + "|" + t(p.time_ns) + "|" +
                 std::to_string(p.source) + std::to_string(p.placeholder) + std::to_string(p.indexed));
   for (const AdtSnapshot::Top& p : s.tops) l.push_back("top " + t(p.t1) + " " + t(p.t2));
+  // frugal: ISS-551  the fold stream
+  const auto n = [](std::int64_t v) { return std::to_string(v); };
+  for (const TimeStreamState::Sender& x : s.time.senders)
+    l.push_back("time " + x.msh3 + "|" + x.msh4 + "|" + n(x.anchored) + n(x.sticky) + n(x.content_second) + "|" + n(x.last_ns) + " " +
+                n(x.sticky_s) + " " + n(x.delay_ns) + " " + n(x.delay_at_ns) + " " + n(x.gap_ns) + " " + n(x.gap_at_ns) + " " +
+                n(x.content_ns) + " " + n(x.content_s));
+  if (const auto& x = s.time.last)
+    l.push_back("tlast " + x->msh3 + "|" + x->msh4 + "|" + x->msh7 + "|" + x->msh10 + "|" + n(x->outcome) + " " + n(x->have) +
+                n(x->near) + n(x->fold) + " " + n(x->fold_seconds) + " " + n(x->a_ns) + " " + n(x->first_ns) + " " + n(x->pre_have) +
+                n(x->pre_second) + " " + n(x->pre_ns) + " " + n(x->pre_s));
   std::sort(l.begin(), l.end());
   string r = std::to_string(s.format_version) + " " + std::to_string(s.hash_rule) + " pos " + t(s.position.source_offset) + " " +
              s.position.control_id + " " + t(s.position.msh_time_ns) + "\n";
@@ -5629,6 +5639,91 @@ string restore_tail_diffs(const std::shared_ptr<const Site>& site, const std::ve
   }
   return r;
 }
+
+// frugal: verifies ISS-551
+// frugal: verifies REQ-084  a synthetic stream across the 2024-11-03 fall-back fold of America/New_York (emory's zone: 01:00-02:00
+// local twice), every MSH-7 offset-less. Sender A (vitals every 10 min) learns a gap and, from one late message, a delay before the
+// fold, then walks back from 01:55 EDT to 01:00 EST: a fold step, sticky for the second pass. Sender B (ADT moves) is a second
+// sender, out of order in the second pass. Sender C has no MSH-7: rule 5 resolves its fold cells from the content and sets its
+// content flag; its first message is resent at once with the same MSH-10 (the idempotent begin of the message begun last).
+std::vector<string> fold_stream() {
+  const auto at = [](int h, int m) {
+    char b[40];
+    std::snprintf(b, sizeof b, "20241103%02d%02d00", h, m);
+    return string(b);
+  };
+  const auto hdr = [](const string& app, const string& ts, const string& id, const string& type) {
+    return "MSH|^~\\&|" + app + "|FAC|R|R|" + ts + "||" + type + "|" + id + "|P|2.6\r";
+  };
+  const auto oru = [&](const string& app, const string& msh7, const string& id, const string& obr7, const string& obr8,
+                       const std::vector<string>& obx) {
+    string m = hdr(app, msh7, id, "ORU^R01") + kPid + kPv1 + "OBR|1||X|182777000^monitoring of patient^SCT|||" + obr7 + "|" + obr8 +
+               string(13, '|') + "DEV_1\r";
+    for (const string& t : obx) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + t + "\r";
+    return m;
+  };
+  const auto a = [&](int h, int m, const string& pass) {   // sender A at local h:m
+    return oru("APP", at(h, m), "A" + at(h, m).substr(8, 4) + pass, at(h, m), at(h, m + 4), {at(h, m), at(h, m + 3)});
+  };
+  const auto b = [&](const string& ev, int h, int m, const string& bed, const string& pass) {   // sender B
+    const string ts = at(h, m);
+    return hdr("APP2", ts, "B" + ts.substr(8, 4) + pass, "ADT^" + ev) + "EVN|" + ev + "|" + ts + "\rPID|1||P8^^^^MR||DOE^JOHN||19800101|M\r" +
+           "PV1|1|I|" + bed + string(16, '|') + "V8\r";
+  };
+  const string c1 = oru("APP3", "", "C1", at(1, 50), at(1, 10), {at(1, 58), at(1, 59), at(1, 0), at(1, 1)});
+  std::vector<string> s = {a(0, 20, ""), b("A01", 0, 25, kBedY, ""), a(0, 30, ""), a(0, 40, ""), a(0, 30, "L"),   // L: late
+                           b("A08", 0, 45, kBedY, ""), a(0, 50, ""), a(1, 0, ""), b("A08", 1, 5, kBedY, "")};
+  for (int m = 10; m <= 50; m += 10) s.push_back(a(1, m, ""));
+  s.push_back(b("A02", 1, 45, kBedZ, ""));
+  s.push_back(a(1, 55, ""));
+  s.push_back(c1);
+  s.push_back(c1);   // the resend
+  s.push_back(a(1, 0, "S"));   // the clock walks back: the second pass
+  s.push_back(b("A08", 1, 5, kBedZ, "S"));
+  s.push_back(a(1, 10, "S"));
+  s.push_back(oru("APP3", "", "C2", at(1, 10), "", {at(1, 10), at(1, 12)}));
+  s.push_back(a(1, 20, "S"));
+  s.push_back(b("A02", 1, 25, kBedY, "S"));
+  for (int m = 30; m <= 50; m += 10) s.push_back(a(1, m, "S"));
+  s.push_back(a(2, 0, ""));
+  s.push_back(b("A08", 2, 5, kBedY, ""));
+  s.push_back(a(2, 10, ""));
+  return s;
+}
+
+// frugal: verifies ISS-551  for every k (0: before the first message): a session restored at k (adt_import of the snapshot the
+// uninterrupted session exports at k; with_store: adt_load of the checkpoint it saves at k) and fed the rest stores the rows of
+// every output the uninterrupted one stores after k, and ends with the same snapshot (the fold stream included). "" when every k
+// does; else one line per difference.
+string fold_restore_diffs(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, bool with_store) {
+  string r;
+  for (std::size_t k = 0; k <= msgs.size(); ++k) {
+    FakeStore st;
+    Session a(site);
+    if (with_store) a.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+    for (std::size_t i = 0; i < k; ++i) REQUIRE(a.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+    AdtSnapshot s;
+    if (with_store) a.adt_checkpoint();
+    else a.adt_export(s);
+    (void)a.take();
+    for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(a.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+    const string rows_a = canon_of(a.take());
+    AdtSnapshot ea, eb;
+    a.adt_export(ea);
+    Session b(site);
+    if (with_store) {
+      b.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+      REQUIRE(b.adt_load());
+    } else {
+      b.adt_import(s);
+    }
+    for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(b.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+    if (canon_of(b.take()) != rows_a) r += "k=" + std::to_string(k) + ": rows differ\n";
+    b.adt_export(eb);
+    if (snap_text(eb) != snap_text(ea)) r += "k=" + std::to_string(k) + ": state differs\n";
+  }
+  return r;
+}
 }  // namespace
 
 // REQ-084 acceptance: for each corpus file, a session restored from the checkpoint at message k (the first, every 97th, the last) and fed
@@ -5731,6 +5826,9 @@ TEST_CASE("adt restore: a session restored at sampled messages stores the uninte
     }
   // the corpus has no A13: the synthetic streams of restore_tail_streams() put closes and reopens in the replayed tail
   for (const std::vector<string>& msgs : restore_tail_streams()) CHECK(restore_tail_diffs(site, msgs) == "");
+  // frugal: verifies ISS-551  the corpus has no DST fold: a synthetic stream across one, restored at every message (with and
+  // without a store), resolves the fold times of every output as the uninterrupted session does
+  for (const bool with_store : {false, true}) CHECK(fold_restore_diffs(site, fold_stream(), with_store) == "");
   if (files == 0) SKIP("no corpus present");
 }
 
@@ -5741,6 +5839,74 @@ TEST_CASE("adt restore: a session restored at sampled messages stores the uninte
 TEST_CASE("adt restore: an A13 in the replayed tail, the store rolled back by the load", "[bed_rows][req084]") {
   const auto site = emory();
   for (const std::vector<string>& msgs : restore_tail_streams()) CHECK(restore_tail_diffs(site, msgs) == "");
+}
+
+// frugal: verifies ISS-551
+// frugal: verifies REQ-084  the fold stream is in the checkpoint: a session restored at any message of a stream across a DST fall-back
+// fold (inside the fold, between a message and its resend) stores the uninterrupted rows, fold times included, with and without a
+// store. The stream does reach the fold states (a sticky sender, learned delay and gap, a content flag, a message begun last), and
+// it needs the state: a restore that starts a fresh fold stream differs. A time section naming a sender twice (or an outcome out of
+// range) is rejected, the session left as it was.
+TEST_CASE("adt restore: a stream across a DST fold restored at every message resolves the fold as uninterrupted", "[bed_rows][req084][iss551]") {
+  const auto site = emory();
+  const std::vector<string> msgs = fold_stream();
+  for (const bool with_store : {false, true}) {
+    INFO((with_store ? "store" : "no store"));
+    CHECK(fold_restore_diffs(site, msgs, with_store) == "");
+  }
+  Session a(site);
+  std::size_t inside = 0;   // the restore points between the fold step and the end of the second pass
+  AdtSnapshot mid;
+  for (std::size_t i = 0; i < msgs.size(); ++i) {
+    REQUIRE(a.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+    AdtSnapshot s;
+    a.adt_export(s);
+    const auto it = std::find_if(s.time.senders.begin(), s.time.senders.end(), [](const auto& x) { return x.msh3 == "APP"; });
+    if (it != s.time.senders.end() && it->sticky && ++inside == 3) mid = s;
+  }
+  CHECK(inside >= 5);
+  CHECK(terr(a, "fold_second") > 0);
+  AdtSnapshot end;
+  a.adt_export(end);
+  REQUIRE(end.time.senders.size() == 3);   // APP, APP2, APP3 (sorted)
+  CHECK(end.time.senders[0].msh3 == "APP");
+  CHECK((end.time.senders[0].sticky && end.time.senders[0].delay_ns > 0 && end.time.senders[0].gap_ns > 0));
+  CHECK((end.time.senders[2].msh3 == "APP3" && end.time.senders[2].content_s != 0 && !end.time.senders[2].anchored));
+  REQUIRE(end.time.last);
+  CHECK(end.time.last->msh10 == "A0210");
+  // a fresh fold stream at the same point (the time section dropped) resolves the second pass differently
+  {
+    const std::size_t k = msgs.size() - 8;   // after C2 (A sticky; A 01:20 EST next)
+    Session x(site), y(site);
+    for (std::size_t i = 0; i < k; ++i) REQUIRE(x.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+    AdtSnapshot s;
+    x.adt_export(s);
+    (void)x.take();
+    s.time = {};
+    y.adt_import(s);
+    for (std::size_t i = k; i < msgs.size(); ++i) {
+      REQUIRE(x.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+      REQUIRE(y.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+    }
+    CHECK(canon_of(x.take()) != canon_of(y.take()));
+  }
+  // a sender twice, an outcome out of range: std::invalid_argument, the session's ADT state and fold stream as they were
+  const auto snap_of = [](const Session& s) {
+    AdtSnapshot e;
+    s.adt_export(e);
+    return snap_text(e);
+  };
+  Session b(site);
+  b.adt_import(mid);
+  CHECK(snap_of(b) == snap_text(mid));
+  AdtSnapshot bad = end;
+  bad.time.senders.push_back(bad.time.senders.front());
+  CHECK_THROWS_AS(b.adt_import(bad), std::invalid_argument);
+  CHECK(snap_of(b) == snap_text(mid));
+  bad = end;
+  bad.time.last->outcome = 10;
+  CHECK_THROWS_AS(b.adt_import(bad), std::invalid_argument);
+  CHECK(snap_of(b) == snap_text(mid));
 }
 
 // frugal: verifies REQ-084  merge groups survive a restore: an alias still resolves to the surviving ID, in rows and in the state

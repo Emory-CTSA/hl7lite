@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "adt_state.hpp"
+#include "hl7core/parse/parsers/time.hpp"
 
 namespace hl7core::detail {
 
@@ -323,9 +324,10 @@ bool SiteStore::committed(AdtState& st, std::uint64_t seq) {
 // frugal: REQ-084
 void SiteStore::rollback(std::uint64_t after_seq) { store->rollback_closed(feed, after_seq); }
 // frugal: REQ-084  the bound of the closed stays the store drops: the state's closed_lo() (the store needs no clock)
-void SiteStore::save(const AdtState& st, const AdtSnapshot::Position& p) {
+void SiteStore::save(const AdtState& st, const TimeResolver& tr, const AdtSnapshot::Position& p) {
   st.export_snapshot(ck);
   ck.position = p;
+  tr.export_state(ck.time);   // frugal: ISS-551
   store->save(feed, ck, st.closed_lo());
   since = 0;
 }

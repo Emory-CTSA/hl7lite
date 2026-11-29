@@ -131,7 +131,48 @@ string snap_text(const AdtSnapshot& s) {
     r += "place " + p.visit + "|" + p.patient + "|" + p.account + "|" + bed(p.bed) + "|" + t(p.time_ns) + "|" + std::to_string(p.source) +
          std::to_string(p.placeholder) + std::to_string(p.indexed) + "\n";
   for (const AdtSnapshot::Top& p : s.tops) r += "top " + t(p.t1) + " " + t(p.t2) + "\n";
+  // frugal: ISS-551  the fold stream
+  const auto n = [](std::int64_t v) { return std::to_string(v); };
+  for (const TimeStreamState::Sender& x : s.time.senders)
+    r += "time " + x.msh3 + "|" + x.msh4 + "|" + n(x.anchored) + n(x.sticky) + n(x.content_second) + "|" + n(x.last_ns) + " " +
+         n(x.sticky_s) + " " + n(x.delay_ns) + " " + n(x.delay_at_ns) + " " + n(x.gap_ns) + " " + n(x.gap_at_ns) + " " + n(x.content_ns) +
+         " " + n(x.content_s) + "\n";
+  if (const auto& x = s.time.last)
+    r += "tlast " + x->msh3 + "|" + x->msh4 + "|" + x->msh7 + "|" + x->msh10 + "|" + n(x->outcome) + " " + n(x->have) + n(x->near) +
+         n(x->fold) + " " + n(x->fold_seconds) + " " + n(x->a_ns) + " " + n(x->first_ns) + " " + n(x->pre_have) + n(x->pre_second) + " " +
+         n(x->pre_ns) + " " + n(x->pre_s) + "\n";
   return r;
+}
+
+// frugal: ISS-551  vitals of sender A every 10 min across the 2024-11-03 fall-back fold of America/New_York (offset-less MSH-7; a late
+// message teaches a delay, then the clock walks back: a fold step, sticky), and sender C with no MSH-7 (rule 5 from the content, its
+// content flag) whose first message is resent at once with the same MSH-10
+std::vector<string> fold_stream() {
+  const auto at = [](int h, int m) {
+    char b[40];
+    std::snprintf(b, sizeof b, "20241103%02d%02d00", h, m);
+    return string(b);
+  };
+  const auto oru = [&](const string& app, const string& msh7, const string& id, const string& obr7, const std::vector<string>& obx) {
+    string m = "MSH|^~\\&|" + app + "|FAC|R|R|" + msh7 + "||ORU^R01|" + id + "|P|2.6\rPID|1||MRN7^^^^MR||DOE^JANE||19800101|F\r" +
+               "PV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\rOBR|1||X|182777000^monitoring of patient^SCT|||" + obr7 + string(14, '|') +
+               "DEV_1\r";
+    for (const string& t : obx) m += "OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + t + "\r";
+    return m;
+  };
+  const auto a = [&](int h, int m, const string& pass) {
+    return oru("APP", at(h, m), "A" + at(h, m).substr(8, 4) + pass, at(h, m), {at(h, m + 3)});
+  };
+  const string c1 = oru("APP3", "", "C1", at(1, 50), {at(1, 58), at(1, 59), at(1, 0), at(1, 1)});
+  std::vector<string> s = {a(0, 20, ""), a(0, 30, ""), a(0, 40, ""), a(0, 30, "L"), a(0, 50, "")};
+  for (int m = 0; m <= 50; m += 10) s.push_back(a(1, m, ""));
+  s.push_back(a(1, 55, ""));
+  s.push_back(c1);
+  s.push_back(c1);
+  for (int m = 0; m <= 30; m += 10) s.push_back(a(1, m, "S"));
+  s.push_back(oru("APP3", "", "C2", at(1, 10), {at(1, 10), at(1, 12)}));
+  s.push_back(a(2, 0, ""));
+  return s;
 }
 
 string test_path(const string& name) {
@@ -228,6 +269,64 @@ TEST_CASE("adt store: save and load round trip, and a restore continues with the
       AdtSnapshot::Group f;
       CHECK_FALSE(bare->find_group(static_cast<AdtSnapshot::Kind>(g.kind), g.aliases.at(0), f));
     }
+  }
+}
+
+// frugal: verifies ISS-551
+// frugal: verifies REQ-084  the fold stream in the store: for every k of a stream across a DST fall-back fold, a session that loads the
+// checkpoint saved at k and is fed the rest stores the uninterrupted rows (fold times included) and ends with the same snapshot;
+// the time section round-trips field by field (sorted senders, the message begun last; none: NULL columns), and a save replaces it
+// (a feed's senders are its own)
+TEST_CASE("adt store: the fold stream round-trips and a restore inside a DST fold continues with the same rows", "[store][req084][iss551]") {
+  const auto site = emory();
+  const std::vector<string> msgs = fold_stream();
+  for (const Engine& e : engines()) {
+    INFO(e.name);
+    auto st = e.open(test_path(string("fold.") + e.name));
+    for (std::size_t k = 0; k <= msgs.size(); ++k) {
+      INFO("k " << k);
+      Session a(site);
+      a.attach_adt_store(st.get(), "fold", AdtStoreRole::writer);
+      for (std::size_t i = 0; i < k; ++i) REQUIRE(a.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+      a.adt_checkpoint();
+      AdtSnapshot saved, back;
+      a.adt_export(saved);
+      REQUIRE(st->load("fold", back));
+      CHECK(snap_text(back) == snap_text(saved));
+      (void)a.take();
+      for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(a.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+      Session b(site);
+      b.attach_adt_store(st.get(), "fold", AdtStoreRole::writer);
+      REQUIRE(b.adt_load());
+      for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(b.add(msgs[i], static_cast<std::int64_t>(i)).err == SessionErr::ok);
+      CHECK(canon_of(b.take()) == canon_of(a.take()));
+      AdtSnapshot ea, eb;
+      a.adt_export(ea);
+      b.adt_export(eb);
+      CHECK(snap_text(eb) == snap_text(ea));
+      if (k == msgs.size()) {   // the stream reached the fold states
+        REQUIRE(saved.time.senders.size() == 2);
+        CHECK((saved.time.senders[0].sticky && saved.time.senders[0].delay_ns > 0 && saved.time.senders[1].content_s != 0));
+      }
+    }
+    // a section of odd values: no message begun last, empty texts; a later save of another feed leaves it
+    AdtSnapshot s;
+    s.time.senders.push_back({"", "", false, false, true, 0, 0, -1, 0, -1, 0, 7, 8});
+    s.time.senders.push_back({"A^B", "F", true, true, false, -5, 1730613600, 60, -9, 70, 11, 0, 0});
+    AdtSnapshot back;
+    st->save("odd", s, kNoPrune);
+    st->save("fold2", AdtSnapshot{}, kNoPrune);
+    REQUIRE(st->load("odd", back));
+    CHECK(!back.time.last);
+    CHECK(snap_text(back) == snap_text(s));
+    s.time.senders.pop_back();   // a save replaces the feed's senders
+    s.time.last.emplace();
+    s.time.last->msh10 = "X";
+    st->save("odd", s, kNoPrune);
+    REQUIRE(st->load("odd", back));
+    CHECK(snap_text(back) == snap_text(s));
+    REQUIRE(st->load("fold2", back));
+    CHECK((back.time.senders.empty() && !back.time.last));
   }
 }
 
@@ -622,17 +721,24 @@ std::vector<CEngine> c_engines() {
 struct RecSink {
   int metas = 0;
   int32_t fail = HL7C_OK;
-  std::vector<string> groups, placements, closed;
+  std::vector<string> groups, placements, closed, times;   // times: "msh3 msh4 flags" (ISS-551)
+  string last;   // frugal: ISS-551  the meta's time_last: "msh7 msh10 outcome", "-" when absent
   static RecSink& of(void* lib) { return *static_cast<RecSink*>(lib); }
   static string text(const hl7c_text& t) { return string(t.ptr ? t.ptr : "", static_cast<std::size_t>(t.len)); }
   hl7c_adt_sink table() {
     hl7c_adt_sink s{};
     s.lib = this;
-    s.meta = [](void* lib, const hl7c_adt_meta*) -> int32_t {
+    s.meta = [](void* lib, const hl7c_adt_meta* m) -> int32_t {
       RecSink& r = of(lib);
       if (r.fail != HL7C_OK) return r.fail;
       ++r.metas;
+      const hl7c_adt_time_last& l = m->time_last;
+      r.last = l.present ? text(l.msh7) + " " + text(l.msh10) + " " + std::to_string(l.outcome) : string("-");
       return HL7C_OK;
+    };
+    s.time = [](void* lib, const hl7c_adt_time* t) -> int32_t {
+      of(lib).times.push_back(text(t->msh3) + " " + text(t->msh4) + " " + std::to_string(t->flags));
+      return of(lib).fail;
     };
     s.group = [](void* lib, const hl7c_adt_group* g) -> int32_t {
       string r = std::to_string(g->kind) + " " + text(g->surviving);
@@ -740,6 +846,8 @@ TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[s
     CHECK(rec.metas == 1);
     CHECK(rec.groups == std::vector<string>{"1 P0 X0"});
     CHECK(rec.placements == std::vector<string>{"QV0 P0"});
+    CHECK(rec.times == std::vector<string>{"APP FAC " + std::to_string(HL7C_ADT_TIME_ANCHORED)});   // frugal: ISS-551  the reader's sender
+    CHECK(rec.last.rfind("202401", 0) == 0);   // its one message, begun last (MSH-7 with its offset, MSH-10, outcome)
     found = -1;
     REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "X0", 2, &sink, &found) == HL7C_OK);
     CHECK(found == 1);

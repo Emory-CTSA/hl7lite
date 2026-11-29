@@ -12,6 +12,8 @@
 #include <limits>
 #include <cstddef>
 #include <exception>
+#include <stdexcept>
+#include <tuple>
 
 namespace hl7core {
 
@@ -907,6 +909,79 @@ void TimeResolver::reset() {
   parts_ = {};
   scan_committed_ = prev_scan_committed_ = false;
   epoch_ += 2;  // a mark taken before cannot roll back across a reset
+}
+
+namespace {
+// frugal: ISS-551  make_key's inverse: the length-prefixed MSH-3, then MSH-4
+void split_key(const std::string& k, std::string& msh3, std::string& msh4) {
+  std::uint32_t n3 = 0;
+  std::memcpy(&n3, k.data(), sizeof n3);
+  msh3.assign(k, sizeof n3, n3);
+  msh4.assign(k, sizeof n3 + n3);
+}
+}  // namespace
+
+// frugal: REQ-084
+// frugal: ISS-551  what decides later outputs: the sender entries (rule 3 and rule 5 history) and the message begun last (the
+// idempotent begin_message of a resend reads its texts, outcome and anchor, and the rescan its pre-message content flag). The rest is
+// per message (begin_impl clears it) or the zone memo (span_*, msh7_: pure functions of the parser).
+[[gnu::cold]] void TimeResolver::export_state(TimeStreamState& out) const {
+  out = TimeStreamState{};
+  out.senders.reserve(senders_.size());
+  for (const auto& [k, s] : senders_) {
+    TimeStreamState::Sender& o = out.senders.emplace_back();
+    split_key(k, o.msh3, o.msh4);
+    o.anchored = s.anchored, o.sticky = s.sticky, o.content_second = s.content_second;
+    o.last_ns = s.last_ns, o.sticky_s = s.sticky_s;
+    o.delay_ns = s.delay.v_ns, o.delay_at_ns = s.delay.at_ns, o.gap_ns = s.gap.v_ns, o.gap_at_ns = s.gap.at_ns;
+    o.content_ns = s.content_ns, o.content_s = s.content_s;
+  }
+  std::sort(out.senders.begin(), out.senders.end(),
+            [](const auto& a, const auto& b) { return std::tie(a.msh3, a.msh4) < std::tie(b.msh3, b.msh4); });
+  if (!begun_) return;
+  TimeStreamState::Last& l = out.last.emplace();
+  split_key(key_, l.msh3, l.msh4);
+  l.msh7 = begun_msh7_, l.msh10 = begun_msh10_;
+  l.outcome = static_cast<std::uint8_t>(begun_out_);
+  l.have = msg_.have, l.near = msg_.near, l.fold = msg_.fold, l.fold_seconds = msg_.fold_seconds;
+  l.a_ns = msg_.a_ns, l.first_ns = msg_.first_ns;
+  if (pre_have_) l.pre_have = true, l.pre_second = pre_second_, l.pre_ns = pre_ns_, l.pre_s = pre_s_;   // else stale: not read
+}
+
+// frugal: REQ-084
+// frugal: ISS-551  as reset(), then the state; the message begun last is begun and counted (take_counts adds nothing for a resend,
+// as uninterrupted) and has no saved Message (begin_message(const Message&) of the resend sets it)
+[[gnu::cold]] void TimeResolver::import_state(const TimeStreamState& in) {
+  std::unordered_map<std::string, Sender> m;
+  m.reserve(in.senders.size());
+  std::string k;
+  for (const TimeStreamState::Sender& s : in.senders) {
+    make_key(k, s.msh3, s.msh4);
+    Sender x;
+    x.last_ns = s.last_ns, x.sticky_s = s.sticky_s, x.sticky = s.sticky, x.anchored = s.anchored;
+    x.delay = {s.delay_ns < 0 ? -1 : s.delay_ns, s.delay_at_ns};
+    x.gap = {s.gap_ns < 0 ? -1 : s.gap_ns, s.gap_at_ns};
+    x.content_ns = s.content_ns, x.content_s = s.content_s, x.content_second = s.content_second;
+    if (!m.emplace(k, x).second) throw std::invalid_argument("time state: a sender given twice");
+  }
+  if (in.last && in.last->outcome > static_cast<std::uint8_t>(Anchor::ambiguous))
+    throw std::invalid_argument("time state: the last message's outcome is out of range");
+  std::string key;
+  if (in.last) make_key(key, in.last->msh3, in.last->msh4);
+  reset();
+  senders_.swap(m);
+  if (!in.last) return;
+  const TimeStreamState::Last& l = *in.last;
+  key_.swap(key);
+  begun_msh7_ = l.msh7, begun_msh10_ = l.msh10;
+  begun_ = true;
+  begun_out_ = static_cast<Anchor>(l.outcome);
+  msg_ = {};
+  msg_.have = l.have, msg_.near = l.near, msg_.fold = l.fold, msg_.fold_seconds = l.fold_seconds;
+  msg_.a_ns = l.a_ns, msg_.first_ns = l.first_ns;
+  pre_have_ = l.pre_have, pre_second_ = l.pre_second, pre_ns_ = l.pre_ns, pre_s_ = l.pre_s;
+  parts_.begin = begun_out_;
+  parts_.counted_begin = parts_.counted_scan = parts_.counted_ends = true;
 }
 
 // frugal: ISS-268

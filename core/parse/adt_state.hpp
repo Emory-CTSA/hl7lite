@@ -32,6 +32,10 @@
 #include "hl7core/parse/adt_snapshot.hpp"
 #include "hl7core/parse/site_types.hpp"
 
+namespace hl7core {
+class TimeResolver;   // frugal: ISS-551  SiteStore::save exports the fold stream with the ADT state
+}
+
 namespace hl7core::detail {
 
 template <class V>
@@ -712,8 +716,9 @@ struct SiteStore {
   // after a committed message (commit sequence seq): a writer sends the groups its merges left (put_merge), every role its
   // closed-stay rows carrying seq (put_closed); true: this commit reaches checkpoint_every
   bool committed(AdtState& st, std::uint64_t seq);
-  // the checkpoint (since: 0 once saved), with the state's closed_lo() as the bound of the feed's closed stays the store drops
-  void save(const AdtState& st, const AdtSnapshot::Position& p);
+  // the checkpoint (since: 0 once saved), with the state's closed_lo() as the bound of the feed's closed stays the store drops;
+  // frugal: ISS-551  tr: the session's fold stream (AdtSnapshot::time)
+  void save(const AdtState& st, const TimeResolver& tr, const AdtSnapshot::Position& p);
   bool load(AdtSnapshot& s);
   void rollback(std::uint64_t after_seq);   // frugal: REQ-084  the feed's closed rows with a higher seq go (adt_load)
 };

@@ -6,7 +6,8 @@
 //   SqliteAdtStore: feeds in separate processes. Each process opens its own store object on the shared file (WAL mode: one writer
 //   at a time and concurrent readers across processes; a busy timeout, 10 s by default, waits for the write lock). synchronous is
 //   left at SQLite's default FULL (a committed checkpoint survives a power loss). Thread safe too (a mutex).
-// Both use one schema (adt_schema, adt_meta, adt_group_name, adt_feed_group, adt_placement, adt_closed_stay, adt_stale_top),
+// Both use one schema (adt_schema, adt_meta, adt_group_name, adt_feed_group, adt_placement, adt_closed_stay, adt_stale_top,
+// adt_time_sender),
 // created on first open; a file of another schema version is refused (std::runtime_error).
 //   save(feed, s, closed_before_ns): replaces the feed's checkpoint in one transaction (a failed save leaves the previous
 //   checkpoint) and, in it, drops the feed's closed stays that ended before closed_before_ns. The snapshot's groups are kept with
@@ -36,8 +37,9 @@
 namespace hl7store {
 
 // adt_schema.version of the files this library writes (2: adt_closed_stay keyed per (feed, placeholder, key), outside the checkpoint;
-// 3: closed-stay rows versioned by commit sequence, tombstones, adt_meta.seq)
-inline constexpr int kSchemaVersion = 3;
+// 3: closed-stay rows versioned by commit sequence, tombstones, adt_meta.seq; 4: the fold stream, adt_time_sender and adt_meta.tl_*,
+// ISS-551)
+inline constexpr int kSchemaVersion = 4;
 
 namespace detail {
 class SqlAdtStore;   // the shared SQL logic over one engine connection (tools/store/src/sql_store.hpp)

@@ -246,9 +246,14 @@ std::vector<Probe> probes() {
       {"hl7c_adt_position", sizeof(hl7c_adt_position), alignof(hl7c_adt_position),
        {F(hl7c_adt_position, committed), F(hl7c_adt_position, has_msh_time), F(hl7c_adt_position, source_offset),
         F(hl7c_adt_position, msh_time_ns), F(hl7c_adt_position, control_id), F(hl7c_adt_position, seq)}},
+      {"hl7c_adt_time_last", sizeof(hl7c_adt_time_last), alignof(hl7c_adt_time_last),   // ISS-551
+       {F(hl7c_adt_time_last, present), F(hl7c_adt_time_last, outcome), F(hl7c_adt_time_last, flags),
+        F(hl7c_adt_time_last, fold_seconds), F(hl7c_adt_time_last, msh3), F(hl7c_adt_time_last, msh4), F(hl7c_adt_time_last, msh7),
+        F(hl7c_adt_time_last, msh10), F(hl7c_adt_time_last, a_ns), F(hl7c_adt_time_last, first_ns), F(hl7c_adt_time_last, pre_ns),
+        F(hl7c_adt_time_last, pre_s)}},
       {"hl7c_adt_meta", sizeof(hl7c_adt_meta), alignof(hl7c_adt_meta),
        {F(hl7c_adt_meta, format_version), F(hl7c_adt_meta, visit_id_source_count), F(hl7c_adt_meta, hash_rule),
-        F(hl7c_adt_meta, visit_id_sources), F(hl7c_adt_meta, position)}},
+        F(hl7c_adt_meta, visit_id_sources), F(hl7c_adt_meta, position), F(hl7c_adt_meta, time_last)}},
       {"hl7c_adt_group", sizeof(hl7c_adt_group), alignof(hl7c_adt_group),
        {F(hl7c_adt_group, kind), F(hl7c_adt_group, reserved), F(hl7c_adt_group, surviving), F(hl7c_adt_group, aliases),
         F(hl7c_adt_group, alias_count)}},
@@ -265,14 +270,18 @@ std::vector<Probe> probes() {
       {"hl7c_adt_top", sizeof(hl7c_adt_top), alignof(hl7c_adt_top),
        {F(hl7c_adt_top, source), F(hl7c_adt_top, has_t1), F(hl7c_adt_top, has_t2), F(hl7c_adt_top, reserved), F(hl7c_adt_top, t1),
         F(hl7c_adt_top, t2)}},
+      {"hl7c_adt_time", sizeof(hl7c_adt_time), alignof(hl7c_adt_time),   // ISS-551
+       {F(hl7c_adt_time, msh3), F(hl7c_adt_time, msh4), F(hl7c_adt_time, flags), F(hl7c_adt_time, reserved), F(hl7c_adt_time, last_ns),
+        F(hl7c_adt_time, sticky_s), F(hl7c_adt_time, delay_ns), F(hl7c_adt_time, delay_at_ns), F(hl7c_adt_time, gap_ns),
+        F(hl7c_adt_time, gap_at_ns), F(hl7c_adt_time, content_ns), F(hl7c_adt_time, content_s)}},
       {"hl7c_adt_sink", sizeof(hl7c_adt_sink), alignof(hl7c_adt_sink),
        {F(hl7c_adt_sink, lib), F(hl7c_adt_sink, meta), F(hl7c_adt_sink, group), F(hl7c_adt_sink, placement), F(hl7c_adt_sink, closed),
-        F(hl7c_adt_sink, top)}},
+        F(hl7c_adt_sink, top), F(hl7c_adt_sink, time)}},
       {"hl7c_adt_store", sizeof(hl7c_adt_store), alignof(hl7c_adt_store),
        {F(hl7c_adt_store, size), F(hl7c_adt_store, reserved), F(hl7c_adt_store, ctx), F(hl7c_adt_store, save_begin),
         F(hl7c_adt_store, put_group), F(hl7c_adt_store, put_placement), F(hl7c_adt_store, put_top), F(hl7c_adt_store, save_end),
         F(hl7c_adt_store, load), F(hl7c_adt_store, find_group), F(hl7c_adt_store, put_merge), F(hl7c_adt_store, put_closed),
-        F(hl7c_adt_store, find_closed), F(hl7c_adt_store, rollback_closed)}},
+        F(hl7c_adt_store, find_closed), F(hl7c_adt_store, rollback_closed), F(hl7c_adt_store, put_time)}},
   };
 }
 

@@ -37,6 +37,7 @@
 
 #include "hl7core/parse/parsers/message.hpp"
 #include "hl7core/parse/parsers/report.hpp"
+#include "hl7core/parse/parsers/time_state.hpp"
 #include "hl7core/parse/parsers/time_zone.hpp"
 
 namespace hl7core {
@@ -243,6 +244,13 @@ class TimeResolver {
   Mark mark() const { return {epoch_, scan_committed_}; }  // frugal: ISS-267
   bool rollback(Mark m);
   void reset();  // a new stream: no anchor, no senders
+  // frugal: REQ-084
+  // frugal: ISS-551  the stream state as plain data (time_state.hpp), between messages: export_state fills `out` (senders sorted);
+  // import_state replaces the stream with it (as reset(), then the senders and the message begun last), so the next messages
+  // resolve as they would have on the exporting resolver. Cold: a checkpoint's save and load only. import_state throws
+  // std::invalid_argument for a sender given twice or an outcome out of range, leaving the resolver as it was.
+  void export_state(TimeStreamState& out) const;
+  void import_state(const TimeStreamState& in);
   SenderStats sender_stats(std::string_view msh3, std::string_view msh4, std::int64_t at_ns) const;
   const TimeParser& parser() const { return *tp_; }
   // frugal: ISS-269  the stream owner, at the successful end of a message (while its Message is alive): adds the fold anomalies

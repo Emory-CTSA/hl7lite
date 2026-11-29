@@ -1543,7 +1543,7 @@ struct ParsePlanExtractor::SiteLayer {
   [[gnu::cold, gnu::noinline]] void after_commit() {
     if (store_->committed(state_, pos_.seq)) checkpoint();
   }
-  [[gnu::cold, gnu::noinline]] void checkpoint() { store_->save(state_, position()); }
+  [[gnu::cold, gnu::noinline]] void checkpoint() { store_->save(state_, tres_, position()); }   // frugal: ISS-551  with the fold stream
   // frugal: REQ-084  the committed message's offset, MSH-10 and MSH-7: the resume position a checkpoint carries. A short MSH-10
   // (under 16 bytes, the usual case) is one 16-byte copy into pcid_: std::string keeps at least 16 readable bytes at data() (its
   // local buffer, or a heap buffer of capacity over 15); a longer one goes to pos_.control_id. position() puts it together.
@@ -1799,15 +1799,21 @@ void ParsePlanExtractor::reset_adt_state() {
   }
   site_->state_.export_snapshot(out);
   out.position = site_->position();
+  site_->tres_.export_state(out.time);   // frugal: ISS-551  the fold stream
 }
+// frugal: ISS-551  the fold stream is imported into a copy first (a rejected time section changes nothing) and replaces the session's
+// once the ADT state is in (a rejected ADT snapshot leaves the fold stream as it was)
 [[gnu::cold]] void ParsePlanExtractor::adt_import(const AdtSnapshot& in) {
   if (!site_) throw std::logic_error("site: adt_import needs a site extractor");
+  TimeResolver tr = site_->tres_;
+  tr.import_state(in.time);
   try {
     site_->state_.import_snapshot(in);
   } catch (...) {
     site_->gauges();   // a failed import leaves the state cleared (a rejected snapshot: as it was)
     throw;
   }
+  site_->tres_ = std::move(tr);
   site_->pos_ = in.position;
   site_->pcid_n_ = SiteLayer::kPcidLong;   // frugal: REQ-084  the imported MSH-10 is in pos_.control_id
   site_->gauges();

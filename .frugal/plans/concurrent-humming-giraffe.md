@@ -115,6 +115,7 @@ uninterrupted session, for every k sampled on the corpus files.
 - Instruction screen vs 59725174, no store attached: every Session row at or below base (adt g100 0.9987); extractor rows 1.000.
   The cycle flags pstat raised (mixed, hl7-2-large store) wait for gate.py timed pairs in the quiet-machine batch.
 - Audit lines "DuckDbAdtStore ... SqliteAdtStore" and "`tools/migrate_setup.sh --store`" are done in cfdb9a9 (part of ISS-496).
+- ISS-551 (owner 2026-11-29: phase E): the checkpoint carries the fold stream (`AdtSnapshot::time`: per-sender fold history and the message begun last; C `hl7c_adt_time`, `put_time`, `hl7c_adt_meta.time_last`; hl7store schema 4); restores inside a DST fold equal the uninterrupted rows.
 
 ## Verification
 - New ctest `core:adt_restore`: for each of the 9 corpus files (as `[adt_replay]`, `eval/tests/core/session_test.cpp:5052`),

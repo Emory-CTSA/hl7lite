@@ -131,6 +131,69 @@ def test_restart_round_trip(prof, tmp_path, Store, name):
         gc.collect()
 
 
+def _fold_stream():
+    """ISS-551: vitals of sender APP every 10 min across the 2024-11-03 fall-back fold of America/New_York (the Emory zone;
+    offset-less MSH-7; a late message teaches a delay, then the clock walks back from 01:55 EDT to 01:00 EST: a fold step, sticky),
+    and sender APP3 with no MSH-7 (rule 5 from the content) whose first message is resent at once with the same MSH-10"""
+    def at(h, m):
+        return f"20241103{h:02d}{m:02d}00"
+
+    def oru(app, msh7, cid, obr7, obx):
+        s = [f"MSH|^~\\&|{app}|FAC|R|R|{msh7}||ORU^R01|{cid}|P|2.6", "PID|1||MRN7^^^^MR||DOE^JANE||19800101|F",
+             "PV1|1|I|EUH-4TN-T434||||||||||||||||VPV1",
+             f"OBR|1||X|182777000^monitoring of patient^SCT|||{obr7}" + "|" * 14 + "DEV_1"]
+        s += [f"OBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||{t}" for t in obx]
+        return "\r".join(s)
+
+    def a(h, m, p=""):
+        return oru("APP", at(h, m), f"A{h:02d}{m:02d}{p}", at(h, m), [at(h, m + 3)])
+
+    c1 = oru("APP3", "", "C1", at(1, 50), [at(1, 58), at(1, 59), at(1, 0), at(1, 1)])
+    v = [a(0, 20), a(0, 30), a(0, 40), a(0, 30, "L"), a(0, 50)] + [a(1, m) for m in range(0, 60, 10)] + [a(1, 55), c1, c1]
+    v += [a(1, m, "S") for m in range(0, 40, 10)] + [oru("APP3", "", "C2", at(1, 10), [at(1, 10), at(1, 12)]), a(2, 0)]
+    return v
+
+
+# frugal: verifies ISS-551
+# frugal: verifies REQ-084  restart inside a DST fold: the checkpoint carries the fold stream (per sender history, the message begun
+# last), so a Session restored at any message of a stream across the fall-back fold, on a newly opened store, stores the rows of an
+# uninterrupted run (fold times included); no new Python API
+@pytest.mark.parametrize("Store,name", ENGINES)
+def test_restart_round_trip_across_dst_fold(prof, tmp_path, Store, name):
+    msgs = _fold_stream()
+    path = tmp_path / f"fold.{name}"
+    plain = hc.Session(prof)
+    for i, m in enumerate(msgs):
+        assert plain.add(m, i).error is None
+    whole = _rows(plain.take())
+    assert any(whole.values())
+    for k in range(len(msgs) + 1):
+        st = Store(path)
+        a = hc.Session(prof)
+        a.attach_adt_store(st, f"fold-{k}", writer=True)
+        for i in range(k):
+            assert a.add(msgs[i], i).error is None
+        a.adt_checkpoint()
+        del a, st  # the "process" ends
+        gc.collect()
+        st2 = Store(path)
+        b = hc.Session(prof)
+        b.attach_adt_store(st2, f"fold-{k}", writer=True)
+        assert b.adt_load() is True
+        assert b.adt_position.seq == k
+        for i in range(k, len(msgs)):
+            assert b.add(msgs[i], i).error is None
+        rows_b = _rows(b.take())
+        plain = hc.Session(prof)  # the uninterrupted run's rows after k
+        for i, m in enumerate(msgs):
+            assert plain.add(m, i).error is None
+            if i == k - 1:
+                plain.take()
+        assert rows_b == _rows(plain.take()), k
+        del b, st2
+        gc.collect()
+
+
 # frugal: verifies REQ-084  closed stays live in the store (owner 2026-11-29): an A13 within the window reopens the stay through the
 # store, in either role (its later closing row carries A01's start); with no store, or past the window (Session(...,
 # adt_closed_window_ns=)), it starts a new stay; the window must be a non-negative int

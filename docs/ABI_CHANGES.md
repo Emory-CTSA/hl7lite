@@ -94,6 +94,18 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   `hl7c_adt_closed` 152, `hl7c_adt_position` 48, `hl7c_adt_meta` 72). `abi_surface.txt` regenerated with
   `abi_surface_update_breaking` (ABI 10 unreleased) and `compat/abi10/` re-pinned (the live header copied, `compat_client.c`
   following the new table); hl7store schema version 3. Python `AdtPosition.seq`.
+- Changed again before ABI 10 shipped (ISS-551, owner 2026-11-29: the fold stream in the checkpoint, so a session restored inside
+  a DST fold resolves fold times as the uninterrupted one): `hl7c_adt_time` (one per fold-stream sender: MSH-3, MSH-4, flags
+  `HL7C_ADT_TIME_ANCHORED/STICKY/CONTENT_SECOND` (1, 2, 4), last anchor, sticky fold window, learned delay and gap with their
+  times (-1: none), rule 5 content flag; size 104), `hl7c_adt_time_last` (the message begun last: present, outcome, flags
+  `HL7C_ADT_LAST_HAVE/NEAR/FOLD/PRE_HAVE/PRE_SECOND` (1, 2, 4, 8, 16), fold seconds, MSH-3/4/7/10 texts, anchor, MSH-7's first
+  occurrence, the content flag before the message; size 112) appended to `hl7c_adt_meta` as `time_last` (size 184);
+  `put_time(ctx, t)` appended to `hl7c_adt_store` (one call per sender after the tops; size 112, required) and `time(lib, t)` to
+  `hl7c_adt_sink` (load; size 56). A load naming a sender twice, or an outcome above 9, is rejected (`HL7C_E_STORE`, -1; above
+  255 the sink refuses it, `HL7C_E_ARG`). `abi_surface.txt` regenerated with `abi_surface_update_breaking`, `compat/abi10/`
+  re-pinned (live header copied; `compat_client.c` puts and checks the time records). C++ `AdtSnapshot::time`
+  (`hl7core::TimeStreamState`, `hl7core/parse/parsers/time_state.hpp`), `TimeResolver::export_state` / `import_state`; hl7store
+  schema version 4 (`adt_time_sender`, `adt_meta.tl_*`). Python: no new API (the checkpoint carries it).
 - Added, the closed window (owner 2026-11-29: a session option, default 24 h of message time):
   `hl7c_session_set_adt_closed_window(s, window_ns)` and `hl7c_parse_plan_extractor_set_adt_closed_window(e, window_ns)`
   (`HL7C_E_ARG` position 1 for a negative window, 0 for NULL or a plan extractor); C++ `SessionOptions::adt_closed_window_ns`,

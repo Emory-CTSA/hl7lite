@@ -88,9 +88,11 @@ class Session {
   // belongs to one ordered stream of messages (one Session per stream; plan adt-mrg 3.4, 3.5)
   void reset_adt_state();
   // frugal: REQ-084  a checkpoint of the ADT state (hl7core/parse/adt_snapshot.hpp): groups, open placements, stale-rule times and
-  // the last committed message's position (closed stays live in the store only). adt_import clears the state and rebuilds it from one; the caller
+  // the last committed message's position (closed stays live in the store only), and the fold stream (AdtSnapshot::time, ISS-551:
+  // the DST fold history per sender, as reset_stream() would clear it). adt_import clears the state and rebuilds it from one; the caller
   // then re-feeds the messages after the position. std::invalid_argument for another format_version, hash_rule or visit_id_sources
-  // or an inconsistent snapshot (the state is then left cleared, or as it was when the version checks fail). Between messages.
+  // or an inconsistent snapshot (the state is then left cleared, or as it was when the version checks fail or the time section names
+  // a sender twice or an outcome out of range). Between messages.
   void adt_export(AdtSnapshot& out) const;
   void adt_import(const AdtSnapshot& in);
   // frugal: REQ-084

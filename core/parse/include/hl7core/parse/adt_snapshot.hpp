@@ -8,6 +8,8 @@
 //   when it closes (AdtStore::put_closed), and an A13 looks its stay up there (find_closed).
 //   tops: the stale rule's two newest message times per source (V2bSource order), so a restored state confirms placements as the
 //   uninterrupted one does.
+//   time (ISS-551): the session's fold stream (TimeResolver, hl7core/parse/parsers/time_state.hpp): per sender the DST fold
+//   history, and the message begun last, so a restored session resolves fold times as the uninterrupted one does.
 // frugal: REQ-084
 // frugal: DES-059
 #pragma once
@@ -17,6 +19,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "hl7core/parse/parsers/time_state.hpp"
 
 namespace hl7core {
 
@@ -68,6 +72,8 @@ struct AdtSnapshot {
     std::optional<std::int64_t> t1, t2;   // the newest message time of the source, the newest of another message
   };
   std::vector<Top> tops;   // per source (adt, pid, obx)
+
+  TimeStreamState time;   // frugal: ISS-551  the fold stream (empty: a fresh stream)
 };
 
 // frugal: REQ-084  a stay as it closed (owner 2026-11-29: kept in the store only, per feed, for an A13 within the closed window).

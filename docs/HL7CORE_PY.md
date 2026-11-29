@@ -396,9 +396,15 @@ closes it at the end of the block (the same error if a Session still holds it th
   all); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns, seq)`, the last committed message
   (after a load: the checkpoint's; `source_offset` is the one given to `add`/`add_list`; `seq` the commit sequence). After a
   restart, load, then re-feed the messages after `adt_position`.
+- The checkpoint also carries the session's fold stream (ISS-551; the DST fold resolution of offset-less times, DES-049): per
+  sender (MSH-3 + MSH-4) its last MSH-7 anchor, whether it walked back into a fold's second occurrence, its learned delay and gap,
+  and its rule 5 content flag, plus the last message begun (so a resend of it right after the restart is the no-op it would have
+  been). A session loaded at any message, inside a fall-back fold too, resolves fold times as the uninterrupted one. No call of
+  its own: `adt_checkpoint`/`adt_load` save and load it with the ADT state (`reset_stream()` still clears it). Stores of
+  schema 3 are refused (schema 4 adds the table `adt_time_sender` and the `tl_*` columns of `adt_meta`).
 - Errors raise `hl7core.StoreError` (an `Error`): `.detail` is the store's message (e.g. `put_merge: database is locked`); `.code`
   the store call's code (8 a database error), -1 for a checkpoint the library rejects (another format version, hash rule or
-  `visit_id_sources`); for `add`/`add_list`, `.committed` is False when a reader's lookup or an A13's closed-stay lookup failed
+  `visit_id_sources`, a fold-stream sender given twice); for `add`/`add_list`, `.committed` is False when a reader's lookup or an A13's closed-stay lookup failed
   (the message was rolled back: add it again) and True when the merge send, a closed-stay send, or a
   `checkpoint_every` save failed after the commit (the rows are stored; a due
   checkpoint is retried at the next commit); `add_list` also gives `.index` (earlier messages stay added) and `.outcomes`, an

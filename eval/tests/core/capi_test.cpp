@@ -2083,6 +2083,8 @@ struct MemCheckpoint {
   std::vector<MemGroup> groups;
   std::vector<MemStay> placements;
   std::vector<hl7c_adt_top> tops;
+  std::array<std::string, 4> last;   // frugal: ISS-551  meta.time_last's texts (msh3, msh4, msh7, msh10)
+  std::vector<std::pair<hl7c_adt_time, std::array<std::string, 2>>> times;   // the fold-stream senders, texts owned
 };
 using MemClosedKey = std::tuple<std::string, int32_t, std::string, uint64_t>;   // feed, placeholder, key, seq
 struct MemStore {
@@ -2129,6 +2131,13 @@ int32_t mem_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c
   st.staged.meta = *m;
   st.staged.vis.assign(m->visit_id_sources, m->visit_id_sources + m->visit_id_source_count);
   st.staged.control_id = own(m->position.control_id);
+  const hl7c_adt_time_last& l = m->time_last;
+  st.staged.last = {own(l.msh3), own(l.msh4), own(l.msh7), own(l.msh10)};
+  return HL7C_OK;
+}
+// frugal: ISS-551
+int32_t mem_put_time(void* ctx, const hl7c_adt_time* t) {
+  mem(ctx).staged.times.push_back({*t, {own(t->msh3), own(t->msh4)}});
   return HL7C_OK;
 }
 int32_t mem_put_group(void* ctx, const hl7c_adt_group* g) {
@@ -2209,6 +2218,8 @@ int32_t mem_load(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_s
   hl7c_adt_meta m = c.meta;
   m.visit_id_sources = c.vis.data();
   m.position.control_id = view(c.control_id);
+  m.time_last.msh3 = view(c.last[0]), m.time_last.msh4 = view(c.last[1]), m.time_last.msh7 = view(c.last[2]);
+  m.time_last.msh10 = view(c.last[3]);
   if (int32_t rc = sink->meta(sink->lib, &m)) return rc;
   for (const MemGroup& g : c.groups) {
     std::vector<hl7c_text> a;
@@ -2223,6 +2234,11 @@ int32_t mem_load(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_s
   }
   for (const hl7c_adt_top& t : c.tops)
     if (int32_t rc = sink->top(sink->lib, &t)) return rc;
+  for (const auto& [t, s] : c.times) {   // frugal: ISS-551
+    hl7c_adt_time r = t;
+    r.msh3 = view(s[0]), r.msh4 = view(s[1]);
+    if (int32_t rc = sink->time(sink->lib, &r)) return rc;
+  }
   return HL7C_OK;
 }
 int32_t mem_find_group(void* ctx, int32_t kind, const char* text, int64_t text_len, const hl7c_adt_sink* sink, int32_t* found) {
@@ -2253,7 +2269,8 @@ int32_t mem_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t su
 
 MemStore::MemStore() {
   table = {sizeof(hl7c_adt_store), 0,        this,           mem_save_begin, mem_put_group,   mem_put_placement, mem_put_top,
-           mem_save_end,           mem_load, mem_find_group, mem_put_merge,  mem_put_closed, mem_find_closed, mem_rollback_closed};
+           mem_save_end,           mem_load, mem_find_group, mem_put_merge,  mem_put_closed, mem_find_closed, mem_rollback_closed,
+           mem_put_time};
 }
 
 // an ADT message of patient pid3 (MRG prior patient mrg), PV1-3 bed and PV1-19 visit at 2024-01-02 <hhmm> -05:00; control ID C<hhmm>
@@ -2372,6 +2389,75 @@ TEST_CASE("c abi 10: checkpoint and load through an in-memory hl7c_adt_store con
   hl7c_session_free(a);
   hl7c_session_free(b);
   hl7c_session_free(c);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies ISS-551
+// frugal: verifies REQ-084  the fold stream through the C table: vitals of one sender every 10 min across the 2024-11-03 fall-back fold
+// of America/New_York (offset-less MSH-7; one late message teaches a delay), checkpointed in the second pass: the save puts one
+// hl7c_adt_time per sender (sticky, delay and gap learned) and the meta's time_last; a session loading it and fed the rest stores
+// the uninterrupted batches (fold times included). A load pushing a sender twice is rejected (HL7C_E_STORE, -1); an outcome past
+// 255 is refused by the sink (HL7C_E_STORE, position HL7C_E_ARG).
+TEST_CASE("c abi 10: the fold stream through the hl7c_adt_store table", "[capi][bed][req084][iss551]") {
+  hl7c_site* p = load_emory();
+  const auto at = [](int h, int m) {
+    char b[40];
+    std::snprintf(b, sizeof b, "20241103%02d%02d00", h, m);
+    return std::string(b);
+  };
+  const auto oru = [&](int h, int m, const std::string& pass) {
+    const std::string t = at(h, m);
+    return "MSH|^~\\&|APP|FAC|R|R|" + t + "||ORU^R01|A" + t.substr(8, 4) + pass +
+           "|P|2.6\rPID|1||MRN7^^^^MR||DOE^JANE||19800101|F\rPV1|1|I|EUH-4TN-T434||||||||||||||||VPV1\r"
+           "OBR|1||X|182777000^monitoring of patient^SCT|||" + t + "|" + at(h, m + 4) + std::string(13, '|') +
+           "DEV_1\rOBX|1|NM|147842^MDC_ECG_HEART_RATE^MDC||72|bpm||||||||" + at(h, m + 3) + "\r";
+  };
+  std::vector<std::string> msgs = {oru(0, 20, ""), oru(0, 30, ""), oru(0, 40, ""), oru(0, 30, "L"), oru(0, 50, "")};
+  for (int m = 0; m <= 50; m += 10) msgs.push_back(oru(1, m, ""));
+  msgs.push_back(oru(1, 55, ""));
+  for (int m = 0; m <= 50; m += 10) msgs.push_back(oru(1, m, "S"));   // the second pass: a fold step, then sticky
+  const std::size_t k = 15;   // after 01:20 EST
+  MemStore st;
+  hl7c_session *a = nullptr, *b = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &a).code == HL7C_OK);
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &b).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(a, &st.table, "feed", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+  for (std::size_t i = 0; i < k; ++i) REQUIRE(add_at(a, msgs[i], static_cast<int64_t>(i)).code == HL7C_OK);
+  REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);
+  MemCheckpoint& c = st.ck["feed"];
+  REQUIRE(c.times.size() == 1);
+  const hl7c_adt_time& t = c.times[0].first;
+  CHECK(c.times[0].second == std::array<std::string, 2>{"APP", "FAC"});
+  CHECK(t.flags == (HL7C_ADT_TIME_ANCHORED | HL7C_ADT_TIME_STICKY));
+  CHECK((t.delay_ns > 0 && t.gap_ns > 0 && t.sticky_s == 1730613600 && t.reserved == 0));
+  CHECK(c.meta.time_last.present == 1);
+  CHECK((c.meta.time_last.flags & (HL7C_ADT_LAST_HAVE | HL7C_ADT_LAST_FOLD)) == (HL7C_ADT_LAST_HAVE | HL7C_ADT_LAST_FOLD));
+  CHECK(c.meta.time_last.fold_seconds == 3600);
+  CHECK(c.last[2] == "20241103012000");
+  CHECK(c.last[3] == "A0120S");
+  Taken t0;
+  take_all(a, t0);
+  for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(add_at(a, msgs[i], static_cast<int64_t>(i)).code == HL7C_OK);
+  REQUIRE(hl7c_session_attach_adt_store(b, &st.table, "feed", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+  int32_t loaded = 0;
+  REQUIRE(hl7c_session_adt_load(b, &loaded).code == HL7C_OK);
+  REQUIRE(loaded == 1);
+  for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(add_at(b, msgs[i], static_cast<int64_t>(i)).code == HL7C_OK);
+  Taken ta, tb;
+  take_all(a, ta);
+  take_all(b, tb);
+  CHECK(spans_of(ta) == spans_of(tb));
+  // a sender twice: the checkpoint is rejected, the session unchanged
+  c.times.push_back(c.times[0]);
+  hl7c_status s = hl7c_session_adt_load(b, &loaded);
+  CHECK((s.code == HL7C_E_STORE && s.position == -1 && loaded == 0));
+  CHECK(position(b).seq == msgs.size());
+  c.times.pop_back();
+  c.meta.time_last.outcome = 300;   // out of range: the sink refuses the meta (HL7C_E_ARG, passed on as the store's code)
+  s = hl7c_session_adt_load(b, &loaded);
+  CHECK((s.code == HL7C_E_STORE && s.position == HL7C_E_ARG && loaded == 0));
+  hl7c_session_free(a);
+  hl7c_session_free(b);
   hl7c_site_free(p);
 }
 
