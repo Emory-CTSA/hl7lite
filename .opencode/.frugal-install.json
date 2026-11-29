@@ -127,6 +127,7 @@
           "[\"permission\", \"bash\", \"frugal results *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal resume *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal reuse *\"]": "allow",
+          "[\"permission\", \"bash\", \"frugal review *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal scaffold list *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal select *\"]": "allow",
           "[\"permission\", \"bash\", \"frugal stack *\"]": "allow",
@@ -157,6 +158,6 @@
       }
     }
   },
-  "frugal_version": "0.3.8",
+  "frugal_version": "0.4.0",
   "schema": 1
 }
