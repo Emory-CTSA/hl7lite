@@ -123,9 +123,10 @@ Gate outcome after the timing batch: TBD.
 ## Timing results
 | check | result |
 |---|---|
-| gate.py reg (extraction rows) vs f09ea83 | TBD |
-| ISS-436 instruction A/B, parse/get/validate | TBD |
-| ISS-415 cycle gate | TBD |
+| Phase D -> E record, pstat f09ea83 vs 461ffbe (2026-11-29; a record, not a pass/fail gate; instructions B/A, cycles B/A) | realistic stays: stays-vitals g100 0.870 / 0.871, g1 0.771 / 0.822; stays-mixed g100 0.921 / 0.931, g1 0.840 / 0.878. synth_churn (a bed change every message): vitals g100 1.160 / 1.259, g1 0.967 / 1.067; mixed g100 1.097 / 1.165, g1 0.984 / 1.068; waveform g100 1.076 / 1.158, g1 0.992 / 1.055. Extractor (bed) rows 0.997-0.999; mixed parse 0.975, get 1.056; hl7-2-large parse 1.028, get 0.365 (tmp/phase-e-record.log; the first gate.py reg run, before ISS-562/563/564, failed its screen and led to the cost walk) |
+| ISS-415 item gate, 1485b2b vs 460ed7d (keep, Session rows) | instructions -0.2..-0.6%; cycles not lower (mixed g1 med 1.011, vitals g1 1.018: FAIL clear after 5 pairs); other rows equal instructions. Host busy 3-33% during pairs |
+| ISS-436 item gate, 4419b97 vs 772061f (keep, get rows) | hl7-2-large get instructions 0.366 (cycles 0.374); mixed get 1.074 (FAIL screen: short messages pay about 96 instructions more per get); hl7-2-large parse 1.047 (accepted by the owner), mixed parse 1.003 |
+| ISS-416 item gate, 0ca2c30 (e708511 with ISS-416 reverted) vs e708511 (keep, store rows) | mixed store instructions 0.991, cycles med 0.996 (inconclusive at 9 pairs); hl7-2-large store 1.000; every other row equal instructions, cycles within the layout band or unclear |
 | tree/4 and hl7core-py rows rerun | TBD |
 | test_matrix.sh (7 presets), slow, bench, packaging | 2026-11-27 on the Xeon E3-1230 v5 LXC machine, GCC 15.2, cores 0-3: matrix 7/7 PASS (scalar, sse2, x86-64-v2, asan, tsan 720; asan-avx2 721; test-avx2 684, after the GCC 15 false-positive fixes in c9c7754); full suite 2226 passed; slow pytest 13 passed, slow ctest 6/6; bench 923 passed, 1 failed (`test_records_row_carries_the_checksum[java]`, passes alone: load-sensitive at `--budget 0.05`); packaging PASS; `--remap-due` done |
 
