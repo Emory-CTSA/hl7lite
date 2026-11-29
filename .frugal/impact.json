@@ -17,7 +17,7 @@
   {"name": "profile", "tests": ["eval/tests/core/profile_tool_test.cpp"], "srcs": ["tools/codegen/profile/cli.cpp", "tools/codegen/profile/main.cpp", "tools/codegen/profile/profile_yaml.*", "eval/parity/profile_parity.py"], "depends_on": ["core"]},
   {"name": "schemagen", "srcs": ["tools/codegen/schemagen/*"], "shared": ["eval/tests/core/schemagen/*"], "depends_on": []},
   {"name": "spec-tools", "shared": ["tools/codegen/data/*", "eval/tests/python/unit/hl7spec_mini.py", "profiles/hl7/hl7_messages/*", "profiles/hl7/hl7_messages/*/*"], "depends_on": [], "tests": ["eval/tests/python/unit/test_hl7_messages.py", "eval/tests/python/unit/test_code_tables.py", "eval/tests/python/unit/test_e2e_report.py", "eval/tests/python/unit/test_engine_ids.py", "eval/tests/python/unit/test_engine_parity.py", "eval/tests/python/unit/test_engine_policy.py", "eval/tests/python/unit/test_field_rules.py", "eval/tests/python/unit/test_generator_lock_guard.py", "eval/tests/python/unit/test_hl7_field_types.py", "eval/tests/python/unit/test_hl7_reports.py", "eval/tests/python/unit/test_hl7_spec_live.py", "eval/tests/python/unit/test_hl7_structures.py"]},
-  {"name": "digit-stats", "tests": ["eval/tests/python/unit/test_digit_stats.py", "eval/tests/python/unit/test_loc_stats.py"], "srcs": ["eval/stats/*"], "depends_on": ["core", "spec-tools"]},
+  {"name": "digit-stats", "tests": ["eval/tests/python/unit/test_digit_stats.py", "eval/tests/python/unit/test_loc_stats.py"], "srcs": ["eval/stats/CMakeLists.txt", "eval/stats/*.cpp"], "depends_on": ["core", "spec-tools"]},
   {"name": "pybind", "tests": ["eval/tests/bindings/python/test_abi.py", "eval/tests/bindings/python/test_bench_eq_extract.py", "eval/tests/bindings/python/test_bench_extras.py", "eval/tests/bindings/python/test_canonical.py", "eval/tests/bindings/python/test_conformance.py", "eval/tests/bindings/python/test_e2e.py", "eval/tests/bindings/python/test_extract.py", "eval/tests/bindings/python/test_message.py", "eval/tests/bindings/python/test_pybuild_import.py", "eval/tests/bindings/python/test_scan_pure.py", "eval/tests/bindings/python/test_validate.py", "eval/tests/python/hl7core_py/test_batch_buffers.py", "eval/tests/python/hl7core_py/test_pybuild_probe.py", "eval/tests/python/hl7core_py/test_scan.py", "eval/tests/python/hl7core_py/test_session.py", "eval/tests/python/hl7core_py/test_store.py", "eval/tests/python/hl7core_py/test_testing.py", "eval/tests/python/hl7core_py/test_threading.py", "eval/tests/python/unit/test_pybuild_guard.py", "eval/tests/python/unit/test_python_env.py"],
    "srcs": ["bindings/python/hl7core/*"],
    "surface": ["bindings/python/hl7core/__init__.py", "bindings/python/hl7core/session.py", "bindings/python/src/bench.cpp"],
@@ -41,7 +41,8 @@
   {"name": "packaging", "runner": "ctest", "tests": ["eval/tests/python/test_packaging_guard.py"], "shared": ["cmake/*", "eval/tests/python/packaging/*", "bindings/python/pyproject.toml", "tools/build_store_wheel.sh"], "depends_on": []},
   {"name": "test-infra", "tests": ["eval/tests/python/test_conftest_exit.py", "eval/tests/python/test_impact_policy.py", "eval/tests/python/unit/test_conftest_baseline.py", "eval/tests/python/unit/test_conftest_refs_dir.py", "eval/tests/python/unit/test_test_matrix.py"], "srcs": ["eval/perf/test_matrix.sh"], "depends_on": []},
   {"name": "migration-note", "tests": ["eval/tests/python/test_migration_note.py"], "shared": ["docs/MIGRATION.md", "docs/HL7CORE_PY.md"], "depends_on": ["pybind"]},
-  {"name": "agent-worktree", "tests": ["eval/tests/python/test_tools_agent_worktree.py"], "depends_on": []}
+  {"name": "agent-worktree", "tests": ["eval/tests/python/test_tools_agent_worktree.py"], "depends_on": []},
+  {"name": "adt-feed-counts", "tests": ["eval/tests/python/test_adt_feed_counts.py"], "srcs": ["eval/stats/adt_feed_counts.py"], "depends_on": ["pybind"]}
  ],
  "integration": {},
  "impl_seeds": {},
@@ -74,6 +75,7 @@
   "eval/benches/runners/hl7core/records.hpp": "bench-hl7core",
   "eval/stats/CMakeLists.txt": "digit-stats",
   "eval/stats/digit_stats.cpp": "digit-stats",
+  "eval/stats/adt_feed_counts.py": "adt-feed-counts",
   "eval/benches/runners/dotnet/Hl7Bench.csproj": "bench-ext-dotnet",
   "eval/benches/runners/dotnet/Program.cs": "bench-ext-dotnet",
   "eval/benches/runners/dotnet/global.json": "bench-ext-dotnet",

@@ -138,3 +138,19 @@ Compare against hl7lite extract at 1 thread (25.3 MB/s on ADT, 27.1 MB/s on mixe
 |---|---|---|---|
 | adt | to be filled from the user's run | | |
 | mixed | to be filled from the user's run | | |
+
+### ADT feed counts (ISS-558, to run by the data owner)
+
+Counts for the ADT store defaults (`adt_closed_window_ns`, the merge-group cap of ISS-552): the A03 -> A13 delay per visit,
+merges per day by event, and the time from a merge to the last message that still names the prior ID. The output is counts
+only (no ID, name, message text or hash; dates only as the first and last MSH-7 day), so it can be pasted into a session.
+
+```
+cmake --build build
+python eval/stats/adt_feed_counts.py --site profiles/sites/emory.profile.json ADT_DIR [ADT_FILE...] [--zone ZONE] [--glob '*.hl7'] [--json]
+```
+
+The paths are one ordered feed (directories recursive, files in name order), read one file at a time; hl7core comes from
+`build/python` unless it is installed or on `PYTHONPATH` (`--build TREE` picks another tree). `--zone` replaces the site zone
+for MSH-7 and the calendar days. The script's docstring defines each count; the synthetic check is
+`eval/tests/python/test_adt_feed_counts.py`.
