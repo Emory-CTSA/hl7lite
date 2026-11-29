@@ -284,13 +284,66 @@ def test_corpus_sized_by_measured_rate_cycles_past_the_end(tmp_path):
     src = tmp_path / "c.hl7"
     src.write_text("MSH|1\rPID|1\n\nMSH|2\n\nMSH|3\n")
     recs = ["MSH|1\rPID|1", "MSH|2", "MSH|3"]
-    assert gate.write_cycled(src, 7, tmp_path / "o.hl7") == 7
+    assert gate.write_cycled(src, 7, tmp_path / "o.hl7", shift=False) == 7
     assert list(gate._records(str(tmp_path / "o.hl7"))) == (recs * 3)[:7]
     rows = _rows("reg")[:1]
-    rows[0].path = src
+    rows[0].path = tmp_path / "ts.hl7"   # a synth corpus row shifts its copies (ISS-562): MSH-7 in the generator's shape
+    rows[0].path.write_text(_feed(3))
     rate = 4000 / gate.PASS_S  # msgs/s: one PASS_S pass = 4000 messages
     gate.size_rows(rows, lambda r, p: rate, tmp_path, log=lambda *a, **k: None)
     assert rows[0].path != src and len(gate._records(str(rows[0].path))) == 4000
+
+
+def _feed(n):
+    """n synthetic ORU messages, one minute apart, in the synthetic generator's timestamp shape (MSH-7, OBR-7, OBX-14)."""
+    return "\n\n".join(f"MSH|^~\\&|S|H|R|H|203001010{i // 60}{i % 60:02d}00-0500||ORU^R01|{i}|P|2.3\rPID|1|M{i}|M{i}\r"
+                       f"OBR|1||O|C|||203001010{i // 60}{i % 60:02d}00-0500\rOBX|1|NM|C||5|u||N|||F|||203001010{i // 60}{i % 60:02d}00-0500"
+                       for i in range(n)) + "\n"
+
+
+def _msh7(path):
+    return [pstat._wall(r.split("|")[6][:14]) for r in gate._records(str(path))]
+
+
+# frugal: verifies ISS-562
+def test_cycled_gate_corpus_is_one_continuous_feed(tmp_path):
+    src = tmp_path / "vitals.hl7"
+    src.write_text(_feed(3))
+    rows = [r for r in _rows("reg") if r.key == "vitals/new g100"]
+    rows[0].path = src
+    gate.size_rows(rows, lambda r, p: 8 / gate.PASS_S, tmp_path, log=lambda *a, **k: None)   # 8 messages: 2 copies and a part
+    t = _msh7(rows[0].path)
+    assert len(t) == 8 and all(a < b for a, b in zip(t, t[1:]))   # strictly increasing across the copy boundaries
+    span = pstat.time_span(src.read_bytes())
+    assert [(b - a).total_seconds() for a, b in zip(t, t[3:])] == [span] * 5   # copy k: k x pstat.time_span, as continuous_feed
+    data = src.read_bytes().rstrip(b"\n")
+    assert gate._records(str(rows[0].path))[:6] == tuple(pstat.continuous_feed(data, 2).decode().split("\n\n"))
+    out = rows[0].path.read_text()
+    assert span == 121 and out.count("20300101000201-0500") == 3   # MSH-7, OBR-7 and OBX-14 of copy 1's first message all shifted
+    gate.write_cycled(src, 8, tmp_path / "plain.hl7", shift=False)
+    assert _msh7(tmp_path / "plain.hl7")[3] == t[0]   # shift=False (pstat.REPRO): the records repeat unchanged
+
+
+# frugal: verifies ISS-562
+def test_cycled_gate_corpus_has_no_stale_message(tmp_path):
+    hl7core = pytest.importorskip("hl7core")
+    spec = importlib.util.spec_from_file_location("gen_synth_corpus", ROOT / "eval/benches/gen_synth_corpus.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    gen.gen_file(tmp_path / "vitals.hl7", "vitals", 1, 200, gen.ChurnWard)
+    src = tmp_path / "vitals.hl7"
+    n = 5 * len(gate._records(str(src)))
+
+    def stale(path):
+        s = hl7core.Session(hl7core.load_site(str(ROOT / "profiles/sites/emory.profile.json")))
+        for i, m in enumerate(gate._records(str(path))):
+            s.add(m.encode("latin-1"), i)
+        return s.report().visit_to_bed["stale"]
+
+    gate.write_cycled(src, n, tmp_path / "shifted.hl7")
+    gate.write_cycled(src, n, tmp_path / "plain.hl7", shift=False)
+    assert stale(tmp_path / "shifted.hl7") == 0
+    assert stale(tmp_path / "plain.hl7") > 0   # the old unshifted cycle: the copies are stale
 
 
 # frugal: verifies ISS-388

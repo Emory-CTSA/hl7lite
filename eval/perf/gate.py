@@ -307,12 +307,27 @@ def _records(src):
         return tuple(r for r in (x.strip("\r\n") for x in gate_ab.MSG_SEP.split(f.read())) if r)
 
 
-def write_cycled(src, n, dst):
-    """The first n records of src, cycling past its end (a corpus shorter than one PASS_S pass repeats); -> n."""
+@lru_cache(maxsize=None)
+def _copy(src, k):
+    """frugal: ISS-562  Copy k of src's records as one continuous feed (pstat.continuous_feed: every timestamp moved by k x
+    pstat.time_span; pstat.shift_times exits on a message whose MSH-7 it cannot shift)."""
+    recs = _records(src)
+    if k == 0:
+        return recs
+    data = "\n\n".join(recs).encode("latin-1")
+    return tuple(pstat.shift_times(data, k * pstat.time_span(data)).decode("latin-1").split("\n\n"))
+
+
+def write_cycled(src, n, dst, shift=True):
+    """The first n records of src, cycling past its end (a corpus shorter than one PASS_S pass repeats); -> n.
+    frugal: ISS-562  shift: each repeated copy k has its times moved as pstat.continuous_feed moves them, so the ADT stale
+    rule (ISS-511) sees one continuous feed, not copies it may skip. shift=False repeats the records unchanged (a generated
+    corpus whose MSH-7 has no offset, pstat.REPRO: operation rows only)."""
     recs = _records(str(src))
     k = -(-n // len(recs))
+    out = [r for j in range(k) for r in (_copy(str(src), j) if shift else recs)][:n]
     with open(dst, "w", newline="", encoding="latin-1") as f:
-        f.write("\n\n".join((recs * k)[:n]) + "\n")
+        f.write("\n\n".join(out) + "\n")
     return n
 
 
@@ -331,9 +346,13 @@ def size_rows(rows, rate, tmp, log=print):
     """Per row: rate(row, path) -> base-side msgs/s; writes the row's corpus sized to about PASS_S per pass."""
     for r in rows:
         src = r.path
-        n = gate_ab.calibrate_prefix(src, float("inf"), lambda p, r=r: rate(r, p), tmp, PASS_S, write=write_cycled)
+        shift = r.corpus not in pstat.REPRO   # frugal: ISS-562  every synth corpus row (ADT / Session ones must be shifted)
+
+        def write(s, n, d, shift=shift):
+            return write_cycled(s, n, d, shift)
+        n = gate_ab.calibrate_prefix(src, float("inf"), lambda p, r=r: rate(r, p), tmp, PASS_S, write=write)
         r.path = Path(tmp) / f"{r.corpus}_{r.name.replace(' ', '_')}.hl7"
-        write_cycled(src, n, r.path)
+        write_cycled(src, n, r.path, shift)
         log(f"{r.key}: {n} messages (~{PASS_S} s per pass)", flush=True)
 
 
