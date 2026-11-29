@@ -375,8 +375,8 @@ TEST_CASE("adt store: a reader's save, even a stale one, leaves the shared group
   for (const Engine& e : engines()) {
     INFO(e.name);
     auto st = e.open(test_path(string("stale.") + e.name));
-    st->put_merge(AdtSnapshot::patient, "S", {"a"});
-    st->put_merge(AdtSnapshot::patient, "T", {"S", "a"});
+    st->put_merge("feed-w", 1, AdtSnapshot::patient, "S", {"a"});
+    st->put_merge("feed-w", 2, AdtSnapshot::patient, "T", {"S", "a"});
     AdtSnapshot stale;
     stale.groups.push_back({AdtSnapshot::patient, "S", {"a"}});
     stale.groups.push_back({AdtSnapshot::visit, "W2", {"W1"}});   // a group the writer never sent
@@ -403,7 +403,7 @@ TEST_CASE("adt store: put_merge and find_group, with re-pointing on a second mer
     auto st = e.open(test_path(string("merge.") + e.name));
     AdtSnapshot::Group g;
     CHECK_FALSE(st->find_group(AdtSnapshot::patient, "A", g));
-    st->put_merge(AdtSnapshot::patient, "B", {"A"});
+    st->put_merge("feed-w", 1, AdtSnapshot::patient, "B", {"A"});
     for (const char* n : {"A", "B"}) {
       g = group_of(*st, AdtSnapshot::patient, n);
       CHECK(g.kind == AdtSnapshot::patient);
@@ -412,22 +412,135 @@ TEST_CASE("adt store: put_merge and find_group, with re-pointing on a second mer
     }
     CHECK_FALSE(st->find_group(AdtSnapshot::visit, "A", g));
     CHECK_FALSE(st->find_group(AdtSnapshot::patient, "C", g));
-    st->put_merge(AdtSnapshot::patient, "C", {"B"});   // B's group joins C: A follows its old survivor
+    st->put_merge("feed-w", 2, AdtSnapshot::patient, "C", {"B"});   // B's group joins C: A follows its old survivor
     for (const char* n : {"A", "B", "C"}) {
       g = group_of(*st, AdtSnapshot::patient, n);
       CHECK(g.surviving == "C");
       CHECK(g.aliases == V{"A", "B"});
     }
-    st->put_merge(AdtSnapshot::patient, "E", {"D"});
-    st->put_merge(AdtSnapshot::patient, "D", {"C", "E", "A", "B"});   // the whole group, a new survivor out of the other group
+    st->put_merge("feed-w", 3, AdtSnapshot::patient, "E", {"D"});
+    st->put_merge("feed-w", 4, AdtSnapshot::patient, "D", {"C", "E", "A", "B"});   // the whole group, a new survivor out of the other group
     g = group_of(*st, AdtSnapshot::patient, "A");
     CHECK(g.surviving == "D");
     CHECK(g.aliases == V{"A", "B", "C", "E"});
-    st->put_merge(AdtSnapshot::visit, "V2", {"V1"});
+    st->put_merge("feed-w", 5, AdtSnapshot::visit, "V2", {"V1"});
     CHECK(group_of(*st, AdtSnapshot::visit, "V1").surviving == "V2");
     CHECK(group_of(*st, AdtSnapshot::patient, "D").aliases.size() == 4);
-    st->put_merge(AdtSnapshot::account, "", {});   // an empty group: nothing to find
+    st->put_merge("feed-w", 6, AdtSnapshot::account, "", {});   // an empty group: nothing to find
     CHECK_FALSE(st->find_group(AdtSnapshot::account, "", g));
+  }
+}
+
+// frugal: verifies ISS-552
+// frugal: verifies REQ-084  merge groups versioned by (feed, seq): find_group gives the newest version; rollback_groups(feed, k) undoes
+// the feed's put_merge calls above k, newest first (an earlier version is current again, a name new after k is gone, the re-pointing
+// of a later merge that joined two groups is undone), leaves another feed's changes and its own at or below k, and repeats as a no-op;
+// the re-fed merges then give the groups the uninterrupted run left; a save drops the feed's history at or below its checkpoint's seq
+TEST_CASE("adt store: merge groups versioned by commit seq, rolled back by feed", "[store][iss552][req084]") {
+  using V = std::vector<string>;
+  for (const Engine& e : engines()) {
+    INFO(e.name);
+    auto st = e.open(test_path(string("group_rollback.") + e.name));
+    const auto all = [&] {   // every name's group as one text
+      string r;
+      for (const char* n : {"A", "B", "C", "D", "E", "Q1", "Q2", "X1", "X2"}) {
+        const AdtSnapshot::Group g = group_of(*st, AdtSnapshot::patient, n);
+        r += string(n) + ":" + g.surviving;
+        for (const string& a : g.aliases) r += "," + a;
+        r += " ";
+      }
+      return r + group_of(*st, AdtSnapshot::visit, "V1").surviving;
+    };
+    st->put_merge("feed-w", 1, AdtSnapshot::patient, "B", {"A"});   // at or below the checkpoint (seq 2)
+    st->put_merge("feed-w", 2, AdtSnapshot::patient, "E", {"D"});
+    st->put_merge("feed-x", 7, AdtSnapshot::patient, "X2", {"X1"});   // another feed's history (a writer moved): never rolled back
+    const string at_k = all();
+    CHECK(group_of(*st, AdtSnapshot::patient, "A").surviving == "B");
+    // after the checkpoint: a new group, a merge that joins B's group into C (A re-pointed), a second change of the same names in one
+    // message (seq 4 twice), a visit group
+    st->put_merge("feed-w", 3, AdtSnapshot::patient, "Q2", {"Q1"});
+    st->put_merge("feed-w", 4, AdtSnapshot::patient, "C", {"A", "B"});
+    st->put_merge("feed-w", 4, AdtSnapshot::patient, "D", {"A", "B", "C", "E"});
+    st->put_merge("feed-w", 5, AdtSnapshot::visit, "V2", {"V1"});
+    const string at_end = all();
+    AdtSnapshot::Group g = group_of(*st, AdtSnapshot::patient, "A");   // the newest version
+    CHECK(g.surviving == "D");
+    CHECK(g.aliases == V{"A", "B", "C", "E"});
+    st->rollback_groups("feed-w", 4);   // the seq-5 visit merge undone: V1 new again
+    CHECK_FALSE(st->find_group(AdtSnapshot::visit, "V1", g));
+    CHECK(group_of(*st, AdtSnapshot::patient, "A").surviving == "D");
+    st->rollback_groups("feed-w", 2);   // both seq-4 merges (re-pointing included) and the seq-3 group undone
+    CHECK(all() == at_k);
+    g = group_of(*st, AdtSnapshot::patient, "A");
+    CHECK(g.surviving == "B");
+    CHECK(g.aliases == V{"A"});
+    CHECK(group_of(*st, AdtSnapshot::patient, "C").surviving == "(none)");
+    CHECK(group_of(*st, AdtSnapshot::patient, "Q1").surviving == "(none)");
+    CHECK(group_of(*st, AdtSnapshot::patient, "X1").surviving == "X2");   // feed-x untouched
+    st->rollback_groups("feed-w", 2);   // again: nothing left above 2
+    st->rollback_groups("feed-none", 0);   // a feed with no history: nothing
+    CHECK(all() == at_k);
+    // the re-fed merges write the rest again: the groups as the uninterrupted run left them, and a second rollback still works
+    st->put_merge("feed-w", 3, AdtSnapshot::patient, "Q2", {"Q1"});
+    st->put_merge("feed-w", 4, AdtSnapshot::patient, "C", {"A", "B"});
+    st->put_merge("feed-w", 4, AdtSnapshot::patient, "D", {"A", "B", "C", "E"});
+    st->put_merge("feed-w", 5, AdtSnapshot::visit, "V2", {"V1"});
+    CHECK(all() == at_end);
+    st->rollback_groups("feed-w", 3);   // back to seq 3: {Q2: Q1} stays, the seq-4 re-pointing goes
+    CHECK(group_of(*st, AdtSnapshot::patient, "Q1").surviving == "Q2");
+    CHECK(group_of(*st, AdtSnapshot::patient, "A").surviving == "B");
+    CHECK(group_of(*st, AdtSnapshot::patient, "D").surviving == "E");
+    // a save of seq 3 drops the feed's history at or below 3: a rollback to 0 then undoes nothing of it
+    AdtSnapshot ck;
+    ck.position.seq = 3;
+    st->save("feed-w", ck, kNoPrune);
+    st->rollback_groups("feed-w", 0);
+    CHECK(group_of(*st, AdtSnapshot::patient, "A").surviving == "B");
+    CHECK(group_of(*st, AdtSnapshot::patient, "Q1").surviving == "Q2");
+    CHECK(group_of(*st, AdtSnapshot::patient, "X1").surviving == "X2");
+    st->rollback_groups("feed-x", 0);   // feed-x's history is its own: its seq-7 merge undone
+    CHECK(group_of(*st, AdtSnapshot::patient, "X1").surviving == "(none)");
+  }
+}
+
+// frugal: verifies ISS-552
+// frugal: verifies REQ-084  restart with a merge-group cap on each engine: a capped writer restored on the store as the uninterrupted
+// run left it (a merge after the checkpoint, and an alias of its group named before it; a later merge that re-points an evicted
+// group) stores the uninterrupted rows and leaves the same groups
+TEST_CASE("adt store: a capped writer restored from the store as the run left it gives the uninterrupted rows", "[store][iss552][req084]") {
+  const auto site = emory();
+  const std::vector<string> msgs = {adt("A40", "ZB", "", "", 0, "ZA^^^^MR"), adt("A40", "Q9", "", "", 10, "Q8^^^^MR"),
+                                    adt("A08", "Q9", "", "", 20),            adt("A01", "ZQ1", bed4(0), "ZV1", 30),
+                                    adt("A08", "ZA", "", "", 40),            adt("A40", "ZQ2", "", "", 50, "ZQ1^^^^MR"),
+                                    adt("A40", "ZC", "", "", 60, "ZB^^^^MR"), adt("A08", "ZA", "", "", 70),
+                                    adt("A02", "ZQ1", bed4(1), "ZV1", 80)};
+  const std::size_t k = 3;
+  SessionOptions o;
+  o.adt_max_groups = 1;
+  for (const Engine& e : engines()) {
+    INFO(e.name);
+    auto st = e.open(test_path(string("cap_restore.") + e.name));
+    Session a(site, o);
+    a.attach_adt_store(st.get(), "feed-a", AdtStoreRole::writer);
+    for (std::size_t i = 0; i < k; ++i) REQUIRE(a.add(msgs[i]).err == SessionErr::ok);
+    a.adt_checkpoint();
+    REQUIRE(a.report().adt_evictions >= 1);
+    (void)a.take();
+    for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(a.add(msgs[i]).err == SessionErr::ok);
+    const string rows_a = canon_of(a.take());
+    REQUIRE(group_of(*st, AdtSnapshot::patient, "ZQ1").surviving == "ZQ2");
+    REQUIRE(group_of(*st, AdtSnapshot::patient, "ZA").surviving == "ZC");
+    Session b(site, o);
+    b.attach_adt_store(st.get(), "feed-a", AdtStoreRole::writer);
+    REQUIRE(b.adt_load());
+    CHECK(group_of(*st, AdtSnapshot::patient, "ZQ1").surviving == "(none)");
+    CHECK(group_of(*st, AdtSnapshot::patient, "ZA").surviving == "ZB");
+    for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(b.add(msgs[i]).err == SessionErr::ok);
+    CHECK(canon_of(b.take()) == rows_a);
+    CHECK(group_of(*st, AdtSnapshot::patient, "ZQ1").surviving == "ZQ2");
+    const AdtSnapshot::Group g = group_of(*st, AdtSnapshot::patient, "ZA");
+    CHECK(g.surviving == "ZC");
+    CHECK(g.aliases == std::vector<string>{"ZA", "ZB"});
   }
 }
 
@@ -856,6 +969,24 @@ TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[s
     CHECK(found == 0);
     CHECK(t.find_group(t.ctx, 9, "X0", 2, &sink, &found) == HL7C_E_ARG);
     CHECK(last_error() == "find_group: bad argument");
+    // frugal: ISS-552  the merge groups through the table: put_merge carries the feed and seq; rollback_groups undoes the feed's
+    // later changes (P0's group as the writer session left it again)
+    const hl7c_text al[] = {{"P0", 2}, {"X0", 2}};
+    REQUIRE(t.put_merge(t.ctx, "feed-a", 6, 1000, HL7C_ADT_PATIENT, "Z9", 2, al, 2) == HL7C_OK);
+    REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "X0", 2, &sink, &found) == HL7C_OK);
+    CHECK(rec.groups.back() == "1 Z9 P0 X0");
+    REQUIRE(t.rollback_groups(t.ctx, "feed-r", 6, 0) == HL7C_OK);   // another feed: nothing
+    REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "X0", 2, &sink, &found) == HL7C_OK);
+    CHECK(rec.groups.back() == "1 Z9 P0 X0");
+    REQUIRE(t.rollback_groups(t.ctx, "feed-a", 6, 999) == HL7C_OK);
+    REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "X0", 2, &sink, &found) == HL7C_OK);
+    CHECK(rec.groups.back() == "1 P0 X0");
+    REQUIRE(t.find_group(t.ctx, HL7C_ADT_PATIENT, "Z9", 2, &sink, &found) == HL7C_OK);
+    CHECK(found == 0);
+    CHECK(t.put_merge(t.ctx, "feed-a", 6, 1001, 9, "Z9", 2, al, 2) == HL7C_E_ARG);
+    CHECK(last_error() == "put_merge: bad argument");
+    CHECK(t.rollback_groups(t.ctx, nullptr, 3, 0) == HL7C_E_ARG);
+    CHECK(last_error() == "rollback_groups: bad argument");
     // frugal: REQ-084  the feed's closed stays through the table: the writer session sent V2's (an A03 with no A13 after it)
     REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
     CHECK(found == 1);

@@ -324,15 +324,18 @@ int32_t cb_find_group(void* ctx, int32_t kind, const char* text, int64_t text_le
   });
 }
 
-int32_t cb_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
+// frugal: ISS-552  feed and seq version the group changes (rollback_groups undoes them)
+int32_t cb_put_merge(void* ctx, const char* feed, int64_t feed_len, uint64_t seq, int32_t kind, const char* surviving,
+                     int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
   return guard("put_merge", [&]() -> int32_t {
     hl7store_handle& h = handle(ctx);
-    std::string_view sv;
-    if (!valid_kind(kind) || !read_view(surviving, surviving_len, sv) || n < 0 || (n > 0 && !aliases)) throw Fail{HL7C_E_ARG, "bad argument"};
+    std::string_view f, sv;
+    if (!read_view(feed, feed_len, f) || !valid_kind(kind) || !read_view(surviving, surviving_len, sv) || n < 0 || (n > 0 && !aliases))
+      throw Fail{HL7C_E_ARG, "bad argument"};
     std::vector<std::string> al(static_cast<std::size_t>(n));
     for (std::size_t i = 0; i < al.size(); ++i)
       if (!read_text(aliases[i], al[i])) throw Fail{HL7C_E_ARG, "bad alias text"};
-    h.store->put_merge(static_cast<AdtSnapshot::Kind>(kind), sv, al);
+    h.store->put_merge(f, seq, static_cast<AdtSnapshot::Kind>(kind), sv, al);
     return HL7C_OK;
   });
 }
@@ -386,6 +389,17 @@ int32_t cb_rollback_closed(void* ctx, const char* feed, int64_t feed_len, uint64
   });
 }
 
+// frugal: ISS-552
+int32_t cb_rollback_groups(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq) {
+  return guard("rollback_groups", [&]() -> int32_t {
+    hl7store_handle& h = handle(ctx);
+    std::string_view f;
+    if (!read_view(feed, feed_len, f)) throw Fail{HL7C_E_ARG, "bad argument"};
+    h.store->rollback_groups(f, after_seq);
+    return HL7C_OK;
+  });
+}
+
 // frugal: REQ-084  the open calls' shared part: argument checks, the engine opened by `make`, the table filled
 template <class Make>
 hl7c_status open_with(const char* name, const char* path, int64_t len, hl7c_adt_store* out, hl7store_handle** h, Make&& make) {
@@ -418,6 +432,7 @@ hl7c_status open_with(const char* name, const char* path, int64_t len, hl7c_adt_
   t.find_closed = cb_find_closed;
   t.rollback_closed = cb_rollback_closed;
   t.put_time = cb_put_time;   // frugal: ISS-551
+  t.rollback_groups = cb_rollback_groups;   // frugal: ISS-552
   *h = x.release();
   return ok();
 }

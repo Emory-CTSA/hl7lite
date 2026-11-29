@@ -101,8 +101,9 @@ class Session {
   //   reader: a patient, visit or account ID the state does not know is looked up once (find_group) before it counts as new; a group
   //   found joins the state before the message goes on (its rows carry the surviving ID; no merge row: the writer's session wrote
   //   them). A miss is remembered (no second lookup of that ID) until the state's sweep, a hit, reset_adt_state or a reload.
-  //   writer: the groups a message's merges leave are sent with put_merge after the message commits; a rolled-back message sends
-  //   nothing. The writer never calls find_group, unless a merge-group cap is set (below).
+  //   writer: the groups a message's merges leave are sent with put_merge after the message commits (with the feed and the message's
+  //   commit sequence: the store versions its group changes by them); a rolled-back message sends nothing. The writer never calls
+  //   find_group, unless a merge-group cap is set (below).
   //   merge-group cap (frugal: ISS-552; SessionOptions::adt_max_groups, set_adt_max_groups; 0: none): between messages the least
   //   recently used merge groups the store holds as they are are evicted down to the cap; a later message naming one of their IDs
   //   reloads the whole group (find_group, either role), so the rows equal those without the cap. Never evicted: a group an open
@@ -124,9 +125,11 @@ class Session {
   // next checkpoint carries the groups) and a checkpoint that was due is tried again at the next commit.
   // adt_checkpoint: a save now. adt_load: load the feed's checkpoint and adt_import it; false (state unchanged) when the store has
   // none. Then the store's closed stays are rolled back to the session's commit sequence (rollback_closed: the checkpoint's seq;
-  // with no checkpoint the session's own, 0 for a fresh session), so the messages re-fed after the position find the store as
-  // the uninterrupted session did and write the later rows again. A reader's lookup on a miss never rolls anything back. Both
-  // throw std::logic_error with no store attached. Between messages.
+  // with no checkpoint the session's own, 0 for a fresh session) and, for a writer, so are the merge groups (rollback_groups,
+  // frugal: ISS-552: the group changes its put_merge calls made after that seq are undone), so the messages re-fed after the
+  // position find the store as the uninterrupted session did (a capped writer's lookups included) and write the later rows again.
+  // Readers never roll groups back, and a reader's lookup on a miss never rolls anything back. Both throw std::logic_error with
+  // no store attached. Between messages.
   void attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every = 0);
   // frugal: REQ-084  the closed window after construction (SessionOptions::adt_closed_window_ns, ns of message time); negative:
   // std::invalid_argument. Between messages.

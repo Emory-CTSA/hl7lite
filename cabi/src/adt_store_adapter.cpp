@@ -230,7 +230,8 @@ void sink_done(const Sink& k, std::int32_t rc) {
 // a table the library accepts: the ABI 10 size at least, every callback set
 bool valid_store(const hl7c_adt_store& v) {
   return v.size >= sizeof(hl7c_adt_store) && v.save_begin && v.put_group && v.put_placement && v.put_top && v.save_end && v.load &&
-         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.rollback_closed && v.put_time;
+         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.rollback_closed && v.put_time &&
+         v.rollback_groups;
 }
 
 hl7c_adt_closed closed_of(const hl7core::AdtClosedStay& p) {
@@ -357,9 +358,12 @@ bool CAdtStore::find_group(hl7core::AdtSnapshot::Kind kind, std::string_view tex
 }
 
 // frugal: REQ-084
-void CAdtStore::put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) {
+// frugal: ISS-552  with the writer's feed and the commit sequence (the store versions the group changes by them)
+void CAdtStore::put_merge(std::string_view feed, std::uint64_t seq, hl7core::AdtSnapshot::Kind kind, std::string_view surviving,
+                          const std::vector<std::string>& aliases) {
   const hl7c_adt_group g = group_of(kind, surviving, aliases);
-  store_check(v_.put_merge(v_.ctx, kind, g.surviving.ptr, g.surviving.len, g.aliases, g.alias_count));
+  store_check(v_.put_merge(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), seq, kind, g.surviving.ptr, g.surviving.len,
+                           g.aliases, g.alias_count));
 }
 
 // frugal: REQ-084
@@ -384,6 +388,11 @@ bool CAdtStore::find_closed(std::string_view feed, bool placeholder, std::string
 // frugal: REQ-084
 void CAdtStore::rollback_closed(std::string_view feed, std::uint64_t after_seq) {
   store_check(v_.rollback_closed(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), after_seq));
+}
+
+// frugal: ISS-552
+void CAdtStore::rollback_groups(std::string_view feed, std::uint64_t after_seq) {
+  store_check(v_.rollback_groups(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), after_seq));
 }
 
 hl7c_adt_group CAdtStore::group_of(std::uint8_t kind, std::string_view surviving, const std::vector<std::string>& aliases) {

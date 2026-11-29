@@ -53,14 +53,18 @@ class SqlAdtStore {
   void save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns);
   bool load(std::string_view feed, hl7core::AdtSnapshot& s);
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g);
-  void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases);
+  // frugal: ISS-552  the merge, its undo rows under (feed, seq)
+  void put_merge(std::string_view feed, std::uint64_t seq, hl7core::AdtSnapshot::Kind kind, std::string_view surviving,
+                 const std::vector<std::string>& aliases);
+  void rollback_groups(std::string_view feed, std::uint64_t after_seq);   // frugal: ISS-552
   // frugal: REQ-084  the feed's closed stays (rows per feed, placeholder, key, seq)
   void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c);
   bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c);
   void rollback_closed(std::string_view feed, std::uint64_t after_seq);
 
  private:
-  void merge(std::int64_t kind, std::string_view surviving, const std::vector<std::string>& aliases);   // inside a write transaction
+  // inside a write transaction
+  void merge(std::string_view feed, std::uint64_t seq, std::int64_t kind, std::string_view surviving, const std::vector<std::string>& aliases);
   template <class F>
   void in_write(F&& f);
 

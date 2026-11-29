@@ -140,9 +140,12 @@ bool DuckDbAdtStore::load(std::string_view feed, hl7core::AdtSnapshot& s) { retu
 bool DuckDbAdtStore::find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g) {
   return s_->find_group(kind, text, g);
 }
-void DuckDbAdtStore::put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) {
-  s_->put_merge(kind, surviving, aliases);
+void DuckDbAdtStore::put_merge(std::string_view feed, std::uint64_t seq, hl7core::AdtSnapshot::Kind kind, std::string_view surviving,
+                               const std::vector<std::string>& aliases) {
+  s_->put_merge(feed, seq, kind, surviving, aliases);
 }
+// frugal: ISS-552
+void DuckDbAdtStore::rollback_groups(std::string_view feed, std::uint64_t after_seq) { s_->rollback_groups(feed, after_seq); }
 // frugal: REQ-084
 void DuckDbAdtStore::put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) { s_->put_closed(feed, c); }
 bool DuckDbAdtStore::find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) {

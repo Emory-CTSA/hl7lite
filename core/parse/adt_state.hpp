@@ -783,14 +783,16 @@ struct SiteStore {
   AdtSnapshot ck;                   // the checkpoint's buffer (reused)
   SiteStore(AdtStore* s, std::string f, bool w, std::uint64_t e);
   ~SiteStore();
-  // after a committed message (commit sequence seq): a writer sends the groups its merges left (put_merge), every role its
-  // closed-stay rows carrying seq (put_closed); true: this commit reaches checkpoint_every
+  // after a committed message (commit sequence seq): a writer sends the groups its merges left (put_merge, carrying feed and seq),
+  // every role its closed-stay rows carrying seq (put_closed); true: this commit reaches checkpoint_every
   bool committed(AdtState& st, std::uint64_t seq);
   // the checkpoint (since: 0 once saved), with the state's closed_lo() as the bound of the feed's closed stays the store drops;
   // frugal: ISS-551  tr: the session's fold stream (AdtSnapshot::time)
   void save(const AdtState& st, const TimeResolver& tr, const AdtSnapshot::Position& p);
   bool load(AdtSnapshot& s);
-  void rollback(std::uint64_t after_seq);   // frugal: REQ-084  the feed's closed rows with a higher seq go (adt_load)
+  // frugal: REQ-084  adt_load: the feed's closed rows with a higher seq go; frugal: ISS-552  a writer's merge-group changes with a
+  // higher seq are undone too (rollback_groups)
+  void rollback(std::uint64_t after_seq);
 };
 
 }  // namespace hl7core::detail

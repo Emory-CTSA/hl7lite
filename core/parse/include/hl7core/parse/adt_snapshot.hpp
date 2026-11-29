@@ -107,7 +107,14 @@ inline constexpr std::int64_t kAdtClosedWindowNs = 24LL * 3600 * 1000000000;
 //   find_group (a reader, on a miss): the group of `text` (a name of the kind, surviving or alias) into `g` (kind, surviving,
 //   aliases); false when the store knows no group of it.
 //   put_merge (the writer, after a committed message that merged): the whole group as it now is (the surviving name, every
-//   alias); the store replaces what it holds for these names.
+//   alias); the store replaces what it holds for these names (names that pointed to an old survivor of any of them follow to the
+//   new one). frugal: ISS-552  It carries the writer's feed and the message's commit sequence (AdtSnapshot::Position::seq): the
+//   store keeps what each name pointed to before, versioned by (feed, seq), so rollback_groups can undo it; find_group gives the
+//   newest version.
+//   rollback_groups (Session::adt_load, the writer only; readers never roll groups back): the changes the feed's put_merge calls
+//   with seq > after_seq made are undone, newest first, so the shared group table is as the loaded checkpoint left it and the
+//   re-fed merges write the rest again (including the re-pointing of a later merge that joined two groups). A save of the feed
+//   may drop the history at or below its checkpoint's seq (no load rolls back further).
 //   put_closed (every session, after a committed message that closed or reopened a stay): the row (a stay, or a tombstone for a
 //   reopen) of the feed's (placeholder, key, seq); a row of the same four is replaced (the message's last word).
 //   find_closed (an A13 whose visit has no open placement): the feed's current closed stay of (placeholder, key) into `c`: its row
@@ -121,10 +128,12 @@ class AdtStore {
   virtual void save(std::string_view feed, const AdtSnapshot& s, std::int64_t closed_before_ns) = 0;
   virtual bool load(std::string_view feed, AdtSnapshot& s) = 0;
   virtual bool find_group(AdtSnapshot::Kind kind, std::string_view text, AdtSnapshot::Group& g) = 0;
-  virtual void put_merge(AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) = 0;
+  virtual void put_merge(std::string_view feed, std::uint64_t seq, AdtSnapshot::Kind kind, std::string_view surviving,
+                         const std::vector<std::string>& aliases) = 0;
   virtual void put_closed(std::string_view feed, const AdtClosedStay& c) = 0;
   virtual bool find_closed(std::string_view feed, bool placeholder, std::string_view key, AdtClosedStay& c) = 0;
   virtual void rollback_closed(std::string_view feed, std::uint64_t after_seq) = 0;
+  virtual void rollback_groups(std::string_view feed, std::uint64_t after_seq) = 0;   // frugal: ISS-552
 };
 
 // frugal: REQ-084  one writer of merge groups per store (it calls put_merge); readers call find_group on a miss. The role is about

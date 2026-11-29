@@ -5524,6 +5524,8 @@ struct FakeStore : AdtStore {
     ck[string(feed)] = s;
     for (auto it = rows.begin(); it != rows.end();)
       it = std::get<0>(it->first) == feed && it->second.end_time_ns < closed_before_ns ? rows.erase(it) : std::next(it);
+    // frugal: ISS-552  as the SQL store: the feed's group history at or below the checkpoint's seq goes
+    std::erase_if(undo, [&](const Undo& u) { return u.feed == feed && u.seq <= s.position.seq; });
   }
   bool load(std::string_view feed, AdtSnapshot& s) override {
     ++loads;
@@ -5541,12 +5543,43 @@ struct FakeStore : AdtStore {
     g = it->second;
     return true;
   }
-  void put_merge(AdtSnapshot::Kind k, std::string_view s, const std::vector<string>& a) override {
+  // frugal: ISS-552  each name's group before a put_merge (none: the name was new), by (feed, seq), newest last
+  struct Undo {
+    string feed;
+    std::uint64_t seq;
+    std::pair<int, string> key;
+    std::shared_ptr<const AdtSnapshot::Group> was;   // null: none (one copy per old group and call: the slow streams never save)
+  };
+  std::vector<Undo> undo;
+  int grollbacks = 0;
+  void put_merge(std::string_view feed, std::uint64_t seq, AdtSnapshot::Kind k, std::string_view s, const std::vector<string>& a) override {
     ++puts;
     if (throw_put) throw std::runtime_error("store: put_merge");
     const AdtSnapshot::Group g{static_cast<std::uint8_t>(k), string(s), a};
-    groups[{k, g.surviving}] = g;
-    for (const string& x : a) groups[{k, x}] = g;
+    std::map<string, std::shared_ptr<const AdtSnapshot::Group>> olds;   // by the old group's survivor
+    const auto put = [&](const string& x) {
+      const auto it = groups.find({k, x});
+      std::shared_ptr<const AdtSnapshot::Group> was;
+      if (it != groups.end()) {
+        auto& o = olds[it->second.surviving];
+        if (!o) o = std::make_shared<const AdtSnapshot::Group>(it->second);
+        was = o;
+      }
+      undo.push_back({string(feed), seq, {k, x}, std::move(was)});
+      groups[{k, x}] = g;
+    };
+    put(g.surviving);
+    for (const string& x : a) put(x);
+  }
+  void rollback_groups(std::string_view feed, std::uint64_t after_seq) override {
+    ++grollbacks;
+    for (std::size_t i = undo.size(); i-- > 0;) {
+      const Undo& u = undo[i];
+      if (u.feed != feed || u.seq <= after_seq) continue;
+      if (u.was) groups[u.key] = *u.was;
+      else groups.erase(u.key);
+      undo.erase(undo.begin() + static_cast<std::ptrdiff_t>(i));
+    }
   }
   void put_closed(std::string_view feed, const AdtClosedStay& c) override {
     ++cputs;
@@ -6470,6 +6503,7 @@ TEST_CASE("adt store: adt_checkpoint and adt_load continue with the same rows", 
   CHECK(b.adt_load());
   CHECK(st.loads == 1);
   CHECK((st.rollbacks == 1 && st.last_rollback == 3));   // frugal: REQ-084  the store's closed stays back to the checkpoint's seq
+  CHECK(st.grollbacks == 1);                             // frugal: ISS-552  a writer's groups too
   AdtSnapshot pos;
   b.adt_export(pos);
   CHECK(pos.position.control_id == "C202401020320");
@@ -6482,6 +6516,7 @@ TEST_CASE("adt store: adt_checkpoint and adt_load continue with the same rows", 
   CHECK_FALSE(c.adt_load());
   CHECK(c.report().adt_placements == 0);
   CHECK((st.rollbacks == 2 && st.last_rollback == 0));   // no checkpoint, nothing committed: the feed's rows all go
+  CHECK(st.grollbacks == 1);                             // frugal: ISS-552  a reader never rolls groups back
   // a session that committed messages and finds no checkpoint keeps its own rows (rolled back to its own seq)
   FakeStore s2;
   Session d(site);
@@ -6690,9 +6725,10 @@ string cap_diffs(const std::shared_ptr<const Site>& site, const std::vector<stri
   return d;
 }
 
-// "" when, for every k in ks, a writer with the cap restored at k (adt_load from a copy of the store as the checkpoint at k left it:
-// a crash just after the checkpoint) and fed the rest stores the rows of every output the uninterrupted writer with the same cap
-// stores after k, and leaves the same closed stays and groups in its store
+// "" when, for every k in ks, a writer with the cap restored at k and fed the rest stores the rows of every output the uninterrupted
+// writer with the same cap stores after k, and leaves the same closed stays and groups in its store. Restored twice: from a copy of
+// the store as the checkpoint at k left it (a crash just after the checkpoint), and (frugal: ISS-552) from a copy of the store as the
+// uninterrupted run left it (a crash at the end: the merges and closes after k already in the store; adt_load rolls them back)
 string cap_restore_diffs(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, std::int64_t cap,
                          const std::vector<std::size_t>& ks) {
   string r;
@@ -6706,16 +6742,35 @@ string cap_restore_diffs(const std::shared_ptr<const Site>& site, const std::vec
     (void)a.take();
     for (std::size_t i = k; i < msgs.size(); ++i) a.add(msgs[i]);
     const string rows_a = canon_of(a.take());
-    Session b(site, capped(cap));
-    b.attach_adt_store(&at, "feed", AdtStoreRole::writer);
-    REQUIRE(b.adt_load());
-    for (std::size_t i = k; i < msgs.size(); ++i) b.add(msgs[i]);
-    const string kk = "k=" + std::to_string(k) + ": ";
-    if (canon_of(b.take()) != rows_a) r += kk + "rows differ\n";
-    if (at.closed_text() != st.closed_text()) r += kk + "closed stays differ\n";
-    if (groups_text(at) != groups_text(st)) r += kk + "groups differ\n";
+    FakeStore fin = st;
+    for (FakeStore* from : {&at, &fin}) {
+      Session b(site, capped(cap));
+      b.attach_adt_store(from, "feed", AdtStoreRole::writer);
+      REQUIRE(b.adt_load());
+      for (std::size_t i = k; i < msgs.size(); ++i) b.add(msgs[i]);
+      const string kk = "k=" + std::to_string(k) + (from == &at ? " (store at k)" : " (store at end)") + ": ";
+      if (canon_of(b.take()) != rows_a) r += kk + "rows differ\n";
+      if (from->closed_text() != st.closed_text()) r += kk + "closed stays differ\n";
+      if (groups_text(*from) != groups_text(st)) r += kk + "groups differ\n";
+    }
   }
   return r;
+}
+
+// frugal: verifies ISS-552  a merge between the checkpoint and the end, with an alias of its group named before it: prefix {ZB: ZA}
+// (evicted at cap 1 by {Q9: Q8}), then after k: ZQ1 placed (a writer's lookup: no group yet), ZA named (reloads {ZB: ZA}), the
+// merge {ZQ2: ZQ1}, the merge of ZB into ZC (re-points ZA), ZA named again. k = the index of the ZQ1 admission (from the start of
+// the fragment). day: the messages' day of 2024-01 ("02": from 03:00).
+std::vector<string> late_merge_stream(std::size_t& k, const string& day = "02") {
+  const string d = "202401" + day;
+  std::vector<string> m = {adt_at("A40", "ZB", "", "", d + "0300", "ZA^^^^MR"), adt_at("A40", "Q9", "", "", d + "0310", "Q8^^^^MR"),
+                           adt_at("A08", "Q9", "", "", d + "0320")};
+  k = m.size();
+  for (const string& x : {adt_at("A01", "ZQ1", kBedX, "ZV1", d + "0330"), adt_at("A08", "ZA", "", "", d + "0340"),
+                          adt_at("A40", "ZQ2", "", "", d + "0350", "ZQ1^^^^MR"), adt_at("A40", "ZC", "", "", d + "0400", "ZB^^^^MR"),
+                          adt_at("A08", "ZA", "", "", d + "0410"), adt_at("A02", "ZQ1", kBedY, "ZV1", d + "0420")})
+    m.push_back(x);
+  return m;
 }
 }  // namespace
 
@@ -6835,6 +6890,38 @@ TEST_CASE("adt eviction: restore plus re-feed equals the uninterrupted run with 
   }
 }
 
+// frugal: verifies ISS-552
+// frugal: verifies REQ-084  restart with a cap from the store as the uninterrupted run left it: a merge committed after the checkpoint
+// is in the store, and a re-fed message names an ID of that group before the re-fed merge. adt_load rolls the writer's group changes
+// after the checkpoint back (rollback_groups), so the lookups find the groups as the uninterrupted run did: the same rows, the same
+// groups at the end (the merge of ZB into ZC re-points ZA again)
+TEST_CASE("adt eviction: restore from the final store rolls back the merges after the checkpoint", "[bed_rows][iss552][req084]") {
+  const auto site = emory();
+  std::size_t k = 0;
+  const std::vector<string> msgs = late_merge_stream(k);
+  FakeStore st;
+  Session a(site, capped(1));
+  a.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+  for (std::size_t i = 0; i < k; ++i) REQUIRE(a.add(msgs[i]).err == SessionErr::ok);
+  a.adt_checkpoint();
+  REQUIRE(a.report().adt_evictions >= 1);   // {ZB: ZA} is not in the checkpoint: only the store has it
+  (void)a.take();
+  for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(a.add(msgs[i]).err == SessionErr::ok);
+  const string rows_a = canon_of(a.take());
+  REQUIRE(groups_text(st).find("ZQ1: ZQ2") != string::npos);   // the late merges are in the store
+  FakeStore fin = st;
+  Session b(site, capped(1));
+  b.attach_adt_store(&fin, "feed", AdtStoreRole::writer);
+  REQUIRE(b.adt_load());
+  CHECK(fin.grollbacks == 1);
+  CHECK(groups_text(fin).find("ZQ1") == string::npos);           // {ZQ2: ZQ1} undone
+  CHECK(groups_text(fin).find("|ZA: ZB ZA\n") != string::npos);   // ZA back to ZB (the re-pointing undone)
+  for (std::size_t i = k; i < msgs.size(); ++i) REQUIRE(b.add(msgs[i]).err == SessionErr::ok);
+  CHECK(canon_of(b.take()) == rows_a);
+  CHECK(groups_text(fin) == groups_text(st));
+  CHECK(cap_restore_diffs(site, msgs, 1, {0, 1, k, k + 1, k + 2, k + 3, msgs.size()}) == "");
+}
+
 namespace {
 // the messages of a corpus file (eval/benches/data/<set>/<c>.hl7); empty when it is not present
 std::vector<string> corpus_file(const char* set, const char* c) {
@@ -6868,16 +6955,24 @@ TEST_CASE("adt eviction: corpus rows are the same with cap 1 as with no cap", "[
   if (n == 0) SKIP("no corpus present");
 }
 
-// ISS-552 acceptance (restart): a capped writer restored at sampled checkpoints (the store as the checkpoint left it) and fed the rest
-// stores the uninterrupted capped writer's rows, closed stays and groups: a synthetic merge-heavy stream at every 97th message, and the
-// adt corpus files at a quarter, a half and three quarters. Slow: hidden, ctest core:adt_eviction_restore.
+// ISS-552 acceptance (restart): a capped writer restored at sampled checkpoints (from the store as the checkpoint left it, and from the
+// store as the uninterrupted run left it: the merges after k in it, rolled back by adt_load) and fed the rest stores the uninterrupted
+// capped writer's rows, closed stays and groups: a synthetic merge-heavy stream at every 97th message plus a tail with a merge after k
+// whose alias a message names before it (late_merge_stream), and the adt corpus files at a quarter, a half and three quarters. Slow:
+// hidden, ctest core:adt_eviction_restore.
 // frugal: verifies ISS-552
 // frugal: verifies REQ-084
 TEST_CASE("adt eviction: a capped writer restored at sampled messages stores the uninterrupted rows", "[.][adt_eviction_restore][iss552]") {
   const auto site = emory();
-  const std::vector<string> msgs = merge_stream(31, 1500);
+  std::vector<string> msgs = merge_stream(31, 1500);   // to 2024-01-03 01:00
   std::vector<std::size_t> ks;
   for (std::size_t k = 1; k < msgs.size(); k += 97) ks.push_back(k);
+  {   // frugal: ISS-552  then a merge after k whose alias a re-fed message names first (from the store as the run left it)
+    std::size_t kf = 0;
+    const std::size_t at = msgs.size();
+    for (string& m : late_merge_stream(kf, "05")) msgs.push_back(std::move(m));
+    for (std::size_t j = 0; j < 3; ++j) ks.push_back(at + kf + j);
+  }
   for (const std::int64_t cap : {1, 3}) {
     INFO("cap " << cap);
     CHECK(cap_restore_diffs(site, msgs, cap, ks) == "");

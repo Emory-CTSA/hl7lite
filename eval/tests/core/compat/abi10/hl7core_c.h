@@ -539,8 +539,14 @@ typedef struct hl7c_adt_sink {
  *   find_group(kind, text, sink, &found) (a reader, on a miss): *found 1 and the group of `text` (a surviving name or an alias of
  *     that kind) pushed with sink->group once; *found 0 when the store knows no group of it. found 1 without a group (or with
  *     two): HL7C_E_STORE, position HL7C_E_ARG.
- *   put_merge(kind, surviving, aliases, n) (the writer, after a committed message that merged): the whole group as it now is;
- *     the store replaces what it holds for these names.
+ *   put_merge(feed, seq, kind, surviving, aliases, n) (the writer, after a committed message that merged): the whole group as it
+ *     now is; the store replaces what it holds for these names (names that pointed to an old survivor of any of them follow to the
+ *     new one). feed: the writer's; seq: the message's commit sequence (hl7c_adt_position.seq). The store keeps what each name
+ *     pointed to before, versioned by (feed, seq), for rollback_groups; find_group gives the newest version.
+ *   rollback_groups(feed, after_seq) (hl7c_session_adt_load, the writer only; readers never call it): the group changes the feed's
+ *     put_merge calls with seq > after_seq made are undone, newest first (the shared groups as the loaded checkpoint left them,
+ *     re-pointing included; the re-fed merges write the rest again). A committed save of the feed may drop that history at or
+ *     below the checkpoint's seq.
  *   Closed stays (every session, whatever its role), rows versioned by commit sequence: one row per (feed, placeholder, key, seq),
  *   key = the visit text, or for a placeholder stay (no visit ID) its patient text; a key's current stay is its row with the
  *   highest seq, none when that row is a tombstone:
@@ -563,13 +569,14 @@ typedef struct hl7c_adt_store {
   int32_t (*save_end)(void* ctx, int32_t commit);
   int32_t (*load)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_sink* sink, int32_t* found);
   int32_t (*find_group)(void* ctx, int32_t kind, const char* text, int64_t text_len, const hl7c_adt_sink* sink, int32_t* found);
-  int32_t (*put_merge)(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases,
-                       int64_t alias_count);
+  int32_t (*put_merge)(void* ctx, const char* feed, int64_t feed_len, uint64_t seq, int32_t kind, const char* surviving,
+                       int64_t surviving_len, const hl7c_text* aliases, int64_t alias_count);
   int32_t (*put_closed)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_closed* c);
   int32_t (*find_closed)(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len,
                          const hl7c_adt_sink* sink, int32_t* found);
   int32_t (*rollback_closed)(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq);
   int32_t (*put_time)(void* ctx, const hl7c_adt_time* t);   /* frugal: ISS-551  save: one fold-stream sender */
+  int32_t (*rollback_groups)(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq);   /* frugal: ISS-552 */
 } hl7c_adt_store;
 
 /* frugal: REQ-084  Attaches a store for the session's feed (Session::attach_adt_store): store NULL detaches (feed, role and checkpoint_every are
@@ -609,8 +616,10 @@ HL7C_API hl7c_status hl7c_session_adt_save(hl7c_session* s);
  * the library rejects: HL7C_E_STORE position -1; the state is unchanged for another format_version, hash_rule or
  * visit_id_sources, and left cleared for an inconsistent one (nothing rolled back). After the import (or with no checkpoint) the
  * store's closed stays are rolled back to the session's commit sequence: rollback_closed(feed, position.seq), the checkpoint's seq
- * (0 for a session that has committed nothing and found no checkpoint: all the feed's rows go); a failed rollback_closed is
- * HL7C_E_STORE with the state already loaded. Between messages; then re-feed the messages after hl7c_session_adt_position. */
+ * (0 for a session that has committed nothing and found no checkpoint: all the feed's rows go), then for a writer the merge
+ * groups: rollback_groups(feed, position.seq) (ISS-552; readers never roll groups back); a failed rollback_closed or
+ * rollback_groups is HL7C_E_STORE with the state already loaded (loading again repeats both). Between messages; then re-feed the
+ * messages after hl7c_session_adt_position. */
 HL7C_API hl7c_status hl7c_session_adt_load(hl7c_session* s, int32_t* loaded);
 /* The position of the last committed message (after a load: the checkpoint's). out->control_id is valid until the next call on s.
  * It copies the ADT state once (a call for restarts, not per message). HL7C_E_ARG positions: 0 s, 1 out. */

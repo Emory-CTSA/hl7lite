@@ -1849,8 +1849,9 @@ void ParsePlanExtractor::reset_adt_state() {
 }
 // frugal: REQ-084  then the store's closed stays are rolled back to the commit sequence the session now has: the checkpoint's after
 // an import (the re-fed messages write the later rows again, so a restored session sees what the uninterrupted one saw), the
-// session's own with no checkpoint (0 for a session that has committed nothing: the feed's rows all go). A rejected checkpoint
-// rolls nothing back.
+// session's own with no checkpoint (0 for a session that has committed nothing: the feed's rows all go). frugal: ISS-552  A writer
+// rolls the shared merge groups back to the same seq (a capped writer looks names up, so it must find the groups as they were then).
+// A rejected checkpoint rolls nothing back.
 [[gnu::cold]] bool ParsePlanExtractor::adt_load() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_load needs an attached ADT store");
   AdtSnapshot s;

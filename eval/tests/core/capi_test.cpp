@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -2099,6 +2100,18 @@ struct MemStore {
   int saves = 0, aborts = 0, loads = 0, finds = 0, puts = 0, cputs = 0, cfinds = 0, tombs = 0, rollbacks = 0;
   int64_t last_bound = 0;
   uint64_t last_rollback = 0;
+  // frugal: ISS-552  put_merge's feed and seq (the last call), each name's group before it (by feed, seq; newest last)
+  std::string merge_feed;
+  uint64_t merge_seq = 0;
+  struct Undo {
+    std::string feed;
+    uint64_t seq;
+    std::pair<int32_t, std::string> key;
+    std::optional<MemGroup> was;
+  };
+  std::vector<Undo> undo;
+  int grollbacks = 0, fail_grollback = 0;
+  uint64_t last_grollback = 0;
   // the key's current row (highest seq; a tombstone included), none: nullptr
   const MemStay* current(const std::string& feed, int32_t ph, const std::string& key) const {
     const MemStay* r = nullptr;
@@ -2257,21 +2270,44 @@ int32_t mem_find_group(void* ctx, int32_t kind, const char* text, int64_t text_l
   *found = 1;
   return sink->group(sink->lib, &r);
 }
-int32_t mem_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
+int32_t mem_put_merge(void* ctx, const char* feed, int64_t feed_len, uint64_t seq, int32_t kind, const char* surviving,
+                      int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
   MemStore& st = mem(ctx);
   ++st.puts;
   if (st.fail_put) return st.fail_put;
+  st.merge_feed.assign(feed, static_cast<std::size_t>(feed_len)), st.merge_seq = seq;
   MemGroup g{kind, std::string(surviving, static_cast<std::size_t>(surviving_len)), {}};
   for (int64_t i = 0; i < n; ++i) g.aliases.push_back(own(aliases[i]));
-  st.groups[{kind, g.surviving}] = g;
-  for (const std::string& a : g.aliases) st.groups[{kind, a}] = g;
+  const auto put = [&](const std::string& x) {   // frugal: ISS-552  the name's group before, for rollback_groups
+    const auto it = st.groups.find({kind, x});
+    st.undo.push_back({st.merge_feed, seq, {kind, x}, it == st.groups.end() ? std::nullopt : std::optional<MemGroup>(it->second)});
+    st.groups[{kind, x}] = g;
+  };
+  put(g.surviving);
+  for (const std::string& a : g.aliases) put(a);
+  return HL7C_OK;
+}
+// frugal: ISS-552  the feed's group changes above after_seq undone, newest first
+int32_t mem_rollback_groups(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq) {
+  MemStore& st = mem(ctx);
+  ++st.grollbacks;
+  st.last_grollback = after_seq;
+  if (st.fail_grollback) return st.fail_grollback;
+  const std::string f(feed, static_cast<std::size_t>(feed_len));
+  for (std::size_t i = st.undo.size(); i-- > 0;) {
+    const MemStore::Undo& u = st.undo[i];
+    if (u.feed != f || u.seq <= after_seq) continue;
+    if (u.was) st.groups[u.key] = *u.was;
+    else st.groups.erase(u.key);
+    st.undo.erase(st.undo.begin() + static_cast<std::ptrdiff_t>(i));
+  }
   return HL7C_OK;
 }
 
 MemStore::MemStore() {
   table = {sizeof(hl7c_adt_store), 0,        this,           mem_save_begin, mem_put_group,   mem_put_placement, mem_put_top,
            mem_save_end,           mem_load, mem_find_group, mem_put_merge,  mem_put_closed, mem_find_closed, mem_rollback_closed,
-           mem_put_time};
+           mem_put_time,           mem_rollback_groups};
 }
 
 // an ADT message of patient pid3 (MRG prior patient mrg), PV1-3 bed and PV1-19 visit at 2024-01-02 <hhmm> -05:00; control ID C<hhmm>
@@ -2747,6 +2783,72 @@ TEST_CASE("c abi 10: the merge-group cap evicts and reloads through the hl7c_adt
   CHECK(hl7c_parse_plan_extractor_set_adt_max_groups(pe, 1).code == HL7C_E_ARG);   // a plan extractor
   hl7c_parse_plan_extractor_free(pe);
   hl7c_session_free(s);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies ISS-552
+// frugal: verifies REQ-084  put_merge carries the writer's feed and commit seq; a capped writer restarted on the store as the run left
+// it (merges after the checkpoint in it) has its group changes after the checkpoint undone by hl7c_session_adt_load (rollback_groups
+// to the checkpoint's seq), so the re-fed messages give the uninterrupted rows; a reader's load never rolls groups back; a failed
+// rollback_groups is HL7C_E_STORE (position: its code)
+TEST_CASE("c abi 10: a writer's load rolls the merge groups back to the checkpoint (rollback_groups)", "[capi][bed][iss552][req084]") {
+  hl7c_site* p = load_emory();
+  const auto open = [&](MemStore& m, int32_t role) {
+    hl7c_session* x = nullptr;
+    REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &x).code == HL7C_OK);
+    REQUIRE(hl7c_session_set_adt_max_groups(x, 1).code == HL7C_OK);
+    REQUIRE(hl7c_session_attach_adt_store(x, &m.table, "feed", -1, role, 0).code == HL7C_OK);
+    return x;
+  };
+  MemStore st;
+  hl7c_session* a = open(st, HL7C_ADT_WRITER);
+  REQUIRE(add_at(a, capi_adt("A40", "ZB", "", "", "0300", "ZA"), 0).code == HL7C_OK);   // {ZB: ZA}
+  CHECK((st.merge_feed == "feed" && st.merge_seq == 1));
+  REQUIRE(add_at(a, capi_adt("A40", "Q2", "", "", "0310", "Q1"), 0).code == HL7C_OK);
+  REQUIRE(add_at(a, capi_adt("A08", "Q2", "", "", "0320"), 0).code == HL7C_OK);   // {ZB: ZA} evicted: only the store has it
+  CHECK(counter(a, "adt_state.evictions") == 1);
+  REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);   // the checkpoint at seq 3
+  Taken t0;
+  take_all(a, t0);
+  const std::vector<std::string> tail = {capi_adt("A01", "ZQ1", kCBedX, "ZV1", "0330"),   // a lookup: no group of ZQ1 yet
+                                         capi_adt("A08", "ZA", "", "", "0340"),           // reloads {ZB: ZA}
+                                         capi_adt("A40", "ZQ2", "", "", "0350", "ZQ1"),   // a merge after the checkpoint
+                                         capi_adt("A40", "ZC", "", "", "0400", "ZB"),     // ZB joins ZC: ZA re-pointed
+                                         capi_adt("A02", "ZQ1", kCBedY, "ZV1", "0410")};
+  for (const std::string& m : tail) REQUIRE(add_at(a, m, 0).code == HL7C_OK);
+  CHECK((st.merge_feed == "feed" && st.merge_seq == 7));
+  REQUIRE(st.groups.count({1, "ZQ1"}) == 1);
+  const auto copy = [&](MemStore& to) { to.ck = st.ck, to.groups = st.groups, to.undo = st.undo, to.closed = st.closed; };
+  MemStore st2;
+  copy(st2);
+  hl7c_session* b = open(st2, HL7C_ADT_WRITER);
+  int32_t loaded = -1;
+  REQUIRE(hl7c_session_adt_load(b, &loaded).code == HL7C_OK);
+  CHECK(loaded == 1);
+  CHECK((st2.grollbacks == 1 && st2.last_grollback == 3));
+  CHECK(st2.groups.count({1, "ZQ1"}) == 0);            // {ZQ2: ZQ1} undone
+  CHECK(st2.groups[{1, "ZA"}].surviving == "ZB");      // the re-pointing undone
+  for (const std::string& m : tail) REQUIRE(add_at(b, m, 0).code == HL7C_OK);
+  Taken ta, tb;
+  take_all(a, ta);
+  take_all(b, tb);
+  CHECK(spans_of(ta) == spans_of(tb));
+  CHECK(st2.groups[{1, "ZA"}].surviving == "ZC");
+  CHECK(st2.groups[{1, "ZQ1"}].surviving == "ZQ2");
+  MemStore st3;   // a reader never rolls groups back
+  copy(st3);
+  hl7c_session* c = open(st3, HL7C_ADT_READER);
+  CHECK(hl7c_session_adt_load(c, &loaded).code == HL7C_OK);
+  CHECK(loaded == 1);   // the same feed's checkpoint, but readers never call rollback_groups
+  CHECK((st3.grollbacks == 0 && st3.rollbacks == 1));
+  CHECK(st3.groups.count({1, "ZQ1"}) == 1);
+  MemStore st4;   // a failed rollback_groups fails the load
+  copy(st4);
+  st4.fail_grollback = 83;
+  hl7c_session* d = open(st4, HL7C_ADT_WRITER);
+  const hl7c_status s = hl7c_session_adt_load(d, &loaded);
+  CHECK((s.code == HL7C_E_STORE && s.position == 83));
+  for (hl7c_session* x : {a, b, c, d}) hl7c_session_free(x);
   hl7c_site_free(p);
 }
 

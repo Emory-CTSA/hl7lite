@@ -500,8 +500,8 @@ typedef struct cstore {
   hl7c_adt_top tops[8];
   hl7c_adt_time times[8];   /* the fold-stream senders (ISS-551) */
   int ng, np, nt, nti;
-  int saves, puts, finds, loads, cputs, cfinds, rollbacks;
-  uint64_t last_seq, rolled_to;
+  int saves, puts, finds, loads, cputs, cfinds, rollbacks, grollbacks;
+  uint64_t last_seq, rolled_to, merge_seq, grolled_to;
   int64_t bound;
   int32_t fail_find;
 } cstore;
@@ -612,10 +612,19 @@ static int32_t cs_find_group(void* ctx, int32_t kind, const char* text, int64_t 
   *found = 0;
   return st->fail_find;
 }
-static int32_t cs_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
+static int32_t cs_put_merge(void* ctx, const char* feed, int64_t feed_len, uint64_t seq, int32_t kind, const char* surviving,
+                            int64_t surviving_len, const hl7c_text* aliases, int64_t n) {
   cstore* st = (cstore*)ctx;
-  (void)kind; (void)surviving; (void)surviving_len; (void)aliases; (void)n;
+  (void)feed; (void)feed_len; (void)kind; (void)surviving; (void)surviving_len; (void)aliases; (void)n;
   ++st->puts;
+  st->merge_seq = seq;
+  return HL7C_OK;
+}
+static int32_t cs_rollback_groups(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq) {   /* ISS-552 */
+  cstore* st = (cstore*)ctx;
+  (void)feed; (void)feed_len;
+  ++st->grollbacks;
+  st->grolled_to = after_seq;
   return HL7C_OK;
 }
 
@@ -643,7 +652,7 @@ static void flow_adt_store(const char* profile, int64_t plen) {
   if (!st) { fputs("compat_client: out of memory\n", stderr); exit(2); }
   hl7c_adt_store t = {sizeof t,    0,       st,           cs_save_begin, cs_put_group,   cs_put_placement, cs_put_top,
                       cs_save_end, cs_load, cs_find_group, cs_put_merge, cs_put_closed, cs_find_closed, cs_rollback_closed,
-                      cs_put_time};
+                      cs_put_time,  cs_rollback_groups};
   CODE(hl7c_session_set_adt_closed_window(a, -1), HL7C_E_ARG);
   OK(hl7c_session_set_adt_closed_window(a, 86400000000000LL));
   CODE(hl7c_session_set_adt_max_groups(a, -1), HL7C_E_ARG);   /* ISS-552: 0 keeps every group (the flow below unchanged) */
@@ -652,7 +661,7 @@ static void flow_adt_store(const char* profile, int64_t plen) {
   hl7c_outcome oa, ob;
   OK(hl7c_session_add(a, a01, (int64_t)sizeof a01 - 1, 10, &oa));
   OK(hl7c_session_add(a, a40, (int64_t)sizeof a40 - 1, 20, &oa));
-  EXPECT(st->puts == 1 && st->finds == 0);
+  EXPECT(st->puts == 1 && st->finds == 0 && st->merge_seq == 2);   /* put_merge carries the commit seq (ISS-552) */
   OK(hl7c_session_adt_save(a));
   EXPECT(st->saves == 1 && st->ng == 1 && st->np == 1);
   /* the fold stream (ISS-551): one sender (A|F, anchored), the message begun last (C2) */
@@ -663,6 +672,7 @@ static void flow_adt_store(const char* profile, int64_t plen) {
   int32_t loaded = 0;
   OK(hl7c_session_adt_load(b, &loaded));
   EXPECT(loaded == 1 && st->loads == 1 && st->rollbacks == 1 && st->rolled_to == 2);   /* back to the checkpoint's seq */
+  EXPECT(st->grollbacks == 0);   /* a reader never rolls the groups back (ISS-552) */
   hl7c_adt_position pos;
   OK(hl7c_session_adt_position(b, &pos));
   EXPECT(pos.committed == 1 && pos.source_offset == 20 && pos.control_id.len == 2 && memcmp(pos.control_id.ptr, "C2", 2) == 0 &&
@@ -681,6 +691,8 @@ static void flow_adt_store(const char* profile, int64_t plen) {
   EXPECT(st->cfinds == 1 && st->cputs == 1 && ob.visit_to_bed == 1);
   OK(hl7c_session_adt_save(b));
   EXPECT(st->bound != 0);
+  OK(hl7c_session_adt_load(a, &loaded));   /* the writer's load: groups back to the checkpoint's seq too (ISS-552) */
+  EXPECT(loaded == 1 && st->grollbacks == 1 && st->grolled_to == st->meta.position.seq);
   OK(hl7c_session_attach_adt_store(a, NULL, NULL, 0, 0, 0));
   CODE(hl7c_session_adt_save(a), HL7C_E_ARG);
   hl7c_session_free(a);
@@ -751,6 +763,7 @@ static void print_layout(void) {
   FIELD(hl7c_adt_store, put_top); FIELD(hl7c_adt_store, save_end); FIELD(hl7c_adt_store, load);
   FIELD(hl7c_adt_store, find_group); FIELD(hl7c_adt_store, put_merge); FIELD(hl7c_adt_store, put_closed);
   FIELD(hl7c_adt_store, find_closed); FIELD(hl7c_adt_store, rollback_closed); FIELD(hl7c_adt_store, put_time);
+  FIELD(hl7c_adt_store, rollback_groups);
 }
 
 /* frugal: verifies ISS-186 */

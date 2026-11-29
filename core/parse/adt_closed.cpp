@@ -441,8 +441,8 @@ SiteStore::~SiteStore() = default;
 bool SiteStore::committed(AdtState& st, std::uint64_t seq) {
   const bool due = every && ++since >= every;
   if (writer)
-    st.drain_merges([this](AdtSnapshot::Kind k, std::string_view surviving, const std::vector<std::string>& aliases) {
-      store->put_merge(k, surviving, aliases);
+    st.drain_merges([this, seq](AdtSnapshot::Kind k, std::string_view surviving, const std::vector<std::string>& aliases) {
+      store->put_merge(feed, seq, k, surviving, aliases);   // frugal: ISS-552  versioned by (feed, seq) for rollback_groups
     });
   st.drain_closed([this, seq](AdtClosedStay& c) {
     c.seq = seq;
@@ -450,8 +450,11 @@ bool SiteStore::committed(AdtState& st, std::uint64_t seq) {
   });
   return due;
 }
-// frugal: REQ-084
-void SiteStore::rollback(std::uint64_t after_seq) { store->rollback_closed(feed, after_seq); }
+// frugal: REQ-084  the closed stays (every role), then frugal: ISS-552  a writer's merge groups (readers never roll groups back)
+void SiteStore::rollback(std::uint64_t after_seq) {
+  store->rollback_closed(feed, after_seq);
+  if (writer) store->rollback_groups(feed, after_seq);
+}
 // frugal: REQ-084  the bound of the closed stays the store drops: the state's closed_lo() (the store needs no clock)
 void SiteStore::save(const AdtState& st, const TimeResolver& tr, const AdtSnapshot::Position& p) {
   st.export_snapshot(ck);

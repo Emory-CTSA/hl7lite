@@ -399,12 +399,13 @@ closes it at the end of the block (the same error if a Session still holds it th
   does), so the rows are the same as without a cap. Never evicted: a group an open placement holds, a group whose merge failed to
   reach the store, a reader's own merges (only the writer writes groups), groups loaded from a checkpoint. With no store attached
   nothing is evicted. `report()["adt_state"]` counts `evictions` and `reloads` (groups the store gave on a miss). A negative value
-  (or a non-int) is a `ValueError`. Restart caveat: `adt_load` does not roll the store's groups back, so a capped writer restored
-  from a checkpoint stores the uninterrupted rows only when no merge was committed between that checkpoint and the stop
-  (`docs/ADT_IDENTIFIERS.md`, Memory).
+  (or a non-int) is a `ValueError`. Restart: the store versions the writer's merge-group changes by its feed and commit seq, and a
+  writer's `adt_load` rolls back those made after the checkpoint, so a capped writer restored on the store as the stopped run left
+  it (merges after the checkpoint included) stores the uninterrupted rows (`docs/ADT_IDENTIFIERS.md`, Memory).
 - `adt_checkpoint()`: save now; `adt_load() -> bool`: replace the ADT state with the feed's checkpoint (False: none, state
   unchanged; either way the feed's closed-stay rows above the session's seq go: a fresh session finding no checkpoint drops them
-  all); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns, seq)`, the last committed message
+  all; a writer also undoes the merge-group changes it sent above that seq, ISS-552; a reader never touches the groups);
+  `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns, seq)`, the last committed message
   (after a load: the checkpoint's; `source_offset` is the one given to `add`/`add_list`; `seq` the commit sequence). After a
   restart, load, then re-feed the messages after `adt_position`.
 - The checkpoint also carries the session's fold stream (ISS-551; the DST fold resolution of offset-less times, DES-049): per
@@ -412,7 +413,9 @@ closes it at the end of the block (the same error if a Session still holds it th
   and its rule 5 content flag, plus the last message begun (so a resend of it right after the restart is the no-op it would have
   been). A session loaded at any message, inside a fall-back fold too, resolves fold times as the uninterrupted one. No call of
   its own: `adt_checkpoint`/`adt_load` save and load it with the ADT state (`reset_stream()` still clears it). Stores of
-  schema 3 are refused (schema 4 adds the table `adt_time_sender` and the `tl_*` columns of `adt_meta`).
+  schema 3 are refused (schema 4 adds the table `adt_time_sender` and the `tl_*` columns of `adt_meta`); schema 5 (ISS-552) adds
+  `adt_group_undo`, the merge-group history a writer's load rolls back (a checkpoint drops the feed's history at or below its
+  seq), so stores of schema 4 are refused too.
 - Errors raise `hl7core.StoreError` (an `Error`): `.detail` is the store's message (e.g. `put_merge: database is locked`); `.code`
   the store call's code (8 a database error), -1 for a checkpoint the library rejects (another format version, hash rule or
   `visit_id_sources`, a fold-stream sender given twice); for `add`/`add_list`, `.committed` is False when a reader's lookup or an A13's closed-stay lookup failed

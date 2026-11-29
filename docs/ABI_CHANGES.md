@@ -120,6 +120,19 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   `Session::set_adt_max_groups`, `SessionReport::adt_evictions` / `adt_reloads`; Python `Session(..., adt_max_groups=N)`,
   `report()["adt_state"]["evictions"]` / `["reloads"]`. `abi_surface.txt` regenerated with `abi_surface_update_breaking`,
   `compat/abi10/` re-pinned (the live header copied).
+- Changed again before ABI 10 shipped (ISS-552 restart, REQ-084; owner 2026-11-29: fix it in phase E): a capped writer restored
+  on the store as the stopped run left it looked names up in groups that merges after the checkpoint had already changed. Merge
+  groups are now versioned by commit seq and rolled back on load, as closed stays are: `put_merge(ctx, feed, feed_len, seq, kind,
+  surviving, surviving_len, aliases, alias_count)` carries the writer's feed and the message's commit seq (the store keeps what
+  each name it changes pointed to before, by (feed, seq); `find_group` gives the newest version), and `rollback_groups(ctx, feed,
+  feed_len, after_seq)` is appended to `hl7c_adt_store` (required; size 120 on LP64): `hl7c_session_adt_load` (and the
+  site-extractor form) of a writer calls it after `rollback_closed`, with the same seq, and the store undoes the feed's changes
+  above it newest first (re-pointing included); readers never call it. A failed `rollback_groups` is `HL7C_E_STORE` with the
+  state loaded (a second load repeats both rollbacks). C++ `AdtStore::put_merge(feed, seq, kind, surviving, aliases)` and
+  `AdtStore::rollback_groups(feed, after_seq)`; hl7store schema version 5 (`adt_group_undo`; a save drops the feed's history at
+  or below its checkpoint's seq), `hl7store_last_callback` may name `"rollback_groups"`. `abi_surface.txt` regenerated with
+  `abi_surface_update_breaking`, `compat/abi10/` re-pinned (the live header copied; `compat_client.c` follows the new table and
+  checks the seq and that only a writer rolls the groups back). Python: no new API (`adt_load` does it).
 - Added, functions: `hl7c_session_attach_adt_store(s, store, feed, feed_len, role, checkpoint_every)` (NULL store detaches),
   `hl7c_session_adt_save` (a checkpoint), `hl7c_session_adt_load(s, &loaded)`, `hl7c_session_adt_position(s, &pos)`, and the
   site-extractor forms `hl7c_parse_plan_extractor_attach_adt_store`, `_adt_save`, `_adt_load`, `_adt_position` (`HL7C_E_ARG` for a

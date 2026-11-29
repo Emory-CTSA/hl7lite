@@ -77,11 +77,17 @@ not known whether every feed receives every MRG message, so (owner 2026-11-28):
     and a merge-heavy synthetic stream with caps 1 to 16).
   - *Counters:* `adt_state.evictions` (groups evicted) and `adt_state.reloads` (groups `find_group` gave), gauges of the state
     since it was made, reset or imported.
-  - *Restart:* a capped writer restored from its checkpoint and fed the messages after it stores the uninterrupted rows when the
-    store's groups are as the checkpoint left them. The store's group table is not rolled back by `adt_load` (only the closed
-    stays are): a merge committed after the checkpoint and before the crash is already in the store, so a re-fed message that
-    names a not-held ID of that group before the re-fed merge reloads the later group. Without a cap a writer never looks up, so
-    this does not arise (open point of ISS-552).
+  - *Restart with a cap:* a merge committed after the checkpoint and before the crash is already in the store, and a capped
+    writer looks names up, so a re-fed message naming a not-held ID of that group before the re-fed merge would reload the later
+    group. So the store versions merge groups by commit seq, as closed stays (owner 2026-11-29, fixed in phase E): `put_merge`
+    carries the writer's feed and the message's commit seq, and the store keeps what each name it changes pointed to before
+    (hl7store: `adt_group_undo`, by feed and seq; the group table itself always holds the newest version, which `find_group`
+    gives). A writer's `adt_load` rolls the feed's changes after the checkpoint's seq back (`rollback_groups`, newest first,
+    re-pointing included) after rolling back the closed stays; readers never roll groups back. The re-fed merges write them again,
+    so a capped writer restored on the store as the stopped run left it stores the uninterrupted rows and leaves the same groups
+    (tested on both engines, and on a merge-heavy stream restored at sampled checkpoints, slow ctest `core:adt_eviction_restore`).
+    A checkpoint drops the feed's history at or below its seq (no load rolls back further). One writer per store is assumed, and
+    a writer resumes through `adt_load` (its seq carries on from the checkpoint).
 
 ## Decisions
 | Point | Decision | Item |
@@ -91,3 +97,4 @@ not known whether every feed receives every MRG message, so (owner 2026-11-28):
 | Identity | hash of the ID text only; one assigning authority per deployment | ISS-496 (owner 2026-11-28) |
 | Cross-feed merges | one writer; readers reload on a miss | ISS-496, DES-059 |
 | Group eviction | LRU down to `adt_max_groups` (default 0: none) with a store attached; only groups the store holds as they are; reload on a miss in either role | ISS-552 |
+| Groups on restart | versioned by (writer feed, commit seq); a writer's `adt_load` rolls back the changes after the checkpoint | ISS-552, REQ-084 |

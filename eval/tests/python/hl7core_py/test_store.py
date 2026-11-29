@@ -260,6 +260,44 @@ def test_merge_group_cap_evicts_and_reloads(prof, tmp_path, Store, name):
     assert g0["evictions"] == 0 and g1["evictions"] > 1
 
 
+# frugal: verifies ISS-552
+# frugal: verifies REQ-084  restart with adt_max_groups: the writer process ends after merges past its checkpoint; a new Session on the
+# reopened store (as the run left it) loads, which rolls the writer's group changes after the checkpoint back, and is fed the rest:
+# a message naming ZQ1 before the re-fed merge {ZQ2: ZQ1}, and ZA (its group {ZB: ZA} evicted, later joined into ZC), give the rows
+# of the uninterrupted run
+@pytest.mark.parametrize("Store,name", ENGINES)
+def test_capped_restart_from_the_store_as_the_run_left_it(prof, tmp_path, Store, name):
+    msgs = [_adt("A40", "ZB", "", "", 0, "ZA^^^^MR"), _adt("A40", "Q9", "", "", 10, "Q8^^^^MR"), _adt("A08", "Q9", "", "", 20),
+            _adt("A01", "ZQ1", "EUH-4TN-T410", "ZV1", 30), _adt("A08", "ZA", "", "", 40), _adt("A40", "ZQ2", "", "", 50, "ZQ1^^^^MR"),
+            _adt("A40", "ZC", "", "", 60, "ZB^^^^MR"), _adt("A08", "ZA", "", "", 70), _adt("A02", "ZQ1", "EUH-4TN-T411", "ZV1", 80)]
+    k = 3
+    path = tmp_path / f"caprestart.{name}"
+    st = Store(path)
+    a = hc.Session(prof, adt_max_groups=1)
+    a.attach_adt_store(st, "feed", writer=True)
+    for i in range(k):
+        assert a.add(msgs[i], i).error is None
+    a.adt_checkpoint()
+    assert a.report()["adt_state"]["evictions"] >= 1
+    a.take()
+    for i in range(k, len(msgs)):
+        assert a.add(msgs[i], i).error is None
+    rows_a = _rows(a.take())
+    assert rows_a["visit_to_bed"][0]["patient_id"] == "ZQ1"  # admitted before its merge
+    del a, st  # the "process" ends after the merges past the checkpoint: they stay in the store
+    gc.collect()
+    st2 = Store(path)
+    b = hc.Session(prof, adt_max_groups=1)
+    b.attach_adt_store(st2, "feed", writer=True)
+    assert b.adt_load() is True
+    assert b.adt_position.seq == k
+    for i in range(k, len(msgs)):
+        assert b.add(msgs[i], i).error is None
+    assert _rows(b.take()) == rows_a
+    del b, st2
+    gc.collect()
+
+
 # frugal: verifies REQ-084  a writer and a reader Session sharing one store: the reader resolves an alias the writer merged
 @pytest.mark.parametrize("Store,name", ENGINES)
 def test_writer_and_reader_share_a_store(prof, tmp_path, Store, name):

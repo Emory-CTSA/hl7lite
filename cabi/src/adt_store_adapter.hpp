@@ -40,10 +40,12 @@ class CAdtStore final : public hl7core::AdtStore {
   void save(std::string_view feed, const hl7core::AdtSnapshot& s, std::int64_t closed_before_ns) override;
   bool load(std::string_view feed, hl7core::AdtSnapshot& s) override;
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g) override;
-  void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
+  void put_merge(std::string_view feed, std::uint64_t seq, hl7core::AdtSnapshot::Kind kind, std::string_view surviving,
+                 const std::vector<std::string>& aliases) override;
   void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;   // frugal: REQ-084
   bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
   void rollback_closed(std::string_view feed, std::uint64_t after_seq) override;
+  void rollback_groups(std::string_view feed, std::uint64_t after_seq) override;   // frugal: ISS-552
 
  private:
   hl7c_adt_group group_of(std::uint8_t kind, std::string_view surviving, const std::vector<std::string>& aliases);

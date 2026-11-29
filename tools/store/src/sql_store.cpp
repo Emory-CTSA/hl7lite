@@ -2,7 +2,11 @@
 // positional `?` parameters, INSERT ... ON CONFLICT DO UPDATE upserts.
 //   adt_schema       the schema version (one row)
 //   adt_meta         one row per feed: the snapshot's versions, the save's wall-clock time and the resume position
-//   adt_group_name   every name of a merge group -> its survivor (kind, text); shared by all feeds, written only by put_merge
+//   adt_group_name   every name of a merge group -> its survivor (kind, text); shared by all feeds, written only by put_merge (and
+//                    rollback_groups); always the newest version
+//   adt_group_undo   frugal: ISS-552  the group history: per put_merge (feed, seq; ord numbers the calls), what each name it changed
+//                    pointed to before (surviving NULL: the name was new). rollback_groups applies the feed's rows above a seq,
+//                    newest first, and drops them; save drops the feed's rows at or below its checkpoint's seq
 //   adt_feed_group   the feed's checkpoint groups as saved (pos -1: the survivor's own row, then the aliases in order)
 //   adt_placement, adt_stale_top: the feed's open placements and stale-rule times, in snapshot order
 //   adt_closed_stay  the feed's closed stays (owner 2026-11-29: not in the checkpoint): versioned rows, one per (feed, placeholder,
@@ -23,6 +27,8 @@
 #include <cstdint>
 
 #include "hl7store/adt_store.hpp"   // kSchemaVersion
+#include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -46,6 +52,9 @@ constexpr const char* kDdl[] = {
     "CREATE TABLE IF NOT EXISTS adt_group_name (kind BIGINT NOT NULL CHECK (kind BETWEEN 1 AND 3), text TEXT NOT NULL, "
     "surviving TEXT NOT NULL, PRIMARY KEY (kind, text))",
     "CREATE INDEX IF NOT EXISTS adt_group_name_surviving ON adt_group_name (kind, surviving)",
+    "CREATE TABLE IF NOT EXISTS adt_group_undo (feed TEXT NOT NULL, seq BIGINT NOT NULL, ord BIGINT NOT NULL, "
+    "kind BIGINT NOT NULL, text TEXT NOT NULL, surviving TEXT)",   // frugal: ISS-552
+    "CREATE INDEX IF NOT EXISTS adt_group_undo_feed ON adt_group_undo (feed, seq)",
     "CREATE TABLE IF NOT EXISTS adt_feed_group (feed TEXT NOT NULL, grp BIGINT NOT NULL, pos BIGINT NOT NULL, "
     "kind BIGINT NOT NULL CHECK (kind BETWEEN 1 AND 3), surviving TEXT NOT NULL, alias TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS adt_feed_group_feed ON adt_feed_group (feed)",
@@ -100,6 +109,7 @@ struct SqlAdtStore::Stmts {
   std::unique_ptr<Stmt> put_meta, del_place, del_top, del_fgroup, put_place, put_top, put_fgroup;
   std::unique_ptr<Stmt> get_meta, get_place, get_top, get_fgroup;
   std::unique_ptr<Stmt> survivor_of, repoint, put_name, get_group;
+  std::unique_ptr<Stmt> names_of, del_name, undo_ord, put_undo, get_undo, rollback_undo, prune_undo;   // frugal: ISS-552
   std::unique_ptr<Stmt> put_closed, get_closed, rollback_closed, prune_closed;   // frugal: REQ-084
   std::unique_ptr<Stmt> del_time, put_time, get_time;                             // frugal: ISS-551
 };
@@ -185,6 +195,14 @@ SqlAdtStore::SqlAdtStore(std::unique_ptr<Db> db) : db_(std::move(db)) {
   s.get_group = db_->prepare(
       "SELECT text, surviving FROM adt_group_name WHERE kind = ? AND surviving = "
       "(SELECT surviving FROM adt_group_name WHERE kind = ? AND text = ?) ORDER BY text");
+  // frugal: ISS-552
+  s.names_of = db_->prepare("SELECT text FROM adt_group_name WHERE kind = ? AND surviving = ?");
+  s.del_name = db_->prepare("DELETE FROM adt_group_name WHERE kind = ? AND text = ?");
+  s.undo_ord = db_->prepare("SELECT COALESCE(MAX(ord), 0) FROM adt_group_undo");
+  s.put_undo = db_->prepare("INSERT INTO adt_group_undo (feed, seq, ord, kind, text, surviving) VALUES (?, ?, ?, ?, ?, ?)");
+  s.get_undo = db_->prepare("SELECT kind, text, surviving FROM adt_group_undo WHERE feed = ? AND seq > ? ORDER BY ord");
+  s.rollback_undo = db_->prepare("DELETE FROM adt_group_undo WHERE feed = ? AND seq > ?");
+  s.prune_undo = db_->prepare("DELETE FROM adt_group_undo WHERE feed = ? AND seq <= ?");
 }
 
 SqlAdtStore::~SqlAdtStore() {
@@ -248,6 +266,13 @@ void SqlAdtStore::save(std::string_view feed, const AdtSnapshot& snap, std::int6
       Use u(*d);
       d->bind_text(1, feed);
       run(*d);
+    }
+    {   // frugal: ISS-552  no load of this feed rolls the groups back below its checkpoint's seq: that history goes
+      Stmt& q = *s.prune_undo;
+      Use u(q);
+      q.bind_text(1, feed);
+      q.bind_i64(2, static_cast<std::int64_t>(snap.position.seq));
+      run(q);
     }
     if (closed_before_ns != INT64_MIN) {   // frugal: REQ-084
       Stmt& q = *s.prune_closed;
@@ -414,12 +439,15 @@ bool SqlAdtStore::load(std::string_view feed, AdtSnapshot& out) {
   return found;
 }
 
-// every name of the group -> surviving; the names that pointed to an old survivor of one of them follow to the new survivor
-void SqlAdtStore::merge(std::int64_t kind, std::string_view surviving, const std::vector<std::string>& aliases) {
+// every name of the group -> surviving; the names that pointed to an old survivor of one of them follow to the new survivor.
+// frugal: ISS-552  what each changed name pointed to before (none: new) is written to adt_group_undo under (feed, seq) first
+void SqlAdtStore::merge(std::string_view feed, std::uint64_t seq, std::int64_t kind, std::string_view surviving,
+                        const std::vector<std::string>& aliases) {
   Stmts& s = *st_;
   std::vector<std::string_view> names{surviving};
   names.insert(names.end(), aliases.begin(), aliases.end());
   std::set<std::string> olds;
+  std::map<std::string, std::optional<std::string>, std::less<>> before;   // name -> its survivor before the merge
   for (std::string_view n : names) {
     Stmt& q = *s.survivor_of;
     Use u(q);
@@ -427,8 +455,37 @@ void SqlAdtStore::merge(std::int64_t kind, std::string_view surviving, const std
     q.bind_text(2, n);
     if (q.step()) {
       std::string old = q.text(0);
+      before.emplace(std::string(n), old);
       if (old != surviving) olds.insert(std::move(old));
+    } else {
+      before.emplace(std::string(n), std::nullopt);
     }
+  }
+  for (const std::string& old : olds) {   // the names re-pointed below
+    Stmt& q = *s.names_of;
+    Use u(q);
+    q.bind_i64(1, kind);
+    q.bind_text(2, old);
+    while (q.step()) before.emplace(q.text(0), old);
+  }
+  std::int64_t ord = 1;
+  {
+    Stmt& q = *s.undo_ord;
+    Use u(q);
+    if (q.step()) ord = q.i64(0) + 1;
+  }
+  for (const auto& [name, was] : before) {
+    if (was && *was == surviving) continue;   // unchanged
+    Stmt& q = *s.put_undo;
+    Use u(q);
+    q.bind_text(1, feed);
+    q.bind_i64(2, static_cast<std::int64_t>(seq));
+    q.bind_i64(3, ord);
+    q.bind_i64(4, kind);
+    q.bind_text(5, name);
+    if (was) q.bind_text(6, *was);
+    else q.bind_null(6);
+    run(q);
   }
   for (const std::string& old : olds) {
     Stmt& q = *s.repoint;
@@ -448,10 +505,45 @@ void SqlAdtStore::merge(std::int64_t kind, std::string_view surviving, const std
   }
 }
 
-// frugal: DES-059  the writer's merge, in one transaction
-void SqlAdtStore::put_merge(AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) {
+// frugal: DES-059  the writer's merge, in one transaction (frugal: ISS-552  with its undo rows)
+void SqlAdtStore::put_merge(std::string_view feed, std::uint64_t seq, AdtSnapshot::Kind kind, std::string_view surviving,
+                            const std::vector<std::string>& aliases) {
   const std::lock_guard<std::mutex> lock(mu_);
-  in_write([&] { merge(kind, surviving, aliases); });
+  in_write([&] { merge(feed, seq, kind, surviving, aliases); });
+}
+
+// frugal: ISS-552  in one transaction: each name the feed's merges above after_seq changed gets the survivor it had before the
+// first of them (the oldest undo row of the name: newest first, applied once per name), none -> its row goes; then those undo rows go
+void SqlAdtStore::rollback_groups(std::string_view feed, std::uint64_t after_seq) {
+  const std::lock_guard<std::mutex> lock(mu_);
+  Stmts& s = *st_;
+  in_write([&] {
+    std::map<std::pair<std::int64_t, std::string>, std::optional<std::string>> to;
+    {
+      Stmt& q = *s.get_undo;   // ascending ord: the first row of a name is its value before the rolled-back merges
+      Use u(q);
+      q.bind_text(1, feed);
+      q.bind_i64(2, static_cast<std::int64_t>(after_seq));
+      while (q.step()) {
+        std::optional<std::string> was;
+        if (!q.is_null(2)) was = q.text(2);
+        to.emplace(std::make_pair(q.i64(0), q.text(1)), std::move(was));
+      }
+    }
+    for (const auto& [key, was] : to) {
+      Stmt& q = was ? *s.put_name : *s.del_name;
+      Use u(q);
+      q.bind_i64(1, key.first);
+      q.bind_text(2, key.second);
+      if (was) q.bind_text(3, *was);
+      run(q);
+    }
+    Stmt& q = *s.rollback_undo;
+    Use u(q);
+    q.bind_text(1, feed);
+    q.bind_i64(2, static_cast<std::int64_t>(after_seq));
+    run(q);
+  });
 }
 
 // frugal: DES-059  one statement (its own snapshot): every name whose survivor is the survivor of `text`
