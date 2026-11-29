@@ -35,6 +35,7 @@ void position_of(const hl7core::AdtSnapshot::Position& p, hl7c_adt_position& o) 
   o.has_msh_time = p.msh_time_ns.has_value();
   o.msh_time_ns = p.msh_time_ns.value_or(0);
   o.control_id = text_of(p.control_id);
+  o.seq = p.seq;   // frugal: REQ-084
 }
 
 hl7c_adt_bed bed_of(const hl7core::AdtSnapshot::Bed& b) { return {text_of(b.hospital), text_of(b.unit), text_of(b.id), text_of(b.raw)}; }
@@ -89,6 +90,7 @@ std::int32_t sink_meta(void* lib, const hl7c_adt_meta* m) {
     s.position = {};
     if (p.committed) s.position.source_offset = p.source_offset;
     if (p.has_msh_time) s.position.msh_time_ns = p.msh_time_ns;
+    s.position.seq = p.seq;
     if (!read_text(p.control_id, s.position.control_id)) return HL7C_E_ARG;
     k.meta = true;
     return HL7C_OK;
@@ -130,10 +132,11 @@ std::int32_t sink_placement(void* lib, const hl7c_adt_placement* p) {
   });
 }
 
-// frugal: REQ-084  find_closed's one row (a load pushes none: closed stays are not in the checkpoint)
+// frugal: REQ-084  find_closed's one row, a stay (a load pushes none: closed stays are not in the checkpoint; a tombstone is "none",
+// which the store says with found 0)
 std::int32_t sink_closed(void* lib, const hl7c_adt_closed* c) {
   return sink_call(lib, [&](Sink& k) -> std::int32_t {
-    if (!c || !k.closed || ++k.closeds > 1 || !valid_source(c->source)) return HL7C_E_ARG;
+    if (!c || !k.closed || ++k.closeds > 1 || !valid_source(c->source) || c->tombstone) return HL7C_E_ARG;
     hl7core::AdtClosedStay& o = *k.closed;
     if (!read_text(c->visit, o.visit) || !read_text(c->patient, o.patient) || !read_text(c->account, o.account) || !read_bed(c->bed, o.bed))
       return HL7C_E_ARG;
@@ -142,6 +145,7 @@ std::int32_t sink_closed(void* lib, const hl7c_adt_closed* c) {
     o.end_time_ns = c->end_time_ns;
     o.source = static_cast<std::uint8_t>(c->source);
     o.placeholder = c->placeholder != 0;
+    o.seq = c->seq, o.tombstone = false;
     return HL7C_OK;
   });
 }
@@ -171,7 +175,7 @@ void sink_done(const Sink& k, std::int32_t rc) {
 // a table the library accepts: the ABI 10 size at least, every callback set
 bool valid_store(const hl7c_adt_store& v) {
   return v.size >= sizeof(hl7c_adt_store) && v.save_begin && v.put_group && v.put_placement && v.put_top && v.save_end && v.load &&
-         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.remove_closed;
+         v.find_group && v.put_merge && v.put_closed && v.find_closed && v.rollback_closed;
 }
 
 hl7c_adt_closed closed_of(const hl7core::AdtClosedStay& p) {
@@ -179,6 +183,7 @@ hl7c_adt_closed closed_of(const hl7core::AdtClosedStay& p) {
   c.visit = text_of(p.visit), c.patient = text_of(p.patient), c.account = text_of(p.account), c.bed = bed_of(p.bed);
   c.start_time_ns = p.start_time_ns.value_or(0), c.has_start_time = p.start_time_ns.has_value();
   c.end_time_ns = p.end_time_ns, c.source = p.source, c.placeholder = p.placeholder;
+  c.tombstone = p.tombstone, c.seq = p.seq;
   return c;
 }
 
@@ -317,9 +322,8 @@ bool CAdtStore::find_closed(std::string_view feed, bool placeholder, std::string
 }
 
 // frugal: REQ-084
-void CAdtStore::remove_closed(std::string_view feed, bool placeholder, std::string_view key) {
-  store_check(v_.remove_closed(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), placeholder ? 1 : 0, key.data(),
-                               static_cast<int64_t>(key.size())));
+void CAdtStore::rollback_closed(std::string_view feed, std::uint64_t after_seq) {
+  store_check(v_.rollback_closed(v_.ctx, feed.data(), static_cast<int64_t>(feed.size()), after_seq));
 }
 
 hl7c_adt_group CAdtStore::group_of(std::uint8_t kind, std::string_view surviving, const std::vector<std::string>& aliases) {

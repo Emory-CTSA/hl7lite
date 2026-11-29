@@ -402,6 +402,8 @@ typedef struct hl7c_adt_position {   /* the last message the session committed *
   int64_t source_offset;  /* the message's source_offset (hl7c_session_add) */
   int64_t msh_time_ns;    /* MSH-7 */
   hl7c_text control_id;   /* MSH-10 */
+  uint64_t seq;           /* the feed's commit sequence: committed messages since the session started or loaded (the
+                             checkpoint's count carries on); the closed-stay rows carry it, a load rolls the store back to it */
 } hl7c_adt_position;
 
 typedef struct hl7c_adt_meta {   /* a checkpoint's header: the library checks the first three on load */
@@ -439,17 +441,18 @@ typedef struct hl7c_adt_placement {   /* an open placement */
   int32_t indexed;       /* the bed index points to it (0: an A17 left it out of its bed) */
 } hl7c_adt_placement;
 
-typedef struct hl7c_adt_closed {   /* a stay as it closed (put_closed, find_closed; an A13 within the closed window reopens it) */
+typedef struct hl7c_adt_closed {   /* a closed-stay row (put_closed, find_closed; an A13 within the closed window reopens it) */
   hl7c_text visit;     /* the surviving visit ID (empty for a placeholder stay) */
   hl7c_text patient;   /* the surviving patient ID */
   hl7c_text account;   /* empty: none */
   hl7c_adt_bed bed;
   int64_t start_time_ns;   /* the stay's time when it closed */
-  int64_t end_time_ns;     /* MSH-7 of the message that closed it */
+  int64_t end_time_ns;     /* MSH-7 of the message that closed it (a tombstone: the reopened stay's) */
   int32_t has_start_time;
   int32_t source;
   int32_t placeholder;
-  int32_t reserved;        /* 0 */
+  int32_t tombstone;       /* 1: an A13 reopened the key's stay (only placeholder, the key text, end_time_ns and seq are set) */
+  uint64_t seq;            /* the commit sequence of the message that wrote the row (hl7c_adt_position.seq) */
 } hl7c_adt_closed;
 
 typedef struct hl7c_adt_top {   /* the stale rule's two newest message times of one source */
@@ -490,12 +493,17 @@ typedef struct hl7c_adt_sink {
  *     two): HL7C_E_STORE, position HL7C_E_ARG.
  *   put_merge(kind, surviving, aliases, n) (the writer, after a committed message that merged): the whole group as it now is;
  *     the store replaces what it holds for these names.
- *   Closed stays (every session, whatever its role), one row per (feed, placeholder, key): key = the visit text, or for a
- *   placeholder stay (no visit ID) its patient text:
- *   put_closed(feed, c) (after a committed message that closed a stay): replaces the feed's row of c's key.
- *   find_closed(feed, placeholder, key, sink, &found) (an A13 whose visit has no open placement): *found 1 and the row pushed with
- *     sink->closed once; *found 0 when there is none. found 1 without a row (or with two): HL7C_E_STORE, position HL7C_E_ARG.
- *   remove_closed(feed, placeholder, key) (after a committed message whose A13 reopened the stay): the row goes (none: HL7C_OK). */
+ *   Closed stays (every session, whatever its role), rows versioned by commit sequence: one row per (feed, placeholder, key, seq),
+ *   key = the visit text, or for a placeholder stay (no visit ID) its patient text; a key's current stay is its row with the
+ *   highest seq, none when that row is a tombstone:
+ *   put_closed(feed, c) (after a committed message that closed a stay, or reopened one: c->tombstone 1): the row of c's (placeholder,
+ *     key, seq); a row of the same four is replaced.
+ *   find_closed(feed, placeholder, key, sink, &found) (an A13 whose visit has no open placement): *found 1 and the key's current
+ *     stay pushed with sink->closed once; *found 0 when there is none (no row, or a tombstone). found 1 without a row (or with
+ *     two, or a tombstone): HL7C_E_STORE, position HL7C_E_ARG.
+ *   rollback_closed(feed, after_seq) (hl7c_session_adt_load): the feed's rows with seq > after_seq go (the store as it was at the
+ *     loaded checkpoint; the re-fed messages write the rest again). The save's prune (end_time_ns below the bound) drops a
+ *     tombstone with its stay, as both carry the stay's end time. */
 typedef struct hl7c_adt_store {
   uint32_t size;
   uint32_t reserved;   /* 0 */
@@ -512,7 +520,7 @@ typedef struct hl7c_adt_store {
   int32_t (*put_closed)(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_closed* c);
   int32_t (*find_closed)(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len,
                          const hl7c_adt_sink* sink, int32_t* found);
-  int32_t (*remove_closed)(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len);
+  int32_t (*rollback_closed)(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq);
 } hl7c_adt_store;
 
 /* frugal: REQ-084  Attaches a store for the session's feed (Session::attach_adt_store): store NULL detaches (feed, role and checkpoint_every are
@@ -521,12 +529,12 @@ typedef struct hl7c_adt_store {
  * the count again). Between messages. HL7C_E_ARG positions: 0 s, 1 store (size, a NULL callback), 2 feed, 4 role.
  * Every role sends its feed's closed stays (put_closed after the commit) and an A13 whose visit has no open placement asks
  * find_closed once: a stay that closed within the closed window (hl7c_session_set_adt_closed_window, default 24 h of message time)
- * for the same surviving patient, in the same bed, is reopened with its original start (the A13's own row is unchanged) and
- * remove_closed drops it after the commit. With no store attached an A13 starts a new stay.
+ * for the same surviving patient, in the same bed, is reopened with its original start (the A13's own row is unchanged) and a
+ * tombstone row is put after the commit. With no store attached an A13 starts a new stay.
  * Errors from the store during hl7c_session_add (HL7C_E_STORE, position = the callback's code; *out is not written):
  *   - find_group (a reader) or find_closed failed: the message is rolled back (no rows, the ADT state and the report as before); it
  *     may be added again.
- *   - put_merge, put_closed, remove_closed or a checkpoint_every save failed (after the commit): the message is committed (its rows
+ *   - put_merge, put_closed or a checkpoint_every save failed (after the commit): the message is committed (its rows
  *     stored, the state moved on); the calls not sent are dropped (the next checkpoint carries the groups) and a checkpoint that was
  *     due is tried again at the next commit.
  * hl7c_session_add_many stops at such a message with HL7C_E_STORE, position = the message index (earlier messages stay added). */
@@ -543,8 +551,10 @@ HL7C_API hl7c_status hl7c_session_adt_save(hl7c_session* s);
 /* Loads the feed's checkpoint into the ADT state (Session::adt_load); *loaded (may be NULL) = 0 and the state unchanged when the
  * store has none. No store attached: HL7C_E_ARG position 0. A failed load callback: HL7C_E_STORE, the state unchanged. A checkpoint
  * the library rejects: HL7C_E_STORE position -1; the state is unchanged for another format_version, hash_rule or
- * visit_id_sources, and left cleared for an inconsistent one. Between messages; then re-feed the messages after
- * hl7c_session_adt_position. */
+ * visit_id_sources, and left cleared for an inconsistent one (nothing rolled back). After the import (or with no checkpoint) the
+ * store's closed stays are rolled back to the session's commit sequence: rollback_closed(feed, position.seq), the checkpoint's seq
+ * (0 for a session that has committed nothing and found no checkpoint: all the feed's rows go); a failed rollback_closed is
+ * HL7C_E_STORE with the state already loaded. Between messages; then re-feed the messages after hl7c_session_adt_position. */
 HL7C_API hl7c_status hl7c_session_adt_load(hl7c_session* s, int32_t* loaded);
 /* The position of the last committed message (after a load: the checkpoint's). out->control_id is valid until the next call on s.
  * It copies the ADT state once (a call for restarts, not per message). HL7C_E_ARG positions: 0 s, 1 out. */

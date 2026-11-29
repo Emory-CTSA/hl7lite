@@ -2084,7 +2084,7 @@ struct MemCheckpoint {
   std::vector<MemStay> placements;
   std::vector<hl7c_adt_top> tops;
 };
-using MemClosedKey = std::tuple<std::string, int32_t, std::string>;   // feed, placeholder, key
+using MemClosedKey = std::tuple<std::string, int32_t, std::string, uint64_t>;   // feed, placeholder, key, seq
 struct MemStore {
   hl7c_adt_store table{};
   std::map<std::string, MemCheckpoint> ck;
@@ -2092,9 +2092,21 @@ struct MemStore {
   MemCheckpoint staged;
   int64_t staged_bound = 0;
   std::map<std::pair<int32_t, std::string>, MemGroup> groups;
-  std::map<MemClosedKey, MemStay> closed;   // frugal: REQ-084
-  int saves = 0, aborts = 0, loads = 0, finds = 0, puts = 0, cputs = 0, cfinds = 0, cremoves = 0;
+  std::map<MemClosedKey, MemStay> closed;   // frugal: REQ-084  the rows, versioned by seq
+  int saves = 0, aborts = 0, loads = 0, finds = 0, puts = 0, cputs = 0, cfinds = 0, tombs = 0, rollbacks = 0;
   int64_t last_bound = 0;
+  uint64_t last_rollback = 0;
+  // the key's current row (highest seq; a tombstone included), none: nullptr
+  const MemStay* current(const std::string& feed, int32_t ph, const std::string& key) const {
+    const MemStay* r = nullptr;
+    for (const auto& [k, s] : closed)
+      if (std::get<0>(k) == feed && std::get<1>(k) == ph && std::get<2>(k) == key) r = &s;
+    return r;
+  }
+  bool live(const std::string& feed, int32_t ph, const std::string& key) const {
+    const MemStay* r = current(feed, ph, key);
+    return r && !r->c.tombstone;
+  }
   std::vector<std::string> found;
   int32_t fail_save_begin = 0, fail_put_placement = 0, fail_load = 0, fail_find = 0, fail_put = 0, fail_cput = 0, fail_cfind = 0;
   bool found_without_group = false;   // a protocol break: find_group says found but pushes nothing
@@ -2142,7 +2154,8 @@ int32_t mem_put_closed(void* ctx, const char* feed, int64_t feed_len, const hl7c
   MemStay m;
   m.c = *c;
   own_stay(m, c->visit, c->patient, c->account, c->bed);
-  st.closed[{std::string(feed, static_cast<std::size_t>(feed_len)), c->placeholder ? 1 : 0, c->placeholder ? m.s[1] : m.s[0]}] = m;
+  if (c->tombstone) ++st.tombs;
+  st.closed[{std::string(feed, static_cast<std::size_t>(feed_len)), c->placeholder ? 1 : 0, c->placeholder ? m.s[1] : m.s[0], c->seq}] = m;
   return HL7C_OK;
 }
 int32_t mem_find_closed(void* ctx, const char* feed, int64_t feed_len, int32_t ph, const char* key, int64_t key_len,
@@ -2151,19 +2164,21 @@ int32_t mem_find_closed(void* ctx, const char* feed, int64_t feed_len, int32_t p
   ++st.cfinds;
   if (st.fail_cfind) return st.fail_cfind;
   *found = 0;
-  const auto it = st.closed.find({std::string(feed, static_cast<std::size_t>(feed_len)), ph ? 1 : 0,
-                                  std::string(key, static_cast<std::size_t>(key_len))});
-  if (it == st.closed.end()) return HL7C_OK;
-  const MemStay& s = it->second;
-  hl7c_adt_closed r = s.c;
-  r.visit = view(s.s[0]), r.patient = view(s.s[1]), r.account = view(s.s[2]), r.bed = bed_view(s);
+  const MemStay* s = st.current(std::string(feed, static_cast<std::size_t>(feed_len)), ph ? 1 : 0,
+                                std::string(key, static_cast<std::size_t>(key_len)));
+  if (!s || s->c.tombstone) return HL7C_OK;
+  hl7c_adt_closed r = s->c;
+  r.visit = view(s->s[0]), r.patient = view(s->s[1]), r.account = view(s->s[2]), r.bed = bed_view(*s);
   *found = 1;
   return sink->closed(sink->lib, &r);
 }
-int32_t mem_remove_closed(void* ctx, const char* feed, int64_t feed_len, int32_t ph, const char* key, int64_t key_len) {
+int32_t mem_rollback_closed(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq) {
   MemStore& st = mem(ctx);
-  ++st.cremoves;
-  st.closed.erase({std::string(feed, static_cast<std::size_t>(feed_len)), ph ? 1 : 0, std::string(key, static_cast<std::size_t>(key_len))});
+  ++st.rollbacks;
+  st.last_rollback = after_seq;
+  const std::string f(feed, static_cast<std::size_t>(feed_len));
+  for (auto it = st.closed.begin(); it != st.closed.end();)
+    it = std::get<0>(it->first) == f && std::get<3>(it->first) > after_seq ? st.closed.erase(it) : std::next(it);
   return HL7C_OK;
 }
 int32_t mem_put_top(void* ctx, const hl7c_adt_top* t) {
@@ -2238,7 +2253,7 @@ int32_t mem_put_merge(void* ctx, int32_t kind, const char* surviving, int64_t su
 
 MemStore::MemStore() {
   table = {sizeof(hl7c_adt_store), 0,        this,           mem_save_begin, mem_put_group,   mem_put_placement, mem_put_top,
-           mem_save_end,           mem_load, mem_find_group, mem_put_merge,  mem_put_closed, mem_find_closed, mem_remove_closed};
+           mem_save_end,           mem_load, mem_find_group, mem_put_merge,  mem_put_closed, mem_find_closed, mem_rollback_closed};
 }
 
 // an ADT message of patient pid3 (MRG prior patient mrg), PV1-3 bed and PV1-19 visit at 2024-01-02 <hhmm> -05:00; control ID C<hhmm>
@@ -2293,16 +2308,26 @@ TEST_CASE("c abi 10: checkpoint and load through an in-memory hl7c_adt_store con
   CHECK(k.groups.size() == 1);
   CHECK(k.placements.size() == 1);   // P1 in X
   CHECK(st.cputs == 1);              // P2's stay, closed by the A03: in the store, not in the checkpoint
-  REQUIRE(st.closed.count({"feed-a", 0, "V2"}) == 1);
+  REQUIRE(st.live("feed-a", 0, "V2"));
+  CHECK(st.current("feed-a", 0, "V2")->c.seq == 4);   // the 4th committed message
   CHECK(k.control_id == "C0325");
   const hl7c_adt_position pa = position(a);
   CHECK(st.last_bound == pa.msh_time_ns - 86400000000000LL);   // the save's prune bound: the newest time minus 24 h
   CHECK((pa.committed == 1 && pa.source_offset == 400 && pa.has_msh_time == 1));
   CHECK(own(pa.control_id) == "C0325");
+  CHECK(pa.seq == 4);
+  CHECK(k.meta.position.seq == 4);
   Taken t0;
   take_all(a, t0);   // the rows so far: not compared
+  const std::vector<std::string> more = {capi_adt("A08", "P0", kCBedX, "V1", "0330"),    // the alias in its bed: unchanged
+                                         capi_adt("A02", "P0", kCBedZ, "V1", "0340"),    // a move, as P1
+                                         capi_adt("A13", "P2", kCBedY, "V2", "0345"),    // the closed stay reopened
+                                         capi_adt("A03", "P2", "", "V2", "0350")};       // its end, with the stay's start
+  for (std::size_t i = 0; i < more.size(); ++i) REQUIRE(add_at(a, more[i], 500 + 100 * static_cast<int64_t>(i)).code == HL7C_OK);
+  CHECK((st.cfinds == 1 && st.tombs == 1));   // the A13: one lookup, a tombstone (seq 7) over the stay (seq 4)
 
-  // b: a restarted process on the store as it was at the checkpoint (a copy: a's later calls do not reach it)
+  // b: a restarted process on the store as a left it (the rows written after the checkpoint included: a tombstone and a new close
+  // of V2); its load rolls the closed stays back to the checkpoint's seq 4, so the replayed A13 finds the seq-4 stay again
   MemStore st2;
   st2.ck = st.ck;
   st2.closed = st.closed;
@@ -2311,34 +2336,32 @@ TEST_CASE("c abi 10: checkpoint and load through an in-memory hl7c_adt_store con
   REQUIRE(hl7c_session_adt_load(b, &loaded).code == HL7C_OK);
   CHECK(loaded == 1);
   CHECK(st2.loads == 1);
+  CHECK((st2.rollbacks == 1 && st2.last_rollback == 4));
+  CHECK(st2.closed.size() == 1);
   const hl7c_adt_position pb = position(b);
-  CHECK((pb.committed == 1 && pb.source_offset == 400 && pb.has_msh_time == 1 && pb.msh_time_ns == pa.msh_time_ns));
+  CHECK((pb.committed == 1 && pb.source_offset == 400 && pb.has_msh_time == 1 && pb.msh_time_ns == pa.msh_time_ns && pb.seq == 4));
   CHECK(own(pb.control_id) == "C0325");
-  CHECK(counter(b, "adt_state.placements") == counter(a, "adt_state.placements"));
+  CHECK(counter(b, "adt_state.placements") == 1);
   CHECK(counter(b, "adt_state.aliases") == 1);
-  const std::vector<std::string> more = {capi_adt("A08", "P0", kCBedX, "V1", "0330"),    // the alias in its bed: unchanged
-                                         capi_adt("A02", "P0", kCBedZ, "V1", "0340"),    // a move, as P1
-                                         capi_adt("A13", "P2", kCBedY, "V2", "0345"),    // the closed stay reopened
-                                         capi_adt("A03", "P2", "", "V2", "0350")};       // its end, with the stay's start
-  for (std::size_t i = 0; i < more.size(); ++i) {
-    REQUIRE(add_at(a, more[i], 500 + 100 * static_cast<int64_t>(i)).code == HL7C_OK);
-    REQUIRE(add_at(b, more[i], 500 + 100 * static_cast<int64_t>(i)).code == HL7C_OK);
-  }
+  for (std::size_t i = 0; i < more.size(); ++i) REQUIRE(add_at(b, more[i], 500 + 100 * static_cast<int64_t>(i)).code == HL7C_OK);
   Taken ta, tb;
   take_all(a, ta);
   take_all(b, tb);
   const int32_t nb = hl7c_session_bed_count(a);
   CHECK(hl7c_batch_row_count(ta.b[static_cast<std::size_t>(nb + 1)]) >= 3);   // visit_to_bed rows: the move, the A13, the end
   CHECK(spans_of(ta) == spans_of(tb));
-  CHECK((st.cfinds == 1 && st.cremoves == 1 && st2.cfinds == 1 && st2.cremoves == 1));   // the A13: one lookup, its row removed
-  // a reloaded session saves the same checkpoint
+  CHECK((st2.cfinds == 1 && st2.tombs == 1));
+  CHECK(position(b).seq == 8);
+  // a reloaded session saves the same checkpoint, and leaves the same closed-stay rows
   REQUIRE(hl7c_session_adt_save(a).code == HL7C_OK);
   const MemCheckpoint& ka = st.ck["feed-a"];
   REQUIRE(hl7c_session_adt_save(b).code == HL7C_OK);
   CHECK(st2.ck["feed-a"].control_id == ka.control_id);
   CHECK(st2.ck["feed-a"].placements.size() == ka.placements.size());
   CHECK(st2.ck["feed-a"].groups.size() == ka.groups.size());
+  CHECK(st2.ck["feed-a"].meta.position.seq == 8);
   CHECK(st2.closed.size() == st.closed.size());
+  CHECK(st.closed.size() == 3);
   // a feed with no checkpoint: loaded 0, the state unchanged
   REQUIRE(hl7c_session_attach_adt_store(c, &st.table, "feed-none", -1, HL7C_ADT_READER, 0).code == HL7C_OK);
   loaded = -1;
@@ -2550,10 +2573,10 @@ TEST_CASE("c abi 10: closed stays through the hl7c_adt_store table and the close
   REQUIRE(add_at(s, capi_adt("A01", "P1", kCBedX, "V1", "0300"), 0).code == HL7C_OK);
   REQUIRE(add_at(s, capi_adt("A03", "P1", "", "V1", "0400"), 0).code == HL7C_OK);
   CHECK(st.cputs == 1);   // a reader sends its closed stays
-  REQUIRE(st.closed.count({"feed", 0, "V1"}) == 1);
-  // window 0: the A13 an hour later finds the stay but it is past the window: a new stay, the row kept
+  REQUIRE(st.live("feed", 0, "V1"));
+  // window 0: the A13 an hour later finds the stay but it is past the window: a new stay, no tombstone
   REQUIRE(add_at(s, capi_adt("A13", "P1", kCBedX, "V1", "0500"), 0).code == HL7C_OK);
-  CHECK((st.cfinds == 1 && st.cremoves == 0));
+  CHECK((st.cfinds == 1 && st.tombs == 0));
   REQUIRE(add_at(s, capi_adt("A03", "P1", "", "V1", "0510"), 0).code == HL7C_OK);
   REQUIRE(hl7c_session_set_adt_closed_window(s, 3600LL * 1000000000).code == HL7C_OK);   // 1 h
   REQUIRE(hl7c_session_adt_save(s).code == HL7C_OK);
@@ -2564,11 +2587,12 @@ TEST_CASE("c abi 10: closed stays through the hl7c_adt_store table and the close
   r = add_at(s, capi_adt("A13", "P1", kCBedX, "V1", "0520"), 0);
   CHECK((r.code == HL7C_E_STORE && r.position == 83));
   CHECK(counter(s, "messages") == msgs0);
-  CHECK(st.cremoves == 0);
+  CHECK(st.tombs == 0);
   st.fail_cfind = 0;
   REQUIRE(add_at(s, capi_adt("A13", "P1", kCBedX, "V1", "0520"), 0).code == HL7C_OK);
-  CHECK(st.cremoves == 1);
-  CHECK(st.closed.empty());
+  CHECK(st.tombs == 1);
+  CHECK_FALSE(st.live("feed", 0, "V1"));
+  CHECK(position(s).seq == 5);   // the rolled-back A13 took no seq
   // put_closed fails after the commit: HL7C_E_STORE, the message committed
   st.fail_cput = 84;
   r = add_at(s, capi_adt("A03", "P1", "", "V1", "0530"), 0);

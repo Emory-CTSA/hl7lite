@@ -47,24 +47,25 @@ std::int64_t AdtState::window_lo() const {
 }
 
 // frugal: REQ-084  the message's next closed-stay note (the buffer's entries and their strings are reused)
-AdtClosedStay& AdtState::closed_note(bool remove) {
+AdtClosedStay& AdtState::closed_note() {
   if (ncb_ == cbuf_.size()) cbuf_.emplace_back();
-  ClosedNote& x = cbuf_[ncb_++];
-  x.remove = remove;
-  return x.c;
+  AdtClosedStay& c = cbuf_[ncb_++];
+  c.seq = 0;
+  return c;
 }
 
-// frugal: REQ-084  a stay that closed (a closing row), with a store attached: a put note with the closing message's time (none: no
+// frugal: REQ-084  a stay that closed (a closing row), with a store attached: a row with the closing message's time (none: no
 // note, no window to judge), its ids as texts (the sweep may drop its names before the store sees it)
 void AdtState::note_closed(AdtId vk, const Entry& e) {
   if (!etime_) return;
-  AdtClosedStay& c = closed_note(false);
+  AdtClosedStay& c = closed_note();
   c.visit.assign(visit_text(vk, e));
   c.patient.assign(cur_text(e.patient));
   if (has_id(e.account)) c.account.assign(cur_text(e.account));
   else c.account.clear();
   bed_out(*e.bed3, e.raw ? &e.raw->text : nullptr, c.bed);
   c.start_time_ns = e.time, c.end_time_ns = *etime_, c.source = e.source, c.placeholder = e.placeholder;
+  c.tombstone = false;
 }
 
 // frugal: REQ-084  as bed_lookup builds Bed3::key: the recipe triple (a missing bed component as "0"), else "r" + PV1-3
@@ -84,8 +85,8 @@ void AdtState::bed_key(const BedView& v, std::string& out) {
 // frugal: REQ-084  an A13 places a visit with no open placement (a store attached): the store is asked once for the feed's closed stay
 // of the visit (a placeholder stay: of its patient). One that closed within the window (end time >= closed_lo()), for the same
 // surviving patient, in the same bed, with the same placeholder flag is reopened (its time and source come back; the message ordinal
-// as an import gives it), so its next closing row carries the start it would have had without the discharge, and a removal is noted
-// (the store drops its row after the commit). The A13's own row is unchanged (a start row: the ISS-517 consumer rule). Another bed:
+// as an import gives it), so its next closing row carries the start it would have had without the discharge, and a tombstone is
+// noted (the store's current stay of the key is none after the commit; the row stays for a rollback). The A13's own row is unchanged (a start row: the ISS-517 consumer rule). Another bed:
 // a move had there been no discharge, so today's start. A find_closed that throws fails the message.
 void AdtState::reopen(AdtId vk, Entry& ne) {
   const std::string_view key = ne.placeholder ? cur_text(ne.patient) : cur_text(vk);
@@ -98,9 +99,13 @@ void AdtState::reopen(AdtId vk, Entry& ne) {
   if (ckey_ != ne.bed3->key) return;
   ne.time = c.start_time_ns, ne.source = c.source;
   ne.msg = synth_msg(ne);
-  AdtClosedStay& r = closed_note(true);
-  r.placeholder = ne.placeholder;
+  const std::int64_t end = c.end_time_ns;
+  AdtClosedStay& r = closed_note();   // may reallocate the notes; c (cfound_) and key (a name's text) are not in them
+  r.visit.clear(), r.patient.clear(), r.account.clear();
+  r.bed = {};
   (ne.placeholder ? r.patient : r.visit).assign(key);
+  r.start_time_ns.reset();
+  r.end_time_ns = end, r.source = 0, r.placeholder = ne.placeholder, r.tombstone = true;
 }
 
 // ---- the snapshot (design 1)
@@ -303,16 +308,20 @@ SiteStore::~SiteStore() = default;
 // frugal: DES-059  `since` moves on first: a due checkpoint whose merges throw is tried again at the next commit. The merges (a
 // writer), then the closed-stay notes (every role, owner 2026-11-29), each in the order the message made them; a throw drops the rest
 // (the state's next mark() clears them).
-bool SiteStore::committed(AdtState& st) {
+bool SiteStore::committed(AdtState& st, std::uint64_t seq) {
   const bool due = every && ++since >= every;
   if (writer)
     st.drain_merges([this](AdtSnapshot::Kind k, std::string_view surviving, const std::vector<std::string>& aliases) {
       store->put_merge(k, surviving, aliases);
     });
-  st.drain_closed([this](const AdtClosedStay& c) { store->put_closed(feed, c); },
-                  [this](bool placeholder, std::string_view key) { store->remove_closed(feed, placeholder, key); });
+  st.drain_closed([this, seq](AdtClosedStay& c) {
+    c.seq = seq;
+    store->put_closed(feed, c);
+  });
   return due;
 }
+// frugal: REQ-084
+void SiteStore::rollback(std::uint64_t after_seq) { store->rollback_closed(feed, after_seq); }
 // frugal: REQ-084  the bound of the closed stays the store drops: the state's closed_lo() (the store needs no clock)
 void SiteStore::save(const AdtState& st, const AdtSnapshot::Position& p) {
   st.export_snapshot(ck);

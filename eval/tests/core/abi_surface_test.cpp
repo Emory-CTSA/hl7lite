@@ -245,7 +245,7 @@ std::vector<Probe> probes() {
       {"hl7c_text", sizeof(hl7c_text), alignof(hl7c_text), {F(hl7c_text, ptr), F(hl7c_text, len)}},
       {"hl7c_adt_position", sizeof(hl7c_adt_position), alignof(hl7c_adt_position),
        {F(hl7c_adt_position, committed), F(hl7c_adt_position, has_msh_time), F(hl7c_adt_position, source_offset),
-        F(hl7c_adt_position, msh_time_ns), F(hl7c_adt_position, control_id)}},
+        F(hl7c_adt_position, msh_time_ns), F(hl7c_adt_position, control_id), F(hl7c_adt_position, seq)}},
       {"hl7c_adt_meta", sizeof(hl7c_adt_meta), alignof(hl7c_adt_meta),
        {F(hl7c_adt_meta, format_version), F(hl7c_adt_meta, visit_id_source_count), F(hl7c_adt_meta, hash_rule),
         F(hl7c_adt_meta, visit_id_sources), F(hl7c_adt_meta, position)}},
@@ -261,7 +261,7 @@ std::vector<Probe> probes() {
       {"hl7c_adt_closed", sizeof(hl7c_adt_closed), alignof(hl7c_adt_closed),
        {F(hl7c_adt_closed, visit), F(hl7c_adt_closed, patient), F(hl7c_adt_closed, account), F(hl7c_adt_closed, bed),
         F(hl7c_adt_closed, start_time_ns), F(hl7c_adt_closed, end_time_ns), F(hl7c_adt_closed, has_start_time),
-        F(hl7c_adt_closed, source), F(hl7c_adt_closed, placeholder), F(hl7c_adt_closed, reserved)}},
+        F(hl7c_adt_closed, source), F(hl7c_adt_closed, placeholder), F(hl7c_adt_closed, tombstone), F(hl7c_adt_closed, seq)}},
       {"hl7c_adt_top", sizeof(hl7c_adt_top), alignof(hl7c_adt_top),
        {F(hl7c_adt_top, source), F(hl7c_adt_top, has_t1), F(hl7c_adt_top, has_t2), F(hl7c_adt_top, reserved), F(hl7c_adt_top, t1),
         F(hl7c_adt_top, t2)}},
@@ -272,7 +272,7 @@ std::vector<Probe> probes() {
        {F(hl7c_adt_store, size), F(hl7c_adt_store, reserved), F(hl7c_adt_store, ctx), F(hl7c_adt_store, save_begin),
         F(hl7c_adt_store, put_group), F(hl7c_adt_store, put_placement), F(hl7c_adt_store, put_top), F(hl7c_adt_store, save_end),
         F(hl7c_adt_store, load), F(hl7c_adt_store, find_group), F(hl7c_adt_store, put_merge), F(hl7c_adt_store, put_closed),
-        F(hl7c_adt_store, find_closed), F(hl7c_adt_store, remove_closed)}},
+        F(hl7c_adt_store, find_closed), F(hl7c_adt_store, rollback_closed)}},
   };
 }
 

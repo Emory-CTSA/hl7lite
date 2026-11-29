@@ -120,7 +120,8 @@ string snap_text(const AdtSnapshot& s) {
   const auto bed = [](const AdtSnapshot::Bed& b) { return b.hospital + "^" + b.unit + "^" + b.id + "|" + b.raw; };
   string r = std::to_string(s.format_version) + " " + std::to_string(s.hash_rule) + " src";
   for (std::uint8_t x : s.visit_id_sources) r += " " + std::to_string(x);
-  r += " pos " + t(s.position.source_offset) + " " + s.position.control_id + " " + t(s.position.msh_time_ns) + "\n";
+  r += " pos " + t(s.position.source_offset) + " " + s.position.control_id + " " + t(s.position.msh_time_ns) + " seq " +
+       std::to_string(s.position.seq) + "\n";
   for (const AdtSnapshot::Group& g : s.groups) {
     r += "group " + std::to_string(g.kind) + " " + g.surviving;
     for (const string& n : g.aliases) r += " " + n;
@@ -331,20 +332,27 @@ TEST_CASE("adt store: put_merge and find_group, with re-pointing on a second mer
   }
 }
 
-// frugal: verifies REQ-084  the feed's closed stays (owner 2026-11-29): put_closed keeps one row per (feed, placeholder, key) and a later
-// close overwrites it; find_closed gives every field back; remove_closed drops the row (a missing one: nothing); a save drops the feed's
-// rows that ended before its bound (at the bound: kept; INT64_MIN: none), not another feed's; the rows survive a reopen of the file
-TEST_CASE("adt store: closed stays: put, find, overwrite, remove, prune at save", "[store][req084]") {
+// frugal: verifies REQ-084  the feed's closed stays (owner 2026-11-29), rows versioned by commit sequence: find_closed gives the key's
+// highest-seq row with every field (the placeholder flag is part of the key); a later seq is a new version, the same seq replaces its
+// row; a tombstone makes the key's stay none; rollback_closed drops the feed's rows above a seq (an earlier version is current
+// again), not another feed's; a save drops the feed's rows that ended before its bound (at the bound: kept; INT64_MIN: none; a
+// tombstone goes with its stay), not another feed's; the rows survive a reopen of the file
+TEST_CASE("adt store: closed stays: versioned find, tombstone, rollback by seq, prune at save", "[store][req084]") {
   const auto text = [](const AdtClosedStay& c) {
     return c.visit + "|" + c.patient + "|" + c.account + "|" + c.bed.hospital + "^" + c.bed.unit + "^" + c.bed.id + "|" + c.bed.raw + "|" +
            (c.start_time_ns ? std::to_string(*c.start_time_ns) : "-") + "|" + std::to_string(c.end_time_ns) + "|" +
-           std::to_string(c.source) + std::to_string(c.placeholder);
+           std::to_string(c.source) + std::to_string(c.placeholder) + "|" + std::to_string(c.seq);
   };
-  const auto stay = [](const string& visit, const string& patient, std::int64_t end, bool ph = false) {
+  const auto stay = [](const string& visit, const string& patient, std::int64_t end, std::uint64_t seq, bool ph = false) {
     AdtClosedStay c;
     c.visit = visit, c.patient = patient, c.account = ph ? "" : "AC-" + patient;
     c.bed = {"EUH", "4TN", "T410", "EUH-4TN-T410"};
-    c.start_time_ns = end - 100, c.end_time_ns = end, c.source = 1, c.placeholder = ph;
+    c.start_time_ns = end - 100, c.end_time_ns = end, c.source = 1, c.placeholder = ph, c.seq = seq;
+    return c;
+  };
+  const auto tomb = [](const string& visit, std::int64_t end, std::uint64_t seq) {
+    AdtClosedStay c;
+    c.visit = visit, c.end_time_ns = end, c.seq = seq, c.tombstone = true;
     return c;
   };
   for (const Engine& e : engines()) {
@@ -354,7 +362,7 @@ TEST_CASE("adt store: closed stays: put, find, overwrite, remove, prune at save"
       auto st = e.open(path);
       AdtClosedStay got;
       CHECK_FALSE(st->find_closed("feed", false, "V1", got));
-      const AdtClosedStay v1 = stay("V1", "P1", 1000), p2 = stay("", "P2", 2000, true), v1b = stay("V1", "P9", 3000);
+      const AdtClosedStay v1 = stay("V1", "P1", 1000, 1), p2 = stay("", "P2", 2000, 2, true), v1b = stay("V1", "P9", 3000, 4);
       st->put_closed("feed", v1);
       st->put_closed("feed", p2);
       st->put_closed("other", v1);
@@ -364,32 +372,57 @@ TEST_CASE("adt store: closed stays: put, find, overwrite, remove, prune at save"
       CHECK(text(got) == text(p2));
       CHECK_FALSE(st->find_closed("feed", false, "P2", got));   // the placeholder flag is part of the key
       CHECK_FALSE(st->find_closed("feed", true, "V1", got));
-      AdtClosedStay nostart = stay("V3", "P3", 1500);
+      AdtClosedStay nostart = stay("V3", "P3", 1500, 3);
       nostart.start_time_ns.reset();
       st->put_closed("feed", nostart);
       REQUIRE(st->find_closed("feed", false, "V3", got));
       CHECK_FALSE(got.start_time_ns.has_value());
-      st->put_closed("feed", v1b);   // a later close of V1: overwrites
+      st->put_closed("feed", v1b);   // a later close of V1 (seq 4): the current version
       REQUIRE(st->find_closed("feed", false, "V1", got));
       CHECK(text(got) == text(v1b));
-      st->remove_closed("feed", false, "V3");
+      AdtClosedStay v1c = v1b;   // the same seq again: replaces its row
+      v1c.patient = "P8";
+      st->put_closed("feed", v1c);
+      REQUIRE(st->find_closed("feed", false, "V1", got));
+      CHECK(got.patient == "P8");
+      st->put_closed("feed", tomb("V3", 1500, 5));   // V3 reopened at seq 5: none
       CHECK_FALSE(st->find_closed("feed", false, "V3", got));
-      st->remove_closed("feed", false, "V3");   // none: nothing
+      st->rollback_closed("feed", 4);   // the tombstone goes: V3's stay is back
+      REQUIRE(st->find_closed("feed", false, "V3", got));
+      CHECK(text(got) == text(nostart));
+      st->rollback_closed("feed", 3);   // V1's seq-4 row goes: the seq-1 row is current again
+      REQUIRE(st->find_closed("feed", false, "V1", got));
+      CHECK(text(got) == text(v1));
+      REQUIRE(st->find_closed("other", false, "V1", got));   // another feed: untouched
+      st->put_closed("feed", v1b);
+      st->put_closed("feed", tomb("V3", 1500, 5));
       AdtSnapshot s;
       st->save("feed", s, kNoPrune);
       CHECK(st->find_closed("feed", true, "P2", got));
-      st->save("feed", s, 2000);   // P2 ends at the bound: kept; V1 (3000) kept
+      st->save("feed", s, 2000);   // V1 seq 1 (1000), V3 (1500) and its tombstone go; P2 ends at the bound: kept; V1 seq 4 kept
       CHECK(st->find_closed("feed", true, "P2", got));
+      CHECK_FALSE(st->find_closed("feed", false, "V3", got));
+      st->rollback_closed("feed", 4);   // nothing of V3 is left to come back
+      CHECK_FALSE(st->find_closed("feed", false, "V3", got));
+      REQUIRE(st->find_closed("feed", false, "V1", got));
+      CHECK(text(got) == text(v1b));
+      st->rollback_closed("feed", 3);   // V1's only row left was seq 4: none now
+      CHECK_FALSE(st->find_closed("feed", false, "V1", got));
+      st->put_closed("feed", v1b);
       st->save("feed", s, 2001);
       CHECK_FALSE(st->find_closed("feed", true, "P2", got));
       CHECK(st->find_closed("feed", false, "V1", got));
       CHECK(st->find_closed("other", false, "V1", got));   // another feed's row (end 1000): not this save's
+      st->rollback_closed("none", 0);   // a feed with no rows: nothing
     }
     auto st = e.open(path);   // reopened: the rows are there
     AdtClosedStay got;
     REQUIRE(st->find_closed("feed", false, "V1", got));
     CHECK(got.patient == "P9");
+    CHECK(got.seq == 4);
     CHECK(st->find_closed("other", false, "V1", got));
+    st->rollback_closed("other", 0);   // a load with no checkpoint: the feed's rows all go
+    CHECK_FALSE(st->find_closed("other", false, "V1", got));
   }
 }
 
@@ -612,7 +645,8 @@ struct RecSink {
       return of(lib).fail;
     };
     s.closed = [](void* lib, const hl7c_adt_closed* c) -> int32_t {
-      of(lib).closed.push_back(text(c->visit) + " " + text(c->patient) + " " + std::to_string(c->placeholder));
+      of(lib).closed.push_back(text(c->visit) + " " + text(c->patient) + " " + std::to_string(c->placeholder) + " seq " +
+                               std::to_string(c->seq));
       return of(lib).fail;
     };
     s.top = [](void* lib, const hl7c_adt_top*) -> int32_t { return of(lib).fail; };
@@ -678,6 +712,7 @@ TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[s
     CHECK(pos.source_offset == static_cast<int64_t>((k - 1) * 100));
     CHECK(pos.has_msh_time == 1);
     CHECK(pos.control_id.len > 0);
+    CHECK(pos.seq == k);   // frugal: REQ-084  the checkpoint's commit sequence
     for (std::size_t i = k; i < msgs.size(); ++i) add(b, i);
     CHECK(c_take(b) == rest_a);
     // a reader session: an alias the writer merged (A40 of P0 into X0) resolves to the survivor
@@ -716,8 +751,16 @@ TEST_CASE("adt store: the C face drives a C ABI session through the vtable", "[s
     // frugal: REQ-084  the feed's closed stays through the table: the writer session sent V2's (an A03 with no A13 after it)
     REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
     CHECK(found == 1);
-    CHECK(rec.closed == std::vector<string>{"V2 P2 0"});
-    REQUIRE(t.remove_closed(t.ctx, "feed-a", 6, 0, "V2", 2) == HL7C_OK);
+    CHECK(rec.closed == std::vector<string>{"V2 P2 0 seq 27"});   // the stream's 27th message closed it
+    hl7c_adt_closed tc{};   // a tombstone at seq 400: none
+    tc.visit = {"V2", 2}, tc.end_time_ns = 1, tc.tombstone = 1, tc.seq = 400;
+    REQUIRE(t.put_closed(t.ctx, "feed-a", 6, &tc) == HL7C_OK);
+    REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
+    CHECK(found == 0);
+    REQUIRE(t.rollback_closed(t.ctx, "feed-a", 6, 399) == HL7C_OK);   // the tombstone goes: V2's stay is current again
+    REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
+    CHECK(found == 1);
+    REQUIRE(t.rollback_closed(t.ctx, "feed-a", 6, 26) == HL7C_OK);   // back to before the 27th message: none
     REQUIRE(t.find_closed(t.ctx, "feed-a", 6, 0, "V2", 2, &sink, &found) == HL7C_OK);
     CHECK(found == 0);
     CHECK(t.put_closed(t.ctx, "feed-a", 6, nullptr) == HL7C_E_ARG);

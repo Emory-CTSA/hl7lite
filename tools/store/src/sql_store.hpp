@@ -54,10 +54,10 @@ class SqlAdtStore {
   bool load(std::string_view feed, hl7core::AdtSnapshot& s);
   bool find_group(hl7core::AdtSnapshot::Kind kind, std::string_view text, hl7core::AdtSnapshot::Group& g);
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases);
-  // frugal: REQ-084  the feed's closed stays (one row per feed, placeholder, key)
+  // frugal: REQ-084  the feed's closed stays (rows per feed, placeholder, key, seq)
   void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c);
   bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c);
-  void remove_closed(std::string_view feed, bool placeholder, std::string_view key);
+  void rollback_closed(std::string_view feed, std::uint64_t after_seq);
 
  private:
   void merge(std::int64_t kind, std::string_view surviving, const std::vector<std::string>& aliases);   // inside a write transaction

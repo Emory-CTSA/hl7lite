@@ -938,7 +938,7 @@ void AdtState::roll_back() noexcept {
   nrows_ = 0;
   held_.clear();
   mbuf_.clear();   // frugal: REQ-084  a rolled-back message sends no merge
-  ncb_ = 0;        // frugal: REQ-084  and no closed stay, no removal
+  ncb_ = 0;        // frugal: REQ-084  and no closed stay, no tombstone
 }
 
 void AdtState::clear() {

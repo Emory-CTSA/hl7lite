@@ -148,8 +148,6 @@ void DuckDbAdtStore::put_closed(std::string_view feed, const hl7core::AdtClosedS
 bool DuckDbAdtStore::find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) {
   return s_->find_closed(feed, placeholder, key, c);
 }
-void DuckDbAdtStore::remove_closed(std::string_view feed, bool placeholder, std::string_view key) {
-  s_->remove_closed(feed, placeholder, key);
-}
+void DuckDbAdtStore::rollback_closed(std::string_view feed, std::uint64_t after_seq) { s_->rollback_closed(feed, after_seq); }
 
 }  // namespace hl7store

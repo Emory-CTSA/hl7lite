@@ -1537,17 +1537,18 @@ struct ParsePlanExtractor::SiteLayer {
   }
   // frugal: REQ-084
   // frugal: DES-059  after a committed message: a writer sends the groups its merges left (put_merge), every role its closed-stay
-  // notes (put_closed, remove_closed), then the checkpoint when this commit reaches checkpoint_every. A throw goes to the caller of add
+  // rows (put_closed, carrying the commit sequence), then the checkpoint when this commit reaches checkpoint_every. A throw goes to the caller of add
   // with the message committed (its rows stay); the calls not sent are dropped (the next checkpoint carries the groups), and a
   // checkpoint that was due is tried again at the next commit.
   [[gnu::cold, gnu::noinline]] void after_commit() {
-    if (store_->committed(state_)) checkpoint();
+    if (store_->committed(state_, pos_.seq)) checkpoint();
   }
   [[gnu::cold, gnu::noinline]] void checkpoint() { store_->save(state_, position()); }
   // frugal: REQ-084  the committed message's offset, MSH-10 and MSH-7: the resume position a checkpoint carries. A short MSH-10
   // (under 16 bytes, the usual case) is one 16-byte copy into pcid_: std::string keeps at least 16 readable bytes at data() (its
   // local buffer, or a heap buffer of capacity over 15); a longer one goes to pos_.control_id. position() puts it together.
   void note_position(std::int64_t source_offset) {
+    ++pos_.seq;   // frugal: REQ-084  the feed's commit sequence (the closed-stay rows this message sends carry it)
     pos_.source_offset = source_offset;
     pos_.msh_time_ns = state_.msg_time();
     const std::string& c = out_.control_id;
@@ -1833,13 +1834,18 @@ void ParsePlanExtractor::reset_adt_state() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_checkpoint needs an attached ADT store");
   site_->checkpoint();
 }
+// frugal: REQ-084  then the store's closed stays are rolled back to the commit sequence the session now has: the checkpoint's after
+// an import (the re-fed messages write the later rows again, so a restored session sees what the uninterrupted one saw), the
+// session's own with no checkpoint (0 for a session that has committed nothing: the feed's rows all go). A rejected checkpoint
+// rolls nothing back.
 [[gnu::cold]] bool ParsePlanExtractor::adt_load() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_load needs an attached ADT store");
   AdtSnapshot s;
-  if (!site_->store_->load(s)) return false;
-  adt_import(s);
-  site_->store_->since = 0;
-  return true;
+  const bool got = site_->store_->load(s);
+  if (got) adt_import(s);
+  site_->store_->rollback(site_->pos_.seq);
+  if (got) site_->store_->since = 0;
+  return got;
 }
 const Site& ParsePlanExtractor::site() const {
   assert(site_);   // frugal: ISS-539

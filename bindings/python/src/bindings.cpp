@@ -904,7 +904,7 @@ NB_MODULE(_core, m) {
         nb::object cid = nb::steal(PyUnicode_DecodeUTF8(p.control_id.ptr ? p.control_id.ptr : "", static_cast<Py_ssize_t>(p.control_id.len),
                                                         "replace"));
         if (!cid.is_valid()) throw nb::python_error();
-        return nb::make_tuple(p.committed != 0, so, cid, t);
+        return nb::make_tuple(p.committed != 0, so, cid, t, nb::int_(p.seq));   // frugal: REQ-084  seq: the commit sequence
       })
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, visit_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {

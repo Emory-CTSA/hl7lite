@@ -471,8 +471,8 @@ class AdtState {
   // looked up with find_group once before it counts as new; a hit installs the group (install_group) and the lookup is retried; a
   // miss goes in the negative memo (cleared by the sweep, a hit, clear() and set_store). A writer: the entities a merge touches are
   // noted (mbuf_, logged like nothing else: mark() and roll_back() drop them), drain_merges() gives their groups after commit().
-  // Every role (owner 2026-11-29): a stay that closes is noted as a put, an A13 whose visit has no open placement asks the store
-  // for its closed stay (find_closed, `feed`: the attachment's, kept alive by the caller) and notes a removal when it reopens it;
+  // Every role (owner 2026-11-29): a stay that closes is noted as a row, an A13 whose visit has no open placement asks the store
+  // for its closed stay (find_closed, `feed`: the attachment's, kept alive by the caller) and notes a tombstone when it reopens it;
   // drain_closed() gives the notes in order after commit() (mark() and roll_back() drop them).
   void set_store(AdtStore* s, bool writer, std::string_view feed = {}) {
     reader_ = writer ? nullptr : s;
@@ -482,17 +482,13 @@ class AdtState {
     miss_.clear(), mbuf_.clear();
     ncb_ = 0;
   }
-  // frugal: REQ-084  the committed message's closed-stay notes, in order: put(const AdtClosedStay&) for a stay that closed,
-  // remove(bool placeholder, std::string_view key) for one an A13 reopened; then none
-  template <class P, class R>
-  void drain_closed(P&& put, R&& remove) {
+  // frugal: REQ-084  the committed message's closed-stay rows, in order, as f(AdtClosedStay&): a stay that closed, or a tombstone
+  // for one an A13 reopened (seq left 0: the caller sets the message's commit sequence); then none
+  template <class F>
+  void drain_closed(F&& f) {
     const std::size_t n = ncb_;
     ncb_ = 0;
-    for (std::size_t i = 0; i < n; ++i) {
-      const ClosedNote& x = cbuf_[i];
-      if (x.remove) remove(x.c.placeholder, x.c.key());
-      else put(static_cast<const AdtClosedStay&>(x.c));
-    }
+    for (std::size_t i = 0; i < n; ++i) f(cbuf_[i]);
   }
   std::size_t closed_pending() const { return ncb_; }   // test access: the notes not yet drained
   // frugal: REQ-084  the groups the committed message's merges left (each entity once; an entity with one name left out), then none
@@ -660,7 +656,7 @@ class AdtState {
   [[gnu::cold, gnu::noinline]] void reopen(AdtId vk, Entry& ne);
   std::optional<std::int64_t> newest() const;   // the newest message time the stale rule has seen (adt and pid sources: MSH-7)
   std::int64_t window_lo() const;               // the oldest end time in the window (INT64_MIN: no message time yet)
-  AdtClosedStay& closed_note(bool remove);      // the next note (reused)
+  AdtClosedStay& closed_note();                 // the next note (reused)
   // frugal: REQ-084  import_snapshot's steps (AdtStateTest calls import_into on a state it planted names in)
   void import_into(const AdtSnapshot& s);
   AdtId import_stay(const std::string& patient, const std::string& visit, const std::string& account, const AdtSnapshot::Bed& bed,
@@ -678,11 +674,7 @@ class AdtState {
   AdtStore* cstore_ = nullptr;
   std::string_view cfeed_;
   std::int64_t window_ns_ = kAdtClosedWindowNs;
-  struct ClosedNote {
-    bool remove = false;
-    AdtClosedStay c;   // remove: placeholder and key() only
-  };
-  std::vector<ClosedNote> cbuf_;
+  std::vector<AdtClosedStay> cbuf_;   // the message's closed-stay rows (stays and tombstones)
   std::size_t ncb_ = 0;
   AdtClosedStay cfound_;
   std::string ckey_;   // reopen's bed key (reused)
@@ -717,12 +709,13 @@ struct SiteStore {
   AdtSnapshot ck;                   // the checkpoint's buffer (reused)
   SiteStore(AdtStore* s, std::string f, bool w, std::uint64_t e);
   ~SiteStore();
-  // after a committed message: a writer sends the groups its merges left (put_merge), every role its closed-stay notes (put_closed,
-  // remove_closed); true: this commit reaches checkpoint_every
-  bool committed(AdtState& st);
+  // after a committed message (commit sequence seq): a writer sends the groups its merges left (put_merge), every role its
+  // closed-stay rows carrying seq (put_closed); true: this commit reaches checkpoint_every
+  bool committed(AdtState& st, std::uint64_t seq);
   // the checkpoint (since: 0 once saved), with the state's closed_lo() as the bound of the feed's closed stays the store drops
   void save(const AdtState& st, const AdtSnapshot::Position& p);
   bool load(AdtSnapshot& s);
+  void rollback(std::uint64_t after_seq);   // frugal: REQ-084  the feed's closed rows with a higher seq go (adt_load)
 };
 
 }  // namespace hl7core::detail

@@ -119,6 +119,7 @@ def test_restart_round_trip(prof, tmp_path, Store, name):
         assert b.adt_load() is True
         pos = b.adt_position
         assert pos.committed and pos.source_offset == (k - 1) * 100
+        assert pos.seq == k  # the store's closed stays were rolled back to it (a's rows after k are written again)
         _feed(b, pos.source_offset // 100 + 1, len(MSGS))
         rows_b = _rows(b.take())
         assert any(rows_a.values())
@@ -193,12 +194,13 @@ def test_adt_position(prof, tmp_path, Store, name):
     s.add(m, source_offset=1234)
     pos = s.adt_position
     assert isinstance(pos, hc.AdtPosition)
-    assert pos == (True, 1234, f"C{_stamp(125)}P5", _ns(125))
+    assert pos == (True, 1234, f"C{_stamp(125)}P5", _ns(125), 1)   # seq 1: the first committed message
     st = Store(tmp_path / f"pos.{name}")
     s.attach_adt_store(st, "f", writer=True)
     s.adt_checkpoint()
     s.add(_adt("A08", "P5", "EUH-4TN-T405", "V5", 130), source_offset=2000)
     assert s.adt_position.source_offset == 2000
+    assert s.adt_position.seq == 2
     t = hc.Session(prof)
     t.attach_adt_store(st, "f")
     assert t.adt_load()

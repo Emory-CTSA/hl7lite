@@ -120,8 +120,6 @@ void SqliteAdtStore::put_closed(std::string_view feed, const hl7core::AdtClosedS
 bool SqliteAdtStore::find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) {
   return s_->find_closed(feed, placeholder, key, c);
 }
-void SqliteAdtStore::remove_closed(std::string_view feed, bool placeholder, std::string_view key) {
-  s_->remove_closed(feed, placeholder, key);
-}
+void SqliteAdtStore::rollback_closed(std::string_view feed, std::uint64_t after_seq) { s_->rollback_closed(feed, after_seq); }
 
 }  // namespace hl7store

@@ -43,8 +43,10 @@ uninterrupted session, for every k sampled on the corpus files.
 - Owner 2026-11-29: closed stays moved to the store. Memory keeps none (the sweep is back to its pre-ISS-496 rules) and
   `AdtSnapshot::closed` is gone. With a store attached every session (any merge role) sends each stay it closes after the commit
   (`AdtStore::put_closed`, one row per feed and visit / placeholder patient text); an A13 whose visit has no open placement asks
-  `find_closed` once and reopens a stay within the window (same surviving patient, bed, placeholder flag), then `remove_closed`
-  after the commit; each save drops the feed's rows older than the window (`save(feed, s, closed_before_ns)`). The window is a
+  `find_closed` once and reopens a stay within the window (same surviving patient, bed, placeholder flag), then puts a tombstone
+  after the commit; each save drops the feed's rows older than the window (`save(feed, s, closed_before_ns)`). Exact restarts: a
+  per-feed commit sequence (`Position::seq`, in the checkpoint) versions the rows (key (feed, placeholder, key, seq); find gives
+  the highest seq, a tombstone none), and `adt_load` rolls the feed's rows back to the checkpoint's seq (`rollback_closed`). The window is a
   session option, `SessionOptions::adt_closed_window_ns` (default 24 h of message time). No store: an A13 starts a new stay.
 - Forwarders beside the existing `reset_adt_state` at every layer: `ParsePlanExtractor` (`extract_site.cpp:1736`),
   `Session` (`session.cpp:126`).

@@ -63,7 +63,7 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   inconsistent one, or a crafted hash chain). A store that breaks the callback protocol (a found checkpoint without its meta, a
   found group not pushed) gives position `HL7C_E_ARG`.
 - Added, records (the fields of `hl7core::AdtSnapshot`): `hl7c_text` (pointer plus length), `hl7c_adt_position` (committed,
-  source offset, MSH-7, MSH-10), `hl7c_adt_meta` (format version, hash rule, visit ID sources, position), `hl7c_adt_group`,
+  source offset, MSH-7, MSH-10, `seq`: the commit sequence), `hl7c_adt_meta` (format version, hash rule, visit ID sources, position), `hl7c_adt_group`,
   `hl7c_adt_bed`, `hl7c_adt_placement`, `hl7c_adt_closed`, `hl7c_adt_top`; defines `HL7C_ADT_PATIENT/VISIT/ACCOUNT` (1..3),
   `HL7C_ADT_WRITER` (0), `HL7C_ADT_READER` (1).
 - Added, `hl7c_adt_store`: `size` (versions the table: the library reads only the callbacks `size` covers), `ctx`, and
@@ -71,7 +71,7 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   put: the store discards the partial save; a committed save also drops the feed's closed stays that ended before
   `closed_before_ns`, INT64_MIN: none), `load(feed, sink, &found)`, `find_group(kind, text, sink, &found)`,
   `put_merge(kind, surviving, aliases, n)`, `put_closed(feed, closed)`, `find_closed(feed, placeholder, key, sink, &found)`,
-  `remove_closed(feed, placeholder, key)`; `hl7c_adt_sink` (the library's callbacks a store pushes a checkpoint, a group or a
+  `rollback_closed(feed, after_seq)`; `hl7c_adt_sink` (the library's callbacks a store pushes a checkpoint, a group or a
   closed stay through; `closed` serves find_closed only). Texts cross as pointer plus length, valid during the call. Callbacks
   return `HL7C_OK` or a nonzero code.
 - Changed before ABI 10 shipped (owner 2026-11-29, ISS-496: closed stays live in the store only; the table stays versioned by
@@ -79,11 +79,21 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   `sink->closed` records removed); every session, whatever its merge role, sends each stay it closes with `put_closed` after the
   commit (one row per feed and key: the visit text, or a placeholder stay's patient text); an A13 whose visit has no open
   placement asks `find_closed` once and, for a stay within the closed window (same surviving patient, same bed, same placeholder
-  flag), reopens it with its original start and calls `remove_closed` after the commit; `save_begin` takes the prune bound (the
-  newest message time minus the window). With no store attached an A13 starts a new stay (the rows before ISS-496). Table order:
-  `save_begin, put_group, put_placement, put_top, save_end, load, find_group, put_merge, put_closed, find_closed, remove_closed`
-  (size 104 on LP64). `abi_surface.txt` regenerated with `abi_surface_update_breaking` (ABI 10 unreleased) and
-  `compat/abi10/` re-pinned (the live header copied, `compat_client.c` following the new table).
+  flag), reopens it with its original start; `save_begin` takes the prune bound (the newest message time minus the window). With
+  no store attached an A13 starts a new stay (the rows before ISS-496).
+- Changed again before ABI 10 shipped (ISS-496 restart fix, lead 2026-11-29: a restored session must store the uninterrupted rows
+  when an A13 falls in the re-fed tail): a per-feed commit sequence (committed messages counted; `hl7c_adt_position.seq`, so also
+  in `hl7c_adt_meta` and the checkpoint; `AdtSnapshot::Position::seq`). Closed-stay rows are versioned, not overwritten:
+  `hl7c_adt_closed` gains `tombstone` (in place of `reserved`) and `seq`; `put_closed` writes the row of (feed, placeholder, key,
+  seq); a reopen puts a tombstone (carrying the reopened stay's end time, so the prune drops the pair together) instead of a
+  removal; `find_closed` gives the key's highest-seq row, none for a tombstone. `remove_closed` is replaced by
+  `rollback_closed(feed, after_seq)`, called by `hl7c_session_adt_load` (and the site-extractor form) after the import: the feed's
+  rows above the checkpoint's seq go (with no checkpoint: above the session's own seq, 0 for a fresh session), and the re-fed
+  messages write them again. A reader's lookup on a miss never rolls back. Table order: `save_begin, put_group, put_placement,
+  put_top, save_end, load, find_group, put_merge, put_closed, find_closed, rollback_closed` (size 104 on LP64;
+  `hl7c_adt_closed` 152, `hl7c_adt_position` 48, `hl7c_adt_meta` 72). `abi_surface.txt` regenerated with
+  `abi_surface_update_breaking` (ABI 10 unreleased) and `compat/abi10/` re-pinned (the live header copied, `compat_client.c`
+  following the new table); hl7store schema version 3. Python `AdtPosition.seq`.
 - Added, the closed window (owner 2026-11-29: a session option, default 24 h of message time):
   `hl7c_session_set_adt_closed_window(s, window_ns)` and `hl7c_parse_plan_extractor_set_adt_closed_window(e, window_ns)`
   (`HL7C_E_ARG` position 1 for a negative window, 0 for NULL or a plan extractor); C++ `SessionOptions::adt_closed_window_ns`,
@@ -105,7 +115,7 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   `store_record` (`StoreBinding::last_batch_id`, ISS-555) instead of `hl7c_parse_plan_extractor_store`.
 - Behaviour of existing calls with a store attached (session.hpp): `hl7c_session_add` and `hl7c_parse_plan_extractor_store_outputs`
   return `HL7C_E_STORE` (position = the code; `*out` not written) when find_group or find_closed failed (the message rolled back)
-  or when put_merge, put_closed, remove_closed or a `checkpoint_every` save failed (the message committed); `hl7c_session_add_many` stops there with `HL7C_E_STORE`,
+  or when put_merge, put_closed or a `checkpoint_every` save failed (the message committed); `hl7c_session_add_many` stops there with `HL7C_E_STORE`,
   position = the message index. With no store attached nothing changes.
 
 ## ABI 9 (frozen; `HL7C_ABI_VERSION` 9; ISS-506, ISS-507; plan `.frugal/plans/adt-state-redesign.md` stage 2, X2)

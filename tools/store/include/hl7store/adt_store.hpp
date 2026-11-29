@@ -12,8 +12,9 @@
 //   checkpoint) and, in it, drops the feed's closed stays that ended before closed_before_ns. The snapshot's groups are kept with
 //   the checkpoint (adt_feed_group) only; save never writes the shared group table, so a reader's checkpoint (even a stale one,
 //   holding {S: a} after the writer merged S into T) leaves the writer's groups as they are.
-//   put_closed / find_closed / remove_closed (owner 2026-11-29): the feed's closed stays, one row per (feed, placeholder, key), each
-//   call its own transaction (put: an upsert, so a later close of the key replaces the row).
+//   put_closed / find_closed / rollback_closed (owner 2026-11-29): the feed's closed stays, versioned rows (feed, placeholder, key,
+//   seq), each call its own transaction: put an upsert of its four, find the key's highest-seq row (a tombstone: none), rollback a
+//   delete of the feed's rows above a seq.
 //   load(feed, s): the feed's checkpoint as saved, its own groups included (false: none).
 //   put_merge(kind, surviving, aliases): the only writer of the shared group table (one writer session per store, the owner's
 //   rule): every alias and the survivor map to the survivor; names that pointed to an old survivor of any of these names are
@@ -34,8 +35,9 @@
 
 namespace hl7store {
 
-// adt_schema.version of the files this library writes (2: adt_closed_stay keyed per (feed, placeholder, key), outside the checkpoint)
-inline constexpr int kSchemaVersion = 2;
+// adt_schema.version of the files this library writes (2: adt_closed_stay keyed per (feed, placeholder, key), outside the checkpoint;
+// 3: closed-stay rows versioned by commit sequence, tombstones, adt_meta.seq)
+inline constexpr int kSchemaVersion = 3;
 
 namespace detail {
 class SqlAdtStore;   // the shared SQL logic over one engine connection (tools/store/src/sql_store.hpp)
@@ -55,7 +57,7 @@ class DuckDbAdtStore final : public hl7core::AdtStore {
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
   void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;
   bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
-  void remove_closed(std::string_view feed, bool placeholder, std::string_view key) override;
+  void rollback_closed(std::string_view feed, std::uint64_t after_seq) override;
 
  private:
   std::unique_ptr<detail::SqlAdtStore> s_;
@@ -76,7 +78,7 @@ class SqliteAdtStore final : public hl7core::AdtStore {
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
   void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;
   bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
-  void remove_closed(std::string_view feed, bool placeholder, std::string_view key) override;
+  void rollback_closed(std::string_view feed, std::uint64_t after_seq) override;
 
  private:
   std::unique_ptr<detail::SqlAdtStore> s_;

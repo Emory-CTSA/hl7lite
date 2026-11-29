@@ -379,23 +379,27 @@ closes it at the end of the block (the same error if a Session still holds it th
   the store first); `checkpoint_every=N` saves after every N committed messages. `store=None` detaches. The session holds a
   reference to the store while it is attached, so the store cannot close under it.
 - Closed stays (owner 2026-11-29): they live in the store only, never in the session's memory (a closed stay's IDs are swept like
-  any other). Every attached session, writer or reader, sends each stay it closes to the store after the message commits (one row
-  per feed and visit ID, or a placeholder stay's patient ID; a later close replaces it). An A13 whose visit has no open placement
-  asks the store once: a stay that closed within the closed window, for the same surviving patient, in the same bed, is reopened
-  with its original start (its next closing row carries that start; the A13's own row is the start row it was, ISS-517) and its
-  store row is dropped after the commit. A rolled-back message sends nothing. With no store attached an A13 starts a new stay.
-  Each checkpoint drops the feed's closed stays older than the window. The permanent record of stays is the visit_to_bed rows;
-  the store is working state.
+  any other). Every attached session, writer or reader, sends each stay it closes to the store after the message commits. Rows are
+  versioned by the feed's commit sequence (`AdtPosition.seq`, committed messages counted, carried by checkpoints): one row per
+  feed, visit ID (or a placeholder stay's patient ID) and seq; the key's current stay is its highest-seq row. An A13 whose visit
+  has no open placement asks the store once: a stay that closed within the closed window, for the same surviving patient, in the
+  same bed, is reopened with its original start (its next closing row carries that start; the A13's own row is the start row it
+  was, ISS-517) and a tombstone row is written after the commit (the key's stay is none). A rolled-back message sends nothing.
+  With no store attached an A13 starts a new stay. Each checkpoint drops the feed's closed-stay rows older than the window (a
+  tombstone with its stay). `adt_load()` rolls the feed's closed-stay rows back to the checkpoint's seq, so re-fed messages see
+  the store as the uninterrupted run did (exact restarts, A13s in the re-fed tail included). The permanent record of stays is the
+  visit_to_bed rows; the store is working state.
 - `Session(site, adt_closed_window_ns=N)`: the closed window in ns of message time (None: 24 h); an A13 reopens a stay whose end is
   at least the newest message time minus N, and a checkpoint keeps those. A negative value (or a non-int) is a `ValueError`.
 - `adt_checkpoint()`: save now; `adt_load() -> bool`: replace the ADT state with the feed's checkpoint (False: none, state
-  unchanged); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns)`, the last committed message
-  (after a load: the checkpoint's; `source_offset` is the one given to `add`/`add_list`). After a restart, load, then re-feed the
-  messages after `adt_position`.
+  unchanged; either way the feed's closed-stay rows above the session's seq go: a fresh session finding no checkpoint drops them
+  all); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns, seq)`, the last committed message
+  (after a load: the checkpoint's; `source_offset` is the one given to `add`/`add_list`; `seq` the commit sequence). After a
+  restart, load, then re-feed the messages after `adt_position`.
 - Errors raise `hl7core.StoreError` (an `Error`): `.detail` is the store's message (e.g. `put_merge: database is locked`); `.code`
   the store call's code (8 a database error), -1 for a checkpoint the library rejects (another format version, hash rule or
   `visit_id_sources`); for `add`/`add_list`, `.committed` is False when a reader's lookup or an A13's closed-stay lookup failed
-  (the message was rolled back: add it again) and True when the merge send, a closed-stay send or removal, or a
+  (the message was rolled back: add it again) and True when the merge send, a closed-stay send, or a
   `checkpoint_every` save failed after the commit (the rows are stored; a due
   checkpoint is retried at the next commit); `add_list` also gives `.index` (earlier messages stay added) and `.outcomes`, an
   `Outcomes` of messages `0..index-1` (what `add_list` would have returned for them; `add_many` too). Nothing is lost when the

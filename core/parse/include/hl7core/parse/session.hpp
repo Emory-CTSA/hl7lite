@@ -102,20 +102,24 @@ class Session {
   //   writer: the groups a message's merges leave are sent with put_merge after the message commits; a rolled-back message sends
   //   nothing. The writer never calls find_group.
   //   closed stays, every role (owner 2026-11-29; the role is about merge groups only): each stay a message closes is sent with
-  //   put_closed after the message commits. An A13 whose visit has no open placement asks find_closed once (the visit's surviving
-  //   ID, or for a placeholder stay its patient's); a stay that closed within the closed window (SessionOptions::
-  //   adt_closed_window_ns, set_adt_closed_window) for the same surviving patient, in the same bed, is reopened with its original
-  //   start time and source (the A13's own row is unchanged), and remove_closed drops it after the commit. A rolled-back message
-  //   sends no closed stay and no removal. With no store attached an A13 starts a new stay. Memory keeps no closed stay.
+  //   put_closed after the message commits, carrying the message's commit sequence (AdtSnapshot::Position::seq: committed messages
+  //   counted, carried by checkpoints). An A13 whose visit has no open placement asks find_closed once (the visit's surviving ID,
+  //   or for a placeholder stay its patient's: the key's highest-seq row); a stay that closed within the closed window
+  //   (SessionOptions::adt_closed_window_ns, set_adt_closed_window) for the same surviving patient, in the same bed, is reopened
+  //   with its original start time and source (the A13's own row is unchanged), and a tombstone row is put after the commit. A
+  //   rolled-back message sends nothing. With no store attached an A13 starts a new stay. Memory keeps no closed stay.
   //   checkpoint_every: a save (feed, the snapshot adt_export gives, the closed window's lower bound: the store drops the feed's
   //   older closed stays) after every that many committed messages since the last save (0: none; adt_checkpoint and adt_load start
   //   the count again).
   // Errors: a find_group or find_closed that throws fails the message (rolled back, the exception to the caller, as any exception
-  // inside add). A put_merge, put_closed, remove_closed or save that throws (after the commit) goes to the caller of add with the
+  // inside add). A put_merge, put_closed or save that throws (after the commit) goes to the caller of add with the
   // message committed: its rows are stored and the state has moved on; the merges and closed-stay calls not sent are dropped (the
   // next checkpoint carries the groups) and a checkpoint that was due is tried again at the next commit.
   // adt_checkpoint: a save now. adt_load: load the feed's checkpoint and adt_import it; false (state unchanged) when the store has
-  // none. Both throw std::logic_error with no store attached. Between messages.
+  // none. Then the store's closed stays are rolled back to the session's commit sequence (rollback_closed: the checkpoint's seq;
+  // with no checkpoint the session's own, 0 for a fresh session), so the messages re-fed after the position find the store as
+  // the uninterrupted session did and write the later rows again. A reader's lookup on a miss never rolls anything back. Both
+  // throw std::logic_error with no store attached. Between messages.
   void attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole role, std::uint64_t checkpoint_every = 0);
   // frugal: REQ-084  the closed window after construction (SessionOptions::adt_closed_window_ns, ns of message time); negative:
   // std::invalid_argument. Between messages.

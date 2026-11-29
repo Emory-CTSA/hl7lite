@@ -43,7 +43,7 @@ class CAdtStore final : public hl7core::AdtStore {
   void put_merge(hl7core::AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) override;
   void put_closed(std::string_view feed, const hl7core::AdtClosedStay& c) override;   // frugal: REQ-084
   bool find_closed(std::string_view feed, bool placeholder, std::string_view key, hl7core::AdtClosedStay& c) override;
-  void remove_closed(std::string_view feed, bool placeholder, std::string_view key) override;
+  void rollback_closed(std::string_view feed, std::uint64_t after_seq) override;
 
  private:
   hl7c_adt_group group_of(std::uint8_t kind, std::string_view surviving, const std::vector<std::string>& aliases);

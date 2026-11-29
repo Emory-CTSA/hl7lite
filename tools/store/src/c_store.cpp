@@ -114,6 +114,7 @@ void position_of(const AdtSnapshot::Position& p, hl7c_adt_position& o) {
   o.has_msh_time = p.msh_time_ns.has_value();
   o.msh_time_ns = p.msh_time_ns.value_or(0);
   o.control_id = text_of(p.control_id);
+  o.seq = p.seq;   // frugal: REQ-084
 }
 
 int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_adt_meta* m, int64_t closed_before_ns) {
@@ -131,6 +132,7 @@ int32_t cb_save_begin(void* ctx, const char* feed, int64_t feed_len, const hl7c_
     s.visit_id_sources.assign(m->visit_id_sources, m->visit_id_sources + m->visit_id_source_count);
     if (m->position.committed) s.position.source_offset = m->position.source_offset;
     if (m->position.has_msh_time) s.position.msh_time_ns = m->position.msh_time_ns;
+    s.position.seq = m->position.seq;
     if (!read_text(m->position.control_id, s.position.control_id)) throw Fail{HL7C_E_ARG, "bad control_id"};
     const std::lock_guard<std::mutex> l(h.mu);
     h.saves[std::this_thread::get_id()] = std::move(p);   // replaces a save never ended
@@ -291,6 +293,8 @@ int32_t cb_put_closed(void* ctx, const char* feed, int64_t feed_len, const hl7c_
     o.end_time_ns = c->end_time_ns;
     o.source = static_cast<std::uint8_t>(c->source);
     o.placeholder = c->placeholder != 0;
+    o.tombstone = c->tombstone != 0;
+    o.seq = c->seq;
     h.store->put_closed(f, o);
     return HL7C_OK;
   });
@@ -309,18 +313,18 @@ int32_t cb_find_closed(void* ctx, const char* feed, int64_t feed_len, int32_t pl
     hl7c_adt_closed c{};
     c.visit = text_of(s.visit), c.patient = text_of(s.patient), c.account = text_of(s.account), c.bed = bed_of(s.bed);
     c.start_time_ns = s.start_time_ns.value_or(0), c.has_start_time = s.start_time_ns.has_value();
-    c.end_time_ns = s.end_time_ns, c.source = s.source, c.placeholder = s.placeholder;
+    c.end_time_ns = s.end_time_ns, c.source = s.source, c.placeholder = s.placeholder, c.seq = s.seq;
     sink_check(sink->closed(sink->lib, &c));
     return HL7C_OK;
   });
 }
 
-int32_t cb_remove_closed(void* ctx, const char* feed, int64_t feed_len, int32_t placeholder, const char* key, int64_t key_len) {
-  return guard("remove_closed", [&]() -> int32_t {
+int32_t cb_rollback_closed(void* ctx, const char* feed, int64_t feed_len, uint64_t after_seq) {
+  return guard("rollback_closed", [&]() -> int32_t {
     hl7store_handle& h = handle(ctx);
-    std::string_view f, k;
-    if (!read_view(feed, feed_len, f) || !read_view(key, key_len, k)) throw Fail{HL7C_E_ARG, "bad argument"};
-    h.store->remove_closed(f, placeholder != 0, k);
+    std::string_view f;
+    if (!read_view(feed, feed_len, f)) throw Fail{HL7C_E_ARG, "bad argument"};
+    h.store->rollback_closed(f, after_seq);
     return HL7C_OK;
   });
 }
@@ -355,7 +359,7 @@ hl7c_status open_with(const char* name, const char* path, int64_t len, hl7c_adt_
   t.put_merge = cb_put_merge;
   t.put_closed = cb_put_closed;
   t.find_closed = cb_find_closed;
-  t.remove_closed = cb_remove_closed;
+  t.rollback_closed = cb_rollback_closed;
   *h = x.release();
   return ok();
 }

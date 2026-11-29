@@ -86,6 +86,8 @@ class AdtPosition(NamedTuple):
     source_offset: int | None   # the source_offset given to add / add_list
     control_id: str             # MSH-10
     msh_time_ns: int | None     # MSH-7 (None: not parsed)
+    seq: int = 0                # the feed's commit sequence: committed messages counted from the start (carried by checkpoints);
+                                # adt_load rolls the store's closed stays back to it
 
 
 class Report(dict):

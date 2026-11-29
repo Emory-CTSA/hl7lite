@@ -34,6 +34,9 @@ struct AdtSnapshot {
     std::optional<std::int64_t> source_offset;
     std::string control_id;                 // MSH-10
     std::optional<std::int64_t> msh_time_ns;   // MSH-7
+    // frugal: REQ-084  the feed's commit sequence: committed messages counted from the session's start (or from the checkpoint it
+    // loaded); the closed stays a message sends carry it, and a load rolls the store back to it (AdtStore::rollback_closed)
+    std::uint64_t seq = 0;
   };
   Position position;
 
@@ -68,15 +71,19 @@ struct AdtSnapshot {
 };
 
 // frugal: REQ-084  a stay as it closed (owner 2026-11-29: kept in the store only, per feed, for an A13 within the closed window).
-// The store keeps one per (feed, placeholder, key()): the visit's surviving ID, or for a placeholder stay its patient's; a later close
-// of the same key replaces it.
+// Rows are versioned by the commit sequence of the message that wrote them: the store keeps one per (feed, placeholder, key(), seq)
+// (key: the visit's surviving ID, or for a placeholder stay its patient's), and the current stay of a key is its row with the
+// highest seq. A reopen writes a tombstone (no stay: the key's current stay is none) carrying the reopened stay's end time, so the
+// prune by end time drops the pair together.
 struct AdtClosedStay {
   std::string visit, patient, account;   // as AdtSnapshot::Placement (visit empty for a placeholder stay)
   AdtSnapshot::Bed bed;
   std::optional<std::int64_t> start_time_ns;   // the stay's time (Placement::time_ns) when it closed
-  std::int64_t end_time_ns = 0;                // MSH-7 of the message that closed it
+  std::int64_t end_time_ns = 0;                // MSH-7 of the message that closed it (a tombstone: the reopened stay's)
+  std::uint64_t seq = 0;                       // the commit sequence of the message that wrote the row
   std::uint8_t source = 0;
   bool placeholder = false;
+  bool tombstone = false;   // an A13 reopened the key's stay: only placeholder, the key text, end_time_ns and seq are set
   std::string_view key() const { return placeholder ? std::string_view(patient) : std::string_view(visit); }
 };
 
@@ -95,9 +102,12 @@ inline constexpr std::int64_t kAdtClosedWindowNs = 24LL * 3600 * 1000000000;
 //   aliases); false when the store knows no group of it.
 //   put_merge (the writer, after a committed message that merged): the whole group as it now is (the surviving name, every
 //   alias); the store replaces what it holds for these names.
-//   put_closed (every session, after a committed message that closed a stay): the stay, replacing the feed's row of its key.
-//   find_closed (an A13 whose visit has no open placement): the feed's closed stay of (placeholder, key) into `c`; false: none.
-//   remove_closed (after a committed message whose A13 reopened a stay): the feed's row of (placeholder, key) goes; none: nothing.
+//   put_closed (every session, after a committed message that closed or reopened a stay): the row (a stay, or a tombstone for a
+//   reopen) of the feed's (placeholder, key, seq); a row of the same four is replaced (the message's last word).
+//   find_closed (an A13 whose visit has no open placement): the feed's current closed stay of (placeholder, key) into `c`: its row
+//   with the highest seq; false when there is none or that row is a tombstone.
+//   rollback_closed (Session::adt_load): the feed's rows with seq > after_seq go, so the store holds what it held when the loaded
+//   checkpoint was taken (minus what saves pruned) and the re-fed messages write the rest again.
 // An exception from any of them goes to the caller (Session::attach_adt_store says when the message is rolled back).
 class AdtStore {
  public:
@@ -108,7 +118,7 @@ class AdtStore {
   virtual void put_merge(AdtSnapshot::Kind kind, std::string_view surviving, const std::vector<std::string>& aliases) = 0;
   virtual void put_closed(std::string_view feed, const AdtClosedStay& c) = 0;
   virtual bool find_closed(std::string_view feed, bool placeholder, std::string_view key, AdtClosedStay& c) = 0;
-  virtual void remove_closed(std::string_view feed, bool placeholder, std::string_view key) = 0;
+  virtual void rollback_closed(std::string_view feed, std::uint64_t after_seq) = 0;
 };
 
 // frugal: REQ-084  one writer of merge groups per store (it calls put_merge); readers call find_group on a miss. The role is about
