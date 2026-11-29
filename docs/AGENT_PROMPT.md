@@ -20,6 +20,8 @@ Paste into every agent prompt; fill the `<...>` fields. Repeat the rules; an age
 ## Jobs
 - One heavy job at a time (build, `frugal test`, measurement); never start a second build while one of yours runs. After a sleep or resume, check that the earlier job finished.
 - First `frugal test --cmd-file eval/perf/precheck.cmd` (policy, generated files, ABI snapshot; fails fast), then `frugal test --changed 2>&1 | tail -8` from the worktree root.
+  Agents never run `frugal test --all`: frugal 0.4.0 refuses it from an agent when the edit reaches many tests ("run `frugal
+  test --changed` instead"); the lead runs the full suite before committing (2026-11-29).
 - Classify every new test/script/doc file in `.frugal/impact.json`; if another agent owns that file, report the line instead of editing.
 - Regenerate generated files and `eval/tests/core/abi_surface.txt` (`--target abi_surface_update`) when you change their inputs.
 
@@ -35,5 +37,7 @@ hand-back is refused or cut off (one hand-back per result; a sleep can interrupt
 - No `sed -i`, `echo >`, python or shell heredoc edits: use Edit/Write with absolute worktree paths only (relative paths in
   Bash land in the main checkout after a cwd reset; this happened twice on 2026-11-21). Read/Grep/Glob, not `cat`/`find`.
 - Run `.venv/bin/frugal` from the worktree root: no `cd DIR &&` chains, no env-var prefixes, no `$(...)`, one command per call.
+  Where a variable is required, use `/usr/bin/env X=... cmd`: a bare `env X=... cmd` printed nothing and ran nothing in agent
+  shells on 2026-11-28/29.
 - No `pgrep -f`, `pkill -f`, sleep loops; use `frugal wait` or a completion notification.
 - Short output (`| tail -N`). No bare `pytest`, no xdist, no `-n`; use `frugal test`.

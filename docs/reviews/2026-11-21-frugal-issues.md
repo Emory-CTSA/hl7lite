@@ -108,5 +108,18 @@ Observed with 3 parallel agents in manually created git worktrees (`git worktree
 - Project workaround: the worktree setup script builds the index. Wish: frugal seeds a worktree's index from the main
   checkout's (same content hashes) and refreshes it incrementally, or reads the main checkout's index for unchanged files.
 
+### 17. frugal 0.4.0 refuses `frugal test --all` from an agent without a lead override (2026-11-29)
+- Seen: an agent that had changed the C ABI table got "the edit reaches 155 test(s) and 93 test file(s); run `frugal test
+  --changed` instead" for `--all`. The lead's run of the same command was allowed and passed (2281).
+- Fine as a default (it saves agent time), but a lead that asks an agent for a full run has no way to grant it. Wish: a
+  documented override, e.g. an allow line the lead puts in the prompt or `[tests] agent_full = "ask"`.
+
+### 18. The coverage build tree keeps the old machine's paths after a move (2026-11-29)
+- Seen: `frugal test --remap-due` failed: `.frugal/cov-build/CMakeCache.txt` was created under `/home/tpan/src/hl7lite`
+  (the previous machine), and ninja then tried to stat that user's Catch2 files. Moving the tree aside fixed it (frugal made a
+  new one).
+- Wish: frugal compares `CMAKE_HOME_DIRECTORY` in cov-build's cache with the root and rebuilds the tree when they differ, as
+  it does for a stale `build/` ("rebuilt stale build tree").
+
 ## Open from earlier
 - frugal issue 3 of the earlier review is still untested here.
