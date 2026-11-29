@@ -646,6 +646,8 @@ static void flow_adt_store(const char* profile, int64_t plen) {
                       cs_put_time};
   CODE(hl7c_session_set_adt_closed_window(a, -1), HL7C_E_ARG);
   OK(hl7c_session_set_adt_closed_window(a, 86400000000000LL));
+  CODE(hl7c_session_set_adt_max_groups(a, -1), HL7C_E_ARG);   /* ISS-552: 0 keeps every group (the flow below unchanged) */
+  OK(hl7c_session_set_adt_max_groups(a, 0));
   OK(hl7c_session_attach_adt_store(a, &t, "feed", -1, HL7C_ADT_WRITER, 0));
   hl7c_outcome oa, ob;
   OK(hl7c_session_add(a, a01, (int64_t)sizeof a01 - 1, 10, &oa));

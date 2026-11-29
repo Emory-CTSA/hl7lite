@@ -365,7 +365,9 @@ through `prior_visit_id` (a merge row names the `visit_id` the stay's earlier ro
 observations, `visit_to_bed.rows` the rows stored (as `Outcome.visit_to_bed`); `adt_state.placements` (the open placements;
 ISS-531, was `adt_state.patients`), `adt_state.aliases` (the alias names: names that are not their patient's, visit's or account's
 surviving name, one per merge of two entities; ISS-531) and `adt_state.beds` (the beds the state knows: the sweep drops the ones no
-placement holds; ISS-524) are gauges of the state after the last message. A `ParsePlanExtractor` opened on a site keeps its own ADT
+placement holds; ISS-524) are gauges of the state after the last message, as are `adt_state.evictions` and `adt_state.reloads`
+(merge groups evicted under `adt_max_groups`, and groups the store gave on a miss, since the state was made, reset or loaded;
+ISS-552). A `ParsePlanExtractor` opened on a site keeps its own ADT
 state: `reset_adt_state()` clears it, `reset_stream()` keeps it (ISS-532).
 
 ADT state persistence, Python API (REQ-084, DES-059). `hl7core.store` has the two adapters: `DuckDBStore(path)` and
@@ -391,6 +393,15 @@ closes it at the end of the block (the same error if a Session still holds it th
   visit_to_bed rows; the store is working state.
 - `Session(site, adt_closed_window_ns=N)`: the closed window in ns of message time (None: 24 h); an A13 reopens a stay whose end is
   at least the newest message time minus N, and a checkpoint keeps those. A negative value (or a non-int) is a `ValueError`.
+- `Session(site, adt_max_groups=N)` (ISS-552): the cap on merge groups held in memory (None or 0: no limit, the default). With a
+  store attached, in either role, the least recently used groups the store holds are evicted between messages down to N, and a
+  message naming one of their IDs reloads the group from the store (a capped writer looks up IDs it does not hold, as a reader
+  does), so the rows are the same as without a cap. Never evicted: a group an open placement holds, a group whose merge failed to
+  reach the store, a reader's own merges (only the writer writes groups), groups loaded from a checkpoint. With no store attached
+  nothing is evicted. `report()["adt_state"]` counts `evictions` and `reloads` (groups the store gave on a miss). A negative value
+  (or a non-int) is a `ValueError`. Restart caveat: `adt_load` does not roll the store's groups back, so a capped writer restored
+  from a checkpoint stores the uninterrupted rows only when no merge was committed between that checkpoint and the stop
+  (`docs/ADT_IDENTIFIERS.md`, Memory).
 - `adt_checkpoint()`: save now; `adt_load() -> bool`: replace the ADT state with the feed's checkpoint (False: none, state
   unchanged; either way the feed's closed-stay rows above the session's seq go: a fresh session finding no checkpoint drops them
   all); `adt_position` -> `AdtPosition(committed, source_offset, control_id, msh_time_ns, seq)`, the last committed message

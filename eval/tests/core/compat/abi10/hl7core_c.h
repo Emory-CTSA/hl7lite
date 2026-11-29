@@ -63,7 +63,9 @@ extern "C" {
    patient_to_bed.* -> visit_to_bed.* (ISS-506); every record's visit_id follows options.visit_id_sources (ISS-507);
    10: the ADT store (hl7c_adt_store, hl7c_session_attach_adt_store, _adt_save, _adt_load, _adt_position,
    _set_adt_closed_window and the site-extractor forms), HL7C_E_STORE (REQ-084, DES-059); the fold stream in the checkpoint
-   (hl7c_adt_time, put_time, hl7c_adt_meta.time_last; ISS-551); hl7c_format_time (ISS-556) (docs/ABI_CHANGES.md) */
+   (hl7c_adt_time, put_time, hl7c_adt_meta.time_last; ISS-551); hl7c_format_time (ISS-556); the merge-group cap
+   (hl7c_session_set_adt_max_groups and the site-extractor form), counters adt_state.evictions, adt_state.reloads (ISS-552)
+   (docs/ABI_CHANGES.md) */
 
 typedef enum hl7c_result {
   HL7C_OK = 0,
@@ -592,6 +594,13 @@ HL7C_API hl7c_status hl7c_session_attach_adt_store(hl7c_session* s, const hl7c_a
  * than that. Default 24 h (86400000000000). With or without a store attached; between messages. HL7C_E_ARG positions: 0 s,
  * 1 window_ns < 0. */
 HL7C_API hl7c_status hl7c_session_set_adt_closed_window(hl7c_session* s, int64_t window_ns);
+/* frugal: ISS-552  The merge-group cap (SessionOptions::adt_max_groups): with a store attached (either role), between messages the
+ * least recently used merge groups the store holds are evicted down to max_groups, and a later message naming one of their IDs
+ * reloads the whole group (find_group, either role); the rows equal those without a cap. Never evicted: a group an open placement
+ * holds, a group whose put_merge failed, a reader's own merge, an imported checkpoint's group. 0 (default): no limit; with no store
+ * attached nothing is evicted. Counters adt_state.evictions and adt_state.reloads (groups find_group gave). Between messages.
+ * HL7C_E_ARG positions: 0 s, 1 max_groups < 0. */
+HL7C_API hl7c_status hl7c_session_set_adt_max_groups(hl7c_session* s, int64_t max_groups);
 /* A checkpoint now (Session::adt_checkpoint): the feed's save. No store attached: HL7C_E_ARG position 0. A failed save leaves the
  * session unchanged (HL7C_E_STORE). */
 HL7C_API hl7c_status hl7c_session_adt_save(hl7c_session* s);
@@ -606,12 +615,13 @@ HL7C_API hl7c_status hl7c_session_adt_load(hl7c_session* s, int32_t* loaded);
 /* The position of the last committed message (after a load: the checkpoint's). out->control_id is valid until the next call on s.
  * It copies the ADT state once (a call for restarts, not per message). HL7C_E_ARG positions: 0 s, 1 out. */
 HL7C_API hl7c_status hl7c_session_adt_position(const hl7c_session* s, hl7c_adt_position* out);
-/* The same five on a site extractor (hl7c_parse_plan_extractor_open), as hl7c_parse_plan_extractor_reset_adt_state: HL7C_E_ARG
+/* The same six on a site extractor (hl7c_parse_plan_extractor_open), as hl7c_parse_plan_extractor_reset_adt_state: HL7C_E_ARG
  * position 0 for NULL e or a plan extractor; hl7c_parse_plan_extractor_store_outputs reports store errors as hl7c_session_add. */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_attach_adt_store(hl7c_parse_plan_extractor* e, const hl7c_adt_store* store,
                                                                 const char* feed, int64_t feed_len, int32_t role,
                                                                 uint64_t checkpoint_every);
 HL7C_API hl7c_status hl7c_parse_plan_extractor_set_adt_closed_window(hl7c_parse_plan_extractor* e, int64_t window_ns);
+HL7C_API hl7c_status hl7c_parse_plan_extractor_set_adt_max_groups(hl7c_parse_plan_extractor* e, int64_t max_groups);   /* ISS-552 */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_save(hl7c_parse_plan_extractor* e);
 HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_load(hl7c_parse_plan_extractor* e, int32_t* loaded);
 HL7C_API hl7c_status hl7c_parse_plan_extractor_adt_position(const hl7c_parse_plan_extractor* e, hl7c_adt_position* out);

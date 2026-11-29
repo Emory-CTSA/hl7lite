@@ -7,6 +7,7 @@
 //   (entity slot -> its surviving name, its names, a patient's open placements), place_ (visit id -> placement), occ_ (bed id ->
 //   visit id). Strings only in names_, beds_ and bmemo_. Interning a new name or bed is a memo: not rolled back.
 //   The sweep (ISS-515, between messages) drops what an ID text re-derives: unpinned single entities, raw names, emptied keys.
+//   Merge-group eviction (ISS-552, with a store and a cap; adt_closed.cpp) drops the LRU groups the store holds (reloaded on a miss).
 //   Single assigning authority (owner 2026-11-28): the identity hashes the ID text only, never CX.4/CX.6; one ID space per
 //   deployment (docs/HL7CORE_PY.md, visit_to_bed join key).
 // frugal: ISS-476
@@ -445,7 +446,7 @@ class AdtState {
   void clear();   // reset_adt_state
   std::size_t placements() const { return place_.size(); }   // frugal: ISS-531  open placements (gauge adt_state.placements)
   // frugal: ISS-531  alias names: names that are not their entity's surviving name (one per merge of two entities; groups are never
-  // swept)
+  // swept; frugal: ISS-552  an evicted group's leave, a reloaded group's come back)
   std::size_t aliases() const { return st_.aliases; }
   std::size_t beds() const { return beds_.size(); }   // frugal: ISS-524  beds known (the sweep drops the unplaced ones)
   std::size_t bed_cache_size() const { return bmemo_.size(); }
@@ -473,19 +474,29 @@ class AdtState {
   // frugal: DES-059  the store hooks (plan design 2; the extractor owns the store calls after commit). nullptr: none (the parse path
   // then tests one pointer, only where a name lookup misses). A reader: a patient, visit or account text not in the name tables is
   // looked up with find_group once before it counts as new; a hit installs the group (install_group) and the lookup is retried; a
-  // miss goes in the negative memo (cleared by the sweep, a hit, clear() and set_store). A writer: the entities a merge touches are
+  // miss goes in the negative memo (cleared by the sweep, a hit, clear() and set_store; frugal: ISS-552  an evicted group's names
+  // leave it; with a group cap a writer looks up on a miss too). A writer: the entities a merge touches are
   // noted (mbuf_, logged like nothing else: mark() and roll_back() drop them), drain_merges() gives their groups after commit().
   // Every role (owner 2026-11-29): a stay that closes is noted as a row, an A13 whose visit has no open placement asks the store
   // for its closed stay (find_closed, `feed`: the attachment's, kept alive by the caller) and notes a tombstone when it reopens it;
   // drain_closed() gives the notes in order after commit() (mark() and roll_back() drop them).
   void set_store(AdtStore* s, bool writer, std::string_view feed = {}) {
-    reader_ = writer ? nullptr : s;
     writer_ = s != nullptr && writer;
     cstore_ = s;
     cfeed_ = s ? feed : std::string_view();
     miss_.clear(), mbuf_.clear();
     ncb_ = 0;
+    store_hooks();
   }
+  // frugal: ISS-552
+  // frugal: REQ-080  the cap on merge groups held in memory (SessionOptions::adt_max_groups; 0: no limit). With a store attached
+  // (either role) and a cap, the LRU groups the store holds are evicted between messages (evict()): their names leave the name tables
+  // and a later message naming any of them reloads the whole group (find_group; then every role looks a text it does not know up).
+  // With no store nothing is evicted. std::invalid_argument for a negative cap. Between messages.
+  void set_group_cap(std::int64_t n);
+  std::size_t group_cap() const { return cap_; }
+  std::uint64_t evictions() const { return st_.evictions; }   // frugal: ISS-552  gauge adt_state.evictions: groups evicted
+  std::uint64_t reloads() const { return st_.reloads; }       // frugal: ISS-552  gauge adt_state.reloads: groups found on a miss
   // frugal: REQ-084  the committed message's closed-stay rows, in order, as f(AdtClosedStay&): a stay that closed, or a tombstone
   // for one an A13 reopened (seq left 0: the caller sets the message's commit sequence); then none
   template <class F>
@@ -508,6 +519,7 @@ class AdtState {
       for (const Name* n = K->head; n; n = n->link.next)
         if (n != K->cur) galias_.push_back(n->text);
       f(static_cast<AdtSnapshot::Kind>(k >> 30), std::string_view(K->cur->text), static_cast<const std::vector<std::string>&>(galias_));
+      if (lru_) set_stored(k, true);   // frugal: ISS-552  the store holds this group as it is: it may be evicted
     }
     mbuf_.clear();
   }
@@ -526,6 +538,7 @@ class AdtState {
     std::uint64_t account_merges = 0, account_moves = 0;
     std::uint64_t sweeps = 0, swept = 0, sweep_ns_max = 0;   // frugal: ISS-515  sweeps, entries dropped, the longest sweep
     std::uint64_t relinks = 0, beds_swept = 0;   // frugal: ISS-522  names a merge relinked; frugal: ISS-524  beds the sweep dropped
+    std::uint64_t evictions = 0, reloads = 0;    // frugal: ISS-552  groups evicted; groups the store gave on a miss (installed)
   };
   struct BedMemo {
     std::string input;
@@ -666,8 +679,9 @@ class AdtState {
   AdtId import_stay(const std::string& patient, const std::string& visit, const std::string& account, const AdtSnapshot::Bed& bed,
                     bool placeholder, Entry& e);
   std::uint32_t synth_msg(const Entry& e) const;
-  // frugal: REQ-084  the store hooks (set_store)
-  AdtStore* reader_ = nullptr;
+  // frugal: REQ-084  the store hooks (set_store). look_: the store a text not in the name tables is looked up in (a reader's; frugal:
+  // ISS-552  also a writer's with a group cap: an evicted group comes back on a miss), else nullptr
+  AdtStore* look_ = nullptr;
   bool writer_ = false;
   std::vector<AdtId> mbuf_;                                  // a writer: the entities this message's merges kept
   std::vector<std::string> galias_;                          // drain_merges' alias list (reused)
@@ -682,15 +696,71 @@ class AdtState {
   std::size_t ncb_ = 0;
   AdtClosedStay cfound_;
   std::string ckey_;   // reopen's bed key (reused)
-  void merged(AdtId k) {   // a writer notes an entity a merge kept
-    if (writer_) [[unlikely]] mbuf_.push_back(k);
+  // a writer notes an entity a merge kept (frugal: ISS-552  so does any role with a group cap: a group a merge changed is not the
+  // store's until a writer's put_merge returns; a store group's install is not a merge)
+  void merged(AdtId k) {
+    if (writer_ || lru_) [[unlikely]] merged_cold(k);
   }
-  // a name of an entity kind, looked up; a reader asks the store on a miss
+  [[gnu::cold, gnu::noinline]] void merged_cold(AdtId k);
+  // a name of an entity kind, looked up; a reader asks the store on a miss (frugal: ISS-552  with a group cap: any role, and a hit
+  // stamps its entity's last use)
   const Name* find_live_h(KeyKind kind, K128 h, std::string_view t) {
     const Name* n = find_name_h(h, t);
-    if (!n && reader_) [[unlikely]] n = store_find(kind, h, t);
+    if (lru_) [[unlikely]] return lru_find(kind, h, t, n);
+    if (!n && look_) [[unlikely]] n = store_find(kind, h, t);
     return n;
   }
+  [[gnu::cold, gnu::noinline]] const Name* lru_find(KeyKind kind, K128 h, std::string_view t, const Name* n);
+  // frugal: ISS-552  merge-group eviction (set_group_cap). Per entity slot (by kind, not logged: a rolled-back message's stamps only
+  // order the eviction): the message ordinal of its last lookup or merge, and whether the store holds its group as it is (stored).
+  // Stored is set after a writer's put_merge returns and when a store group is installed whole (the commit's settle(); a rolled-back
+  // message changes none), cleared when a committed message's merge changed the group and no put_merge followed (a reader's own
+  // merge, a failed put), when the slot is reused, and for every group on a cap change, a store change, clear() and an import.
+  std::size_t cap_ = 0;
+  bool lru_ = false;         // a cap and a store attached
+  bool installing_ = false;  // install_group's own remaps are not merges
+  bool rescan_ = false;      // the next mark() counts the groups (a cap, store, clear or import changed what is known)
+  std::array<std::vector<std::uint32_t>, 4> use_;
+  std::array<std::vector<std::uint8_t>, 4> stored_;
+  std::vector<std::pair<AdtId, bool>> ibuf_;   // the message's installs: the entity kept and whether the group joined it whole
+  std::size_t gcount_ = 0, remaps_ = 0, thr_ = 0;   // the groups at the last count, remaps since (an upper bound), the next count's bound
+  struct Cand {
+    std::uint32_t use;
+    AdtId k;
+  };
+  std::vector<Cand> cand_;   // evict()'s candidates (reused)
+  void store_hooks() {
+    lru_ = cap_ != 0 && cstore_ != nullptr;
+    look_ = cstore_ && (!writer_ || lru_) ? cstore_ : nullptr;
+    for (auto& v : use_) v.clear();
+    for (auto& v : stored_) v.clear();
+    ibuf_.clear();
+    rescan_ = lru_;
+  }
+  void touch(AdtId k) {
+    if (!has_id(k)) return;
+    std::vector<std::uint32_t>& v = use_[k >> 30];
+    const std::uint32_t s = k & kSeqMask;
+    if (s >= v.size()) v.resize(grown(v.size(), s + 1), 0u);
+    v[s] = msg_;
+  }
+  void set_stored(AdtId k, bool on) {
+    std::vector<std::uint8_t>& v = stored_[k >> 30];
+    const std::uint32_t s = k & kSeqMask;
+    if (s >= v.size()) {
+      if (!on) return;
+      v.resize(grown(v.size(), s + 1), 0);
+    }
+    v[s] = on;
+  }
+  bool is_stored(AdtId k) const {
+    const std::vector<std::uint8_t>& v = stored_[k >> 30];
+    const std::uint32_t s = k & kSeqMask;
+    return s < v.size() && v[s];
+  }
+  void settle();
+  void evict();
+  bool evict_group(AdtId k);
   const Name* find_live(KeyKind kind, std::string_view t) { return find_live_h(kind, key_of(kind, t), t); }
   [[gnu::cold, gnu::noinline]] const Name* store_find(KeyKind kind, K128 h, std::string_view t);
   void install_group(KeyKind kind, const AdtSnapshot::Group& g);

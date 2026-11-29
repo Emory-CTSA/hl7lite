@@ -75,10 +75,17 @@ const AdtState::Name* AdtState::find_name_h(K128 h, std::string_view t, K128* sl
 // surviving and only name. frugal: ISS-542  ident: the text's hash, computed once by the caller (not again for a new name)
 AdtState::Name& AdtState::intern_h(KeyKind kind, const K128 ident, std::string_view t) {
   K128 h;
-  if (const Name* n = find_name_h(ident, t, &h)) return const_cast<Name&>(*n);
+  if (const Name* n = find_name_h(ident, t, &h)) {
+    if (lru_) [[unlikely]] touch(n->link.key);   // frugal: ISS-552  the entity's last use
+    return const_cast<Name&>(*n);
+  }
   // frugal: REQ-084  a reader asks the store before the text counts as new (an install may take the slot: looked up again)
-  if (reader_ && kind <= KeyKind::account) [[unlikely]] {
-    if (const Name* n = store_find(kind, ident, t)) return const_cast<Name&>(*n);
+  // frugal: ISS-552  so does a writer with a group cap (look_)
+  if (look_ && kind <= KeyKind::account) [[unlikely]] {
+    if (const Name* n = store_find(kind, ident, t)) {
+      if (lru_) touch(n->link.key);
+      return const_cast<Name&>(*n);
+    }
     find_name_h(ident, t, &h);
   }
   if (!(h == ident)) ++collisions_;
@@ -102,6 +109,7 @@ std::uint32_t AdtState::new_slot(KeyKind kind, const Key& k) {
   const std::uint32_t s = fl.back();
   kv.raw_set(s, k);
   fl.pop_back();
+  if (lru_) [[unlikely]] set_stored((static_cast<AdtId>(kind) << 30) | s, false);   // frugal: ISS-552  a new entity on a reused slot
   return s;
 }
 
@@ -171,6 +179,7 @@ AdtId AdtState::remap(AdtId from, AdtId to, const Name* survivor, bool either) {
   }
   T.n_open += F.n_open, T.xo = id_xor(T.xo, F.xo), T.cur = survivor, T.names += F.names;
   ++st_.aliases;
+  ++remaps_;   // frugal: ISS-552  a group may have formed (evict()'s bound; not rolled back: it only counts sooner)
   F = Key{};
   kput(from, F);
   kput(to, T);
@@ -763,8 +772,12 @@ std::span<const AdtState::Row> AdtState::move_account(std::string_view prior_pat
 void AdtState::mark() {
   commit();   // the previous message's records are dropped here too
   if (++msg_ == 0) [[unlikely]] msg_ = 1, top_ep_ = {};   // frugal: ISS-521  0 is none; no saved pair may match a reused ordinal
+  // frugal: ISS-552  merge-group eviction, between messages as the sweep (no undo record live): the previous message's installs
+  // and merges settled (before the sweep frees a slot), then the LRU groups past the cap out
+  if (lru_) [[unlikely]] settle();
   const bool nm = names_.size() >= sweep_at_, bd = beds_.size() + bmemo_.size() >= bsweep_at_;
   if (nm || bd) sweep(nm, bd);
+  if (lru_ && (rescan_ || gcount_ + remaps_ > thr_)) [[unlikely]] evict();
   st_mark_ = st_;
   nrows_ = 0;
   held_.clear();
@@ -938,6 +951,7 @@ void AdtState::roll_back() noexcept {
   nrows_ = 0;
   held_.clear();
   mbuf_.clear();   // frugal: REQ-084  a rolled-back message sends no merge
+  ibuf_.clear();   // frugal: ISS-552  and changes no stored mark (its installs were taken back)
   ncb_ = 0;        // frugal: REQ-084  and no closed stay, no tombstone
 }
 
@@ -955,6 +969,11 @@ void AdtState::clear() {
   sweep_at_ = bsweep_at_ = sweep_start();
   top_ = {}, top_ep_ = {};   // frugal: ISS-521
   miss_.clear(), mbuf_.clear(), ncb_ = 0;   // frugal: REQ-084  the store stays attached
+  for (auto& v : use_) v.clear();          // frugal: ISS-552  no group is known to be the store's; the next mark() counts
+  for (auto& v : stored_) v.clear();
+  ibuf_.clear();
+  gcount_ = remaps_ = thr_ = 0;
+  rescan_ = lru_;
 }
 
 // The closed-stay notes, the snapshot and the store hooks: adt_closed.cpp (REQ-084, DES-059)

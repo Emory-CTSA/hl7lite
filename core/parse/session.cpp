@@ -131,6 +131,7 @@ void Session::attach_adt_store(AdtStore* store, std::string feed, AdtStoreRole r
   s_->ex.attach_adt_store(store, std::move(feed), role, checkpoint_every);
 }
 void Session::set_adt_closed_window(std::int64_t ns) { s_->ex.set_adt_closed_window(ns); }
+void Session::set_adt_max_groups(std::int64_t n) { s_->ex.set_adt_max_groups(n); }   // frugal: ISS-552
 void Session::adt_checkpoint() { s_->ex.adt_checkpoint(); }
 bool Session::adt_load() { return s_->ex.adt_load(); }
 // frugal: ISS-514  test access: the session's ADT state

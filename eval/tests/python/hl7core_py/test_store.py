@@ -227,6 +227,39 @@ def test_a13_reopens_through_the_store_and_the_window_option(prof, tmp_path, Sto
             hc.Session(prof, adt_closed_window_ns=bad)
 
 
+# frugal: verifies ISS-552  the merge-group cap with a real store: a writer with adt_max_groups=1 evicts the older group the store
+# holds ({M6: M5}) and reloads it when a message names M5 (the row carries M6), counted in adt_state.evictions / reloads; over the
+# merge stream too, every output equals the uncapped writer's
+@pytest.mark.parametrize("Store,name", ENGINES)
+def test_merge_group_cap_evicts_and_reloads(prof, tmp_path, Store, name):
+    head = [_adt("A01", "M5", "EUH-4TN-T401", "W5", 0), _adt("A40", "M6", "", "", 1, "M5^^^^MR"), _adt("A03", "M6", "", "W5", 2),
+            _adt("A40", "N2", "", "", 3, "N1^^^^MR"), _adt("A08", "N2", "", "", 4)]
+
+    def run(cap):
+        st = Store(tmp_path / f"cap{cap}.{name}")
+        s = hc.Session(prof, adt_max_groups=cap)
+        s.attach_adt_store(st, "feed", writer=True)
+        for m in head:
+            assert s.add(m).error is None
+        g = s.report()["adt_state"]
+        assert (g["evictions"], g["reloads"]) == ((1, 0) if cap else (0, 0))
+        assert s.add(_adt("A01", "M5", "EUH-4TN-T402", "W7", 5)).error is None
+        assert s.report()["adt_state"]["reloads"] == (1 if cap else 0)
+        assert s.take().visit_to_bed.to_row_dicts()[-1]["patient_id"] == "M6"
+        for m in _stream():
+            assert s.add(m).error is None
+        out, g = _rows(s.take()), s.report()["adt_state"]
+        s.attach_adt_store(None)
+        del st
+        gc.collect()
+        return out, g
+
+    rows0, g0 = run(0)
+    rows1, g1 = run(1)
+    assert rows1 == rows0
+    assert g0["evictions"] == 0 and g1["evictions"] > 1
+
+
 # frugal: verifies REQ-084  a writer and a reader Session sharing one store: the reader resolves an alias the writer merged
 @pytest.mark.parametrize("Store,name", ENGINES)
 def test_writer_and_reader_share_a_store(prof, tmp_path, Store, name):

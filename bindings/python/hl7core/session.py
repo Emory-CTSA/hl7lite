@@ -94,7 +94,8 @@ class Report(dict):
     """Cumulative counters until Session.reset_report(): messages, rows[kind], errors[code], time[err], numbers{rounded,
     too_wide, bad, empty, first_too_wide_index, first_too_wide_pos (both only once a value was too wide)}, visit_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict,
     rows, unchanged, stale, displaced, merge_conflict, end_by_bed, unit_displaced}, bad_utf8 (text cells with invalid UTF-8 stored as null, ISS-321),
-    adt_state{aliases, beds, placements} (gauges of the ADT state, ISS-476, ISS-524, ISS-531). Attribute access
+    adt_state{aliases, beds, evictions, placements, reloads} (gauges of the ADT state, ISS-476, ISS-524, ISS-531; evictions:
+    merge groups evicted under adt_max_groups, reloads: groups the store gave on a miss, ISS-552). Attribute access
     mirrors the keys. visit_to_bed (ISS-145, DV-12): an observation whose own source (PID-3, or the OBX vendor mrn code)
     gives no patient id is not stored, counted dropped_no_pid (bed rows are kept; null_pid stays 0); a PID-3 id and an OBX
     mrn that are both present and differ count pid_conflict (DV-11). ISS-476: obs counts the observations, rows the
@@ -152,8 +153,11 @@ class Session:
     # frugal: ISS-450  max_message_bytes: a longer message is errors.too_large; None: the site's options.max_message_bytes
     # frugal: REQ-084  adt_closed_window_ns: the ADT closed window (ns of message time; None: 24 h): with a store attached an A13
     # reopens a stay the store holds that closed at most this long before the newest message; a checkpoint drops older ones
+    # frugal: ISS-552  adt_max_groups: the cap on merge groups held in memory (None or 0: no limit): with a store attached the least
+    # recently used groups the store holds are evicted between messages and reloaded from the store when named again (same rows)
     def __init__(self, site: Site, *, kinds=None, visit_to_bed: bool = True, adt: bool = True,
-                 max_message_bytes: int | None = None, adt_closed_window_ns: int | None = None):
+                 max_message_bytes: int | None = None, adt_closed_window_ns: int | None = None,
+                 adt_max_groups: int | None = None):
         if not isinstance(site, Site):
             raise TypeError("Session: a hl7core Site expected (load_site)")
         if max_message_bytes is not None and (type(max_message_bytes) is not int or max_message_bytes < 1):
@@ -161,6 +165,8 @@ class Session:
         if adt_closed_window_ns is not None and (type(adt_closed_window_ns) is not int or adt_closed_window_ns < 0
                                                  or adt_closed_window_ns >= 2**63):
             raise ValueError("Session: adt_closed_window_ns must be a non-negative integer (int64) or None")
+        if adt_max_groups is not None and (type(adt_max_groups) is not int or adt_max_groups < 0 or adt_max_groups >= 2**63):
+            raise ValueError("Session: adt_max_groups must be a non-negative integer (int64) or None")
         self.site = site
         try:
             self._s = _core.Session(site._raw, None if kinds is None else list(kinds), visit_to_bed, adt,
@@ -169,6 +175,8 @@ class Session:
             raise Error(str(e)) from None
         if adt_closed_window_ns is not None:
             self._s.set_adt_closed_window(adt_closed_window_ns)
+        if adt_max_groups:
+            self._s.set_adt_max_groups(adt_max_groups)
         self._records = site._records()
         self._names = self._infos = None
         self._store = None  # frugal: REQ-084  the attached ADT store (_core keeps its own reference too)

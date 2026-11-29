@@ -420,6 +420,7 @@ struct ParsePlanExtractor::SiteLayer {
     res_.set_rewrite_budget(static_cast<std::size_t>(opt_.max_message_bytes));   // frugal: ISS-392
     state_.set_visit_id_sources(prof_->visit_id_sources);   // frugal: ISS-502  options.visit_id_sources
     state_.set_closed_window(opt_.adt_closed_window_ns);    // frugal: REQ-084  negative: std::invalid_argument
+    state_.set_group_cap(opt_.adt_max_groups);              // frugal: ISS-552  negative: std::invalid_argument
     for (const KindSpec& k : prof_->kinds) {
       if (k.family != KindSpec::Family::bed) continue;
       if (opt_.no_bed) continue;   // frugal: ISS-358
@@ -1572,6 +1573,7 @@ struct ParsePlanExtractor::SiteLayer {
     rep_.adt_placements = state_.placements();   // frugal: ISS-531  adt_state.placements
     rep_.adt_aliases = state_.aliases();
     rep_.adt_beds = state_.beds();   // frugal: ISS-524
+    rep_.adt_evictions = state_.evictions(), rep_.adt_reloads = state_.reloads();   // frugal: ISS-552
   }
   // frugal: ISS-523  inside a catch: the exception being handled is AdtChainLimit (a cold test, so add() has one handler, as before)
   [[gnu::cold, gnu::noinline]] static bool chain_limit_caught() {
@@ -1835,6 +1837,11 @@ void ParsePlanExtractor::reset_adt_state() {
 [[gnu::cold]] void ParsePlanExtractor::set_adt_closed_window(std::int64_t ns) {
   if (!site_) throw std::logic_error("site: set_adt_closed_window needs a site extractor");
   site_->state_.set_closed_window(ns);
+}
+// frugal: ISS-552  the merge-group cap (SessionOptions::adt_max_groups); between messages
+[[gnu::cold]] void ParsePlanExtractor::set_adt_max_groups(std::int64_t n) {
+  if (!site_) throw std::logic_error("site: set_adt_max_groups needs a site extractor");
+  site_->state_.set_group_cap(n);
 }
 [[gnu::cold]] void ParsePlanExtractor::adt_checkpoint() {
   if (!site_ || !site_->store_) throw std::logic_error("site: adt_checkpoint needs an attached ADT store");

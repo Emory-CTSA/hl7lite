@@ -394,6 +394,24 @@ def test_adt_closed_window_keyword(prof):
             hc.Session(prof, adt_closed_window_ns=bad)
 
 
+# frugal: verifies ISS-552  the merge-group cap keyword (None or 0: no limit): any non-negative int64 is taken; with no store attached
+# nothing is evicted (the gauges adt_state.evictions and adt_state.reloads stay 0) and no row changes; anything else is a ValueError
+def test_adt_max_groups_keyword(prof):
+    rows = []
+    merge = adt("A40", mrn="MRN9", ts="20240102050405-0500").replace("PV1|1|I|EUH-4TN-T434", "MRG|MRN7")
+    merge2 = adt("A40", mrn="MRN5", ts="20240102060405-0500").replace("PV1|1|I|EUH-4TN-T434", "MRG|MRN4")
+    for cap in (None, 0, 1, 2**63 - 1):
+        s = hc.Session(prof, adt_max_groups=cap)
+        s.add_many([adt("A01"), merge, merge2, adt("A08", mrn="MRN7", ts="20240102070405-0500")])
+        rows.append(s.take().visit_to_bed.to_row_dicts())
+        r = s.report()["adt_state"]
+        assert (r["evictions"], r["reloads"], r["aliases"]) == (0, 0, 2)
+    assert all(r == rows[0] for r in rows)
+    for bad in (-1, 1.5, True, "1", 2**63):
+        with pytest.raises(ValueError, match="adt_max_groups"):
+            hc.Session(prof, adt_max_groups=bad)
+
+
 # frugal: verifies ISS-445
 def test_adt_event_rows_carry_their_own_kind(emory_json, prof):
     d = json.loads(emory_json)   # a second adt-family kind: adt_upd (ADT^A08)

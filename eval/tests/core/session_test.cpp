@@ -6582,3 +6582,314 @@ TEST_CASE("adt store: a throwing find_group rolls the message back, a throwing p
   REQUIRE(w.add(adt_at("A08", "P1", kBedX, "V1", "202401020320")).err == SessionErr::ok);
   CHECK(ws.puts == 1);   // the merge not sent was dropped (no retry)
 }
+
+// ---- ISS-552: merge-group eviction (LRU, backed by the ADT store)
+
+namespace {
+// an ADT message as adt_at, with PID-18 (the account) `acct`
+string adt_acct(const string& ev, const string& pid3, const string& acct, const string& bed, const string& pv119, const string& ts,
+                const string& mrg = "") {
+  string m = msh("ADT^" + ev, "2.6", ts + "00-0500", "C" + ts) + "EVN|" + ev + "|" + ts + "00-0500\r" + "PID|1||" + pid3 +
+             "^^^^MR||DOE^JANE||19800101|F" + string(10, '|') + acct + "\r";
+  if (!mrg.empty()) m += "MRG|" + mrg + "\r";
+  if (!bed.empty() || !pv119.empty()) m += "PV1|1|I|" + bed + string(16, '|') + pv119 + "\r";
+  return m;
+}
+
+// frugal: verifies ISS-552  a synthetic merge-heavy ADT stream (seeded): admissions, moves, discharges, updates and A13s over small
+// pools of patients, visits, accounts and beds, with A40 / A47 patient merges (chains and re-merges: survivors are drawn from the
+// same pool, so a survivor is merged again later and a merged ID is named again long after its merge), A41 account merges, A42 visit
+// merges and A44 account moves. One message per minute from 2024-01-02 00:00. scale: the pools (and beds) that many times larger.
+std::vector<string> merge_stream(unsigned seed, int n, int scale = 1) {
+  std::mt19937 g(seed);
+  const auto pick = [&](const char* p, int k) { return string(p) + std::to_string(std::uniform_int_distribution<int>(0, k - 1)(g)); };
+  const auto bed = [&]() { return "EUH-4TN-T4" + std::to_string(30 + std::uniform_int_distribution<int>(0, 8 * scale - 1)(g)); };
+  std::vector<string> out;
+  for (int i = 0; i < n; ++i) {
+    char ts[16];
+    std::snprintf(ts, sizeof ts, "202401%02d%02d%02d", 2 + i / 1440, i / 60 % 24, i % 60);
+    const string p = pick("P", 40 * scale), v = pick("V", 60 * scale), a = pick("A", 30 * scale);
+    const int r = std::uniform_int_distribution<int>(0, 99)(g);
+    if (r < 28) out.push_back(adt_acct("A01", p, a, bed(), v, ts));
+    else if (r < 42) out.push_back(adt_acct("A02", p, a, bed(), v, ts));
+    else if (r < 52) out.push_back(adt_acct("A03", p, a, "", v, ts));
+    else if (r < 60) out.push_back(adt_acct("A08", p, a, bed(), v, ts));
+    else if (r < 63) out.push_back(adt_acct("A13", p, a, bed(), v, ts));
+    else if (r < 75) out.push_back(adt_acct(r < 70 ? "A40" : "A47", p, a, "", "", ts, pick("P", 40 * scale) + "^^^^MR"));
+    else if (r < 83) out.push_back(adt_acct("A41", p, a, "", "", ts, "||" + pick("A", 30 * scale)));
+    else if (r < 93) out.push_back(adt_acct("A42", p, a, bed(), v, ts, p + "^^^^MR||||" + pick("V", 60 * scale)));
+    else out.push_back(adt_acct("A44", p, a, "", "", ts, pick("P", 40 * scale) + "^^^^MR||" + pick("A", 30 * scale)));
+  }
+  return out;
+}
+
+SessionOptions capped(std::int64_t cap) {
+  SessionOptions o;
+  o.adt_max_groups = cap;
+  return o;
+}
+
+// a store's groups as sorted text lines (aliases sorted: a group is a set of names)
+string groups_text(const FakeStore& st) {
+  string r;
+  for (const auto& [k, g] : st.groups) {
+    r += std::to_string(k.first) + "|" + k.second + ": " + g.surviving;
+    std::vector<string> a = g.aliases;
+    std::sort(a.begin(), a.end());
+    for (const string& x : a) r += " " + x;
+    r += "\n";
+  }
+  return r;
+}
+
+struct CapRun {
+  string rows, closed, groups;
+  std::uint64_t evictions = 0, reloads = 0;
+};
+// the messages through a session with the cap: no store (store nullptr), else attached in `role` ("feed")
+CapRun cap_run(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, std::int64_t cap, FakeStore* store,
+               AdtStoreRole role) {
+  Session s(site, capped(cap));
+  if (store) s.attach_adt_store(store, "feed", role);
+  for (const string& m : msgs) s.add(m);   // a corpus may hold rejects (compared as rows of message_error)
+  CapRun r;
+  r.rows = canon_of(s.outputs());
+  if (store) r.closed = store->closed_text(), r.groups = groups_text(*store);
+  r.evictions = s.report().adt_evictions, r.reloads = s.report().adt_reloads;
+  return r;
+}
+
+// "" when the messages give the same rows of every output with each cap in `caps` as with none: no store (and no eviction), a writer
+// (the same closed stays and groups in its store), and a reader on a copy of the store the writer left (the same closed stays). Each
+// capped writer and reader run must evict and reload when `must_evict`.
+string cap_diffs(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, std::initializer_list<std::int64_t> caps,
+                 bool must_evict) {
+  string d;
+  const CapRun none = cap_run(site, msgs, 0, nullptr, AdtStoreRole::writer);
+  FakeStore w0;
+  const CapRun wref = cap_run(site, msgs, 0, &w0, AdtStoreRole::writer);
+  FakeStore r0 = w0;
+  const CapRun rref = cap_run(site, msgs, 0, &r0, AdtStoreRole::reader);
+  for (const std::int64_t cap : caps) {
+    const string c = "cap " + std::to_string(cap) + ": ";
+    const CapRun ns = cap_run(site, msgs, cap, nullptr, AdtStoreRole::writer);
+    if (ns.rows != none.rows) d += c + "no store: rows differ\n";
+    if (ns.evictions != 0) d += c + "no store: evicted\n";
+    FakeStore w;
+    const CapRun wr = cap_run(site, msgs, cap, &w, AdtStoreRole::writer);
+    if (wr.rows != wref.rows) d += c + "writer: rows differ\n";
+    if (wr.closed != wref.closed) d += c + "writer: closed stays differ\n";
+    if (wr.groups != wref.groups) d += c + "writer: groups differ\n";
+    if (must_evict && (wr.evictions == 0 || wr.reloads == 0)) d += c + "writer: no eviction or no reload\n";
+    FakeStore r = w0;
+    const CapRun rd = cap_run(site, msgs, cap, &r, AdtStoreRole::reader);
+    if (rd.rows != rref.rows) d += c + "reader: rows differ\n";
+    if (rd.closed != rref.closed) d += c + "reader: closed stays differ\n";
+    if (must_evict && (rd.evictions == 0 || rd.reloads <= rref.reloads)) d += c + "reader: no eviction or no reload\n";
+  }
+  return d;
+}
+
+// "" when, for every k in ks, a writer with the cap restored at k (adt_load from a copy of the store as the checkpoint at k left it:
+// a crash just after the checkpoint) and fed the rest stores the rows of every output the uninterrupted writer with the same cap
+// stores after k, and leaves the same closed stays and groups in its store
+string cap_restore_diffs(const std::shared_ptr<const Site>& site, const std::vector<string>& msgs, std::int64_t cap,
+                         const std::vector<std::size_t>& ks) {
+  string r;
+  for (const std::size_t k : ks) {
+    FakeStore st;
+    Session a(site, capped(cap));
+    a.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+    for (std::size_t i = 0; i < k; ++i) a.add(msgs[i]);
+    a.adt_checkpoint();
+    FakeStore at = st;
+    (void)a.take();
+    for (std::size_t i = k; i < msgs.size(); ++i) a.add(msgs[i]);
+    const string rows_a = canon_of(a.take());
+    Session b(site, capped(cap));
+    b.attach_adt_store(&at, "feed", AdtStoreRole::writer);
+    REQUIRE(b.adt_load());
+    for (std::size_t i = k; i < msgs.size(); ++i) b.add(msgs[i]);
+    const string kk = "k=" + std::to_string(k) + ": ";
+    if (canon_of(b.take()) != rows_a) r += kk + "rows differ\n";
+    if (at.closed_text() != st.closed_text()) r += kk + "closed stays differ\n";
+    if (groups_text(at) != groups_text(st)) r += kk + "groups differ\n";
+  }
+  return r;
+}
+}  // namespace
+
+// frugal: verifies ISS-552
+// frugal: verifies REQ-080  with a store attached and a tiny cap (1, 2, 3), every output equals the run with no cap on a synthetic
+// merge-heavy stream (merge chains, re-merges, IDs named long after their merge; patient, account and visit groups): writer and reader
+// evict and reload; with no store nothing is evicted whatever the cap
+TEST_CASE("adt eviction: a tiny cap gives the rows of no cap on a merge-heavy stream", "[bed_rows][iss552]") {
+  const auto site = emory();
+  for (const unsigned seed : {1u, 2u, 3u}) {
+    INFO("seed " << seed);
+    const std::vector<string> msgs = merge_stream(seed, 600);
+    Session ok(site);
+    for (const string& m : msgs) REQUIRE(ok.add(m).err == SessionErr::ok);   // the stream is valid: every message stores
+    CHECK(cap_diffs(site, msgs, {1, 2, 3}, true) == "");
+  }
+  {   // every sweep mode
+    const SweepHook off(SweepMode::off);
+    CHECK(cap_diffs(site, merge_stream(4, 400), {1}, true) == "");
+  }
+  const SweepHook always(SweepMode::always);
+  CHECK(cap_diffs(site, merge_stream(5, 400), {1}, true) == "");
+}
+
+// frugal: verifies ISS-552  an evicted group's names leave the negative memo: an ID looked up as new (memo), then merged, evicted and
+// named again is reloaded (its row carries the surviving ID); the gauges count evictions and reloads
+TEST_CASE("adt eviction: an evicted ID is reloaded, not taken from the negative memo", "[bed_rows][iss552]") {
+  const SweepHook off(SweepMode::off);   // no sweep clears the memo
+  FakeStore st;
+  Session w(emory(), capped(1));
+  w.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+  REQUIRE(w.add(adt_at("A01", "P5", kBedX, "V5", "202401020300")).err == SessionErr::ok);   // P5 looked up: memo
+  REQUIRE(w.add(adt_at("A40", "P6", "", "", "202401020310", "P5^^^^MR")).err == SessionErr::ok);   // {P6: P5}
+  REQUIRE(w.add(adt_at("A03", "P6", "", "V5", "202401020320")).err == SessionErr::ok);
+  REQUIRE(w.add(adt_at("A40", "Q2", "", "", "202401020330", "Q1^^^^MR")).err == SessionErr::ok);   // {Q2: Q1}
+  REQUIRE(w.add(adt_at("A08", "Q2", "", "", "202401020340")).err == SessionErr::ok);   // the count: {P6: P5} (older) evicted
+  CHECK(w.report().adt_evictions == 1);
+  const auto& s = detail::adt_state_of(w);
+  CHECK(s.patient("P5") == "P5");   // not in memory (patient() does not look up)
+  CHECK(s.patient("Q1") == "Q2");
+  const int finds = st.finds;
+  REQUIRE(w.add(adt_at("A01", "P5", kBedY, "V7", "202401020350")).err == SessionErr::ok);
+  CHECK(st.finds > finds);
+  CHECK(w.report().adt_reloads == 1);
+  CHECK(v2b_lines(w).back() == "0 P6 V7 -");
+  CHECK(s.patient("P5") == "P6");
+}
+
+// frugal: verifies ISS-552  what is never evicted: a group an open placement holds, a group whose put_merge failed, a reader's own
+// merges; with no store, nothing. A negative cap is an argument error.
+TEST_CASE("adt eviction: pinned, unsent and reader-merged groups stay; no store evicts nothing", "[bed_rows][iss552]") {
+  const auto site = emory();
+  {   // an open placement holds {P1: P0}: the newer {Q2: Q1} goes
+    FakeStore st;
+    Session w(site, capped(1));
+    w.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+    REQUIRE(w.add(adt_at("A01", "P1", kBedX, "V1", "202401020300")).err == SessionErr::ok);
+    REQUIRE(w.add(adt_at("A40", "P1", "", "", "202401020310", "P0^^^^MR")).err == SessionErr::ok);
+    REQUIRE(w.add(adt_at("A40", "Q2", "", "", "202401020320", "Q1^^^^MR")).err == SessionErr::ok);
+    REQUIRE(w.add(adt_at("A08", "P1", kBedX, "V1", "202401020330")).err == SessionErr::ok);
+    CHECK(w.report().adt_evictions == 1);
+    CHECK(detail::adt_state_of(w).patient("P0") == "P1");
+    CHECK(detail::adt_state_of(w).patient("Q1") == "Q1");
+  }
+  {   // put_merge fails for {P1: P0} (committed, not in the store): it stays; {Q2: Q1} the store holds goes
+    FakeStore st;
+    Session w(site, capped(1));
+    w.attach_adt_store(&st, "feed", AdtStoreRole::writer);
+    st.throw_put = true;
+    CHECK_THROWS_AS(w.add(adt_at("A40", "P1", "", "", "202401020300", "P0^^^^MR")), std::runtime_error);
+    st.throw_put = false;
+    REQUIRE(w.add(adt_at("A40", "Q2", "", "", "202401020310", "Q1^^^^MR")).err == SessionErr::ok);
+    REQUIRE(w.add(adt_at("A08", "Q2", "", "", "202401020320")).err == SessionErr::ok);
+    CHECK(w.report().adt_evictions == 1);
+    CHECK(detail::adt_state_of(w).patient("P0") == "P1");
+    CHECK(detail::adt_state_of(w).patient("Q1") == "Q1");
+  }
+  {   // a reader's own merges never reach the store: never evicted
+    FakeStore st;
+    Session r(site, capped(1));
+    r.attach_adt_store(&st, "feed", AdtStoreRole::reader);
+    for (const string& m : {adt_at("A40", "P1", "", "", "202401020300", "P0^^^^MR"), adt_at("A40", "Q2", "", "", "202401020310", "Q1^^^^MR"),
+                            adt_at("A40", "R2", "", "", "202401020320", "R1^^^^MR"), adt_at("A08", "R2", "", "", "202401020330")})
+      REQUIRE(r.add(m).err == SessionErr::ok);
+    CHECK(r.report().adt_evictions == 0);
+    CHECK(detail::adt_state_of(r).patient("P0") == "P1");
+    CHECK(st.puts == 0);
+  }
+  {   // no store: a cap evicts nothing
+    Session n(site, capped(1));
+    for (const string& m : merge_stream(7, 200)) REQUIRE(n.add(m).err == SessionErr::ok);
+    CHECK(n.report().adt_evictions == 0);
+    CHECK(n.report().adt_reloads == 0);
+    CHECK(n.report().adt_aliases > 1);
+  }
+  CHECK_THROWS_AS(Session(site, capped(-1)), std::invalid_argument);
+  Session s(site);
+  CHECK_THROWS_AS(s.set_adt_max_groups(-1), std::invalid_argument);
+  s.set_adt_max_groups(0);
+  CHECK(detail::adt_state_of(s).group_cap() == 0);
+  s.set_adt_max_groups(5);
+  CHECK(detail::adt_state_of(s).group_cap() == 5);
+}
+
+// frugal: verifies ISS-552
+// frugal: verifies REQ-084  restart with a cap: a writer restored at k (the store as its checkpoint left it) and fed the rest stores
+// the uninterrupted capped writer's rows, closed stays and groups
+TEST_CASE("adt eviction: restore plus re-feed equals the uninterrupted run with the same cap", "[bed_rows][iss552][req084]") {
+  const auto site = emory();
+  const std::vector<string> msgs = merge_stream(11, 240);
+  std::vector<std::size_t> ks;
+  for (std::size_t k = 0; k <= msgs.size(); k += 17) ks.push_back(k);
+  ks.push_back(msgs.size());
+  for (const std::int64_t cap : {1, 2}) {
+    INFO("cap " << cap);
+    CHECK(cap_restore_diffs(site, msgs, cap, ks) == "");
+  }
+}
+
+namespace {
+// the messages of a corpus file (eval/benches/data/<set>/<c>.hl7); empty when it is not present
+std::vector<string> corpus_file(const char* set, const char* c) {
+  const string file = HL7CORE_SRC_PATH_("/eval/benches/data/") + set + "/" + c + ".hl7";
+  std::vector<string> msgs;
+  if (!std::ifstream(file).good()) return msgs;
+  const string text = golden::slurp(file);
+  RecordSplitter sp(text);
+  for (std::string_view r; sp.next(r);) msgs.emplace_back(r);
+  return msgs;
+}
+}  // namespace
+
+// ISS-552 acceptance: on the 9 corpus files of [adt_replay], with a store attached and cap 1, every output equals the run with no cap
+// (writer: and its closed stays and groups; reader on the store the writer left: and its closed stays); with no store nothing is
+// evicted. Then a larger synthetic merge-heavy stream. Slow: hidden, ctest core:adt_eviction_rows; no corpus: the corpus part skipped.
+// frugal: verifies ISS-552
+// frugal: verifies REQ-080
+TEST_CASE("adt eviction: corpus rows are the same with cap 1 as with no cap", "[.][adt_eviction_rows][iss552]") {
+  const auto site = emory();
+  for (const unsigned seed : {21u, 22u}) CHECK(cap_diffs(site, merge_stream(seed, 6000, 10), {1, 4, 16}, true) == "");
+  std::size_t n = 0;
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* c : {"vitals", "adt", "mixed"}) {
+      const std::vector<string> msgs = corpus_file(set, c);
+      if (msgs.empty()) continue;
+      INFO(set << "/" << c);
+      CHECK(cap_diffs(site, msgs, {1}, false) == "");
+      ++n;
+    }
+  if (n == 0) SKIP("no corpus present");
+}
+
+// ISS-552 acceptance (restart): a capped writer restored at sampled checkpoints (the store as the checkpoint left it) and fed the rest
+// stores the uninterrupted capped writer's rows, closed stays and groups: a synthetic merge-heavy stream at every 97th message, and the
+// adt corpus files at a quarter, a half and three quarters. Slow: hidden, ctest core:adt_eviction_restore.
+// frugal: verifies ISS-552
+// frugal: verifies REQ-084
+TEST_CASE("adt eviction: a capped writer restored at sampled messages stores the uninterrupted rows", "[.][adt_eviction_restore][iss552]") {
+  const auto site = emory();
+  const std::vector<string> msgs = merge_stream(31, 1500);
+  std::vector<std::size_t> ks;
+  for (std::size_t k = 1; k < msgs.size(); k += 97) ks.push_back(k);
+  for (const std::int64_t cap : {1, 3}) {
+    INFO("cap " << cap);
+    CHECK(cap_restore_diffs(site, msgs, cap, ks) == "");
+  }
+  std::size_t n = 0;
+  for (const char* set : {"synth", "synth_stays", "synth_visits"})
+    for (const char* c : {"adt"}) {
+      const std::vector<string> m = corpus_file(set, c);
+      if (m.empty()) continue;
+      INFO(set << "/" << c);
+      CHECK(cap_restore_diffs(site, m, 1, {m.size() / 4, m.size() / 2, 3 * m.size() / 4}) == "");
+      ++n;
+    }
+  if (n == 0) SKIP("no corpus present");
+}

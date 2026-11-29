@@ -102,7 +102,12 @@ class Session {
   //   found joins the state before the message goes on (its rows carry the surviving ID; no merge row: the writer's session wrote
   //   them). A miss is remembered (no second lookup of that ID) until the state's sweep, a hit, reset_adt_state or a reload.
   //   writer: the groups a message's merges leave are sent with put_merge after the message commits; a rolled-back message sends
-  //   nothing. The writer never calls find_group.
+  //   nothing. The writer never calls find_group, unless a merge-group cap is set (below).
+  //   merge-group cap (frugal: ISS-552; SessionOptions::adt_max_groups, set_adt_max_groups; 0: none): between messages the least
+  //   recently used merge groups the store holds as they are are evicted down to the cap; a later message naming one of their IDs
+  //   reloads the whole group (find_group, either role), so the rows equal those without the cap. Never evicted: a group an open
+  //   placement holds, a group whose put_merge failed, a reader's own merge, an imported checkpoint's group (none is known to be the
+  //   store's). With no store attached nothing is evicted.
   //   closed stays, every role (owner 2026-11-29; the role is about merge groups only): each stay a message closes is sent with
   //   put_closed after the message commits, carrying the message's commit sequence (AdtSnapshot::Position::seq: committed messages
   //   counted, carried by checkpoints). An A13 whose visit has no open placement asks find_closed once (the visit's surviving ID,
@@ -126,6 +131,9 @@ class Session {
   // frugal: REQ-084  the closed window after construction (SessionOptions::adt_closed_window_ns, ns of message time); negative:
   // std::invalid_argument. Between messages.
   void set_adt_closed_window(std::int64_t ns);
+  // frugal: ISS-552  the merge-group cap after construction (SessionOptions::adt_max_groups; 0: no limit); negative:
+  // std::invalid_argument. Between messages.
+  void set_adt_max_groups(std::int64_t n);
   void adt_checkpoint();
   bool adt_load();
   // frugal: ISS-269  the fold stream's debug sink: one line per counted fold anomaly (TimeResolver::set_debug_log); nullptr: off

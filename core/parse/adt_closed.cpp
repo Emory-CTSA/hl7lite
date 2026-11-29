@@ -32,6 +32,108 @@ void AdtState::set_closed_window(std::int64_t ns) {
   window_ns_ = ns;
 }
 
+// ---- merge-group eviction (ISS-552)
+
+// frugal: ISS-552
+void AdtState::set_group_cap(std::int64_t n) {
+  if (n < 0) throw std::invalid_argument("adt_max_groups: a negative cap");
+  cap_ = static_cast<std::size_t>(n);
+  store_hooks();
+}
+
+// frugal: ISS-552  at the start of the next message (mark()), the committed message's installs and merges: a group installed whole is
+// the store's; a group a merge changed is not, unless a writer's put_merge returned for it (drain_merges marked it and emptied mbuf_).
+// A rolled-back message left neither buffer.
+void AdtState::settle() {
+  for (const auto& [k, whole] : ibuf_) set_stored(k, whole);
+  for (const AdtId k : mbuf_) set_stored(k, false);
+  ibuf_.clear();
+}
+
+// frugal: ISS-552
+// frugal: REQ-080  between messages, when the groups may exceed the cap: count the groups (keys of 2+ names) and evict the least
+// recently used ones the store holds as they are (stored), oldest first, down to the cap. A group stays when an open placement holds
+// its entity (as the sweep pins: a patient with an open placement or a placed placeholder visit, a placed or bed-indexed visit, an
+// account of an open placement) or when one of its names is not alone in its hash slot (P2: no tombstone). The next count comes when
+// the groups may exceed max(cap, what stayed) by more than an eighth of the cap (a cap under 8: by one): the count is a scan of the
+// key slots, so a large cap is held within an eighth.
+// Every allocation first: a failed one skips the eviction (memory only, never the rows).
+void AdtState::evict() {
+  rescan_ = false;
+  try {
+    for (std::size_t kind = 1; kind < 4; ++kind) pin_[kind].assign(keys_[kind].slots(), 0);
+    cand_.clear();
+    cand_.reserve(keys_[1].size() + keys_[2].size() + keys_[3].size());
+    free_[1].reserve(free_[1].size() + keys_[1].size());
+    free_[2].reserve(free_[2].size() + keys_[1].size() + keys_[2].size());   // a patient's placeholder visit goes with it
+    free_[3].reserve(free_[3].size() + keys_[3].size());
+  } catch (const std::bad_alloc&) {
+    return;
+  }
+  place_.each([&](AdtId v, const Entry& e) {
+    pin_[2][v & kSeqMask] = 1;
+    if (has_id(e.account)) pin_[3][e.account & kSeqMask] = 1;
+  });
+  occ_.each([&](AdtId, const AdtId& v) { pin_[2][v & kSeqMask] = 1; });
+  std::size_t count = 0;
+  for (std::uint32_t kind = 1; kind < 4; ++kind) {
+    const UndoVec<Key>& kv = keys_[kind];
+    const std::vector<std::uint32_t>& use = use_[kind];
+    for (std::uint32_t s = 0; s < kv.slots(); ++s) {
+      const Key* K = kv.get(s);
+      if (!K || !K->head || !K->head->link.next) continue;
+      ++count;
+      const AdtId k = (kind << 30) | s;
+      if (!is_stored(k)) continue;
+      const bool pinned = kind == 1 ? K->n_open != 0 || (s < ph_.size() && ph_[s] && pin_[2][ph_[s] & kSeqMask]) : pin_[kind][s] != 0;
+      if (!pinned) cand_.push_back({s < use.size() ? use[s] : 0u, k});
+    }
+  }
+  if (count > cap_) {
+    std::sort(cand_.begin(), cand_.end(), [](const Cand& a, const Cand& b) { return a.use < b.use || (a.use == b.use && a.k < b.k); });
+    for (std::size_t i = 0; i < cand_.size() && count > cap_; ++i)
+      if (evict_group(cand_[i].k)) --count;
+  }
+  gcount_ = count, remaps_ = 0;
+  thr_ = std::max(cap_, count) + cap_ / 8;
+}
+
+// frugal: ISS-552  one group out: its names leave the name table (and the negative memo: a later lookup must ask the store), its slot
+// and a patient's placeholder visit go on the free lists; false (nothing changed) when a name is not alone in its hash slot
+bool AdtState::evict_group(AdtId k) {
+  const Key K = key(k);
+  const KeyKind kind = static_cast<KeyKind>(k >> 30);
+  for (const Name* n = K.head; n; n = n->link.next) {
+    K128 h = key_of(kind, n->text);
+    const auto it = names_.find(h);
+    if (it == names_.end() || &it->second != n) return false;
+    ++h.lo;
+    if (names_.find(h) != names_.end()) return false;
+  }
+  std::uint64_t names = 0;
+  for (Name* n = K.head; n;) {
+    Name* const nx = n->link.next;
+    const K128 h = key_of(kind, n->text);
+    miss_.erase(h);
+    names_.erase(h);
+    n = nx, ++names;
+  }
+  st_.aliases -= std::min<std::uint64_t>(st_.aliases, names - 1);   // one alias per merge of two entities, as import counts them
+  const std::uint32_t s = k & kSeqMask;
+  if (kind == KeyKind::patient && s < ph_.size() && ph_[s]) {
+    const AdtId pv = ph_[s];
+    free_[2].push_back(pv & kSeqMask);
+    keys_[2].raw_free(pv);
+    ph_[s] = 0;
+  }
+  free_[k >> 30].push_back(s);
+  keys_[k >> 30].raw_free(k);
+  set_stored(k, false);
+  if (s < use_[k >> 30].size()) use_[k >> 30][s] = 0;
+  ++st_.evictions;
+  return true;
+}
+
 // frugal: REQ-084  the newest MSH-7 the stale rule has seen (adt, pid sources; the obx source carries the OBR time)
 std::optional<std::int64_t> AdtState::newest() const {
   std::optional<std::int64_t> n;
@@ -152,17 +254,18 @@ void AdtState::import_snapshot(const AdtSnapshot& s) {
     bad_snapshot("another visit_id_sources than the site's");
   if (s.tops.size() > kSources) bad_snapshot("more tops than sources");
   clear();
-  AdtStore* const r = reader_;   // frugal: REQ-084  the snapshot's names are not looked up in the store, its merges not sent
-  reader_ = nullptr;
+  AdtStore* const r = look_;   // frugal: REQ-084  the snapshot's names are not looked up in the store, its merges not sent
+  look_ = nullptr;
   try {
     import_into(s);
   } catch (...) {
-    reader_ = r;
+    look_ = r;
     clear();
     throw;
   }
-  reader_ = r;
+  look_ = r;
   mbuf_.clear(), ncb_ = 0;
+  ibuf_.clear();   // frugal: ISS-552  the imported groups are not known to be the store's (clear() reset stored): never evicted
 }
 
 // frugal: REQ-084  the message ordinal a restored placement gets. The stale rule asks only whether its time was set by its source's newest
@@ -246,26 +349,44 @@ static_assert(static_cast<int>(KeyKind::patient) == AdtSnapshot::patient && stat
 // frugal: DES-059  a reader's miss: a text in the negative memo is new; else find_group once. No group: memo (cleared past kMissCap).
 // A group: installed (its names are not looked up again while it is), the memo cleared (the store has changed), the text found again.
 // Inside a message: the install's edits are logged, so a message that fails takes it back; a find_group that throws fails the message.
+// frugal: ISS-552  the same for a writer with a group cap (look_); a group found counts in reloads (rolled back with the message)
 const AdtState::Name* AdtState::store_find(KeyKind kind, K128 h, std::string_view t) {
   if (miss_.count(h)) return nullptr;
   grp_.kind = static_cast<std::uint8_t>(kind);
   grp_.surviving.clear(), grp_.aliases.clear();
-  if (!reader_->find_group(static_cast<AdtSnapshot::Kind>(kind), t, grp_)) {
+  if (!look_->find_group(static_cast<AdtSnapshot::Kind>(kind), t, grp_)) {
     if (miss_.size() >= kMissCap) miss_.clear();
     miss_.insert(h);
     return nullptr;
   }
-  AdtStore* const r = reader_;   // the install's own interns are not looked up
-  reader_ = nullptr;
+  AdtStore* const r = look_;   // the install's own interns are not looked up, its remaps are not merges
+  look_ = nullptr;
+  installing_ = true;
   try {
     install_group(kind, grp_);
   } catch (...) {
-    reader_ = r;
+    look_ = r;
+    installing_ = false;
     throw;
   }
-  reader_ = r;
+  look_ = r;
+  installing_ = false;
+  ++st_.reloads;
   miss_.clear();
   return find_name_h(h, t);
+}
+
+// frugal: ISS-552  merged() past its inline test: a writer's (or a capped session's) note, and the entity's last use
+void AdtState::merged_cold(AdtId k) {
+  if (!installing_) mbuf_.push_back(k);
+  if (lru_) touch(k);
+}
+
+// frugal: ISS-552  find_live_h with a group cap: a miss asks the store (any role), a hit stamps its entity's last use
+const AdtState::Name* AdtState::lru_find(KeyKind kind, K128 h, std::string_view t, const Name* n) {
+  if (!n && look_) n = store_find(kind, h, t);
+  if (n) touch(n->link.key);
+  return n;
 }
 
 // frugal: REQ-084  an entity a placement holds by its id (its slot must stay)
@@ -293,11 +414,19 @@ void AdtState::install_group(KeyKind kind, const AdtSnapshot::Group& g) {
     if (!kept && held(kind, ka)) to = ka, kept = true;
   }
   if (const AdtId ks = key_of_name(sn); ks != to) remap(ks, to, &sn);
+  bool whole = true;
   for (const std::string& a : g.aliases) {
     const AdtId ka = key_of_name(*find_name(kind, a));
-    if (ka != to && !held(kind, ka)) remap(ka, to, &sn);
+    if (ka == to) continue;
+    if (!held(kind, ka)) {
+      remap(ka, to, &sn);
+    } else {   // frugal: ISS-552  kept apart: neither entity is the store's group (never evicted)
+      whole = false;
+      if (lru_) ibuf_.emplace_back(ka, false);
+    }
   }
   set_cur(to, &sn);
+  if (lru_) ibuf_.emplace_back(to, whole);   // frugal: ISS-552  settle() marks it stored at the commit when whole
 }
 
 // ---- the site's attached store (SiteStore; extract_site.cpp calls these after commit and from the store hooks)

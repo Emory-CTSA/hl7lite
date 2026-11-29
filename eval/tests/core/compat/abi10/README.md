@@ -10,7 +10,8 @@ Re-pinned 2026-11-29 before ABI 10 shipped (owner: closed stays live in the stor
 (`put_closed(feed, ...)`, `find_closed`, `remove_closed`), `save_begin`'s prune bound, and the closed window setters. Re-pinned
 again 2026-11-29 for the commit seq (`remove_closed` replaced by `rollback_closed`, `seq` in the position and meta; 0126fe4),
 and again 2026-11-29 (ISS-551): the fold stream in the checkpoint (`hl7c_adt_time`, the table's `put_time`, the sink's `time`,
-`hl7c_adt_meta.time_last` of type `hl7c_adt_time_last`). Each baseline directory holds its own old client and stand-ins, so an earlier ABI's
+`hl7c_adt_meta.time_last` of type `hl7c_adt_time_last`), and again 2026-11-29 (ISS-552): the merge-group cap setters
+(`hl7c_session_set_adt_max_groups` and the site-extractor form). Each baseline directory holds its own old client and stand-ins, so an earlier ABI's
 client stays as it was written:
 
 - `compat_client.c`: built against ONLY this directory, run against the current library (ctest `abi_compat_abi10`): the ABI 9

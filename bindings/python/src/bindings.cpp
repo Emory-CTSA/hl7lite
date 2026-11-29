@@ -880,6 +880,10 @@ NB_MODULE(_core, m) {
         s.check_idle();
         check(hl7c_session_set_adt_closed_window(s.s, window_ns), "set_adt_closed_window");
       }, nb::arg("window_ns"))
+      .def("set_adt_max_groups", [](Session& s, int64_t max_groups) {   // frugal: ISS-552  negative: HL7C_E_ARG (ValueError)
+        s.check_idle();
+        check(hl7c_session_set_adt_max_groups(s.s, max_groups), "set_adt_max_groups");
+      }, nb::arg("max_groups"))
       .def("adt_checkpoint", [](Session& s) {   // frugal: REQ-084
         s.check_idle();
         const hl7c_status st = hl7c_session_adt_save(s.s);

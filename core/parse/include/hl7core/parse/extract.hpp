@@ -870,6 +870,9 @@ class ParsePlanExtractor {
   // frugal: REQ-084  SessionOptions::adt_closed_window_ns after construction; std::invalid_argument when negative, std::logic_error
   // with no site
   void set_adt_closed_window(std::int64_t ns);
+  // frugal: ISS-552  SessionOptions::adt_max_groups after construction; std::invalid_argument when negative, std::logic_error with
+  // no site
+  void set_adt_max_groups(std::int64_t n);
   void adt_checkpoint();
   bool adt_load();
   void release_parse_index();   // frugal: ISS-397  free the parse index buffers (Session, after an outlier message)

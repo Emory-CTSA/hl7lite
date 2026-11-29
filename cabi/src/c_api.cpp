@@ -856,6 +856,16 @@ hl7c_status hl7c_session_set_adt_closed_window(hl7c_session* s, int64_t window_n
   });
 }
 
+// frugal: ISS-552
+hl7c_status hl7c_session_set_adt_max_groups(hl7c_session* s, int64_t max_groups) {
+  return guard([&]() -> hl7c_status {
+  if (!s) return err(HL7C_E_ARG, 0);
+  if (max_groups < 0) return err(HL7C_E_ARG, 1);
+  s->rb.set_adt_max_groups(max_groups);
+  return ok();
+  });
+}
+
 // frugal: REQ-084
 hl7c_status hl7c_session_adt_save(hl7c_session* s) {
   return guard([&]() -> hl7c_status {
@@ -996,6 +1006,16 @@ hl7c_status hl7c_parse_plan_extractor_set_adt_closed_window(hl7c_parse_plan_extr
   if (!e || !e->site) return err(HL7C_E_ARG, 0);
   if (window_ns < 0) return err(HL7C_E_ARG, 1);
   e->ex->set_adt_closed_window(window_ns);
+  return ok();
+  });
+}
+
+// frugal: ISS-552
+hl7c_status hl7c_parse_plan_extractor_set_adt_max_groups(hl7c_parse_plan_extractor* e, int64_t max_groups) {
+  return guard([&]() -> hl7c_status {
+  if (!e || !e->site) return err(HL7C_E_ARG, 0);
+  if (max_groups < 0) return err(HL7C_E_ARG, 1);
+  e->ex->set_adt_max_groups(max_groups);
   return ok();
   });
 }

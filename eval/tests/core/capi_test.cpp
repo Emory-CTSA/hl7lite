@@ -966,21 +966,22 @@ TEST_CASE("c abi: message_unrouted / message_error take slots and visit_to_bed c
     CHECK(counter(s, "bad_utf8", &nc) == 0);
     const char* name = nullptr;
     int64_t v = -1;
-    REQUIRE(hl7c_session_counter(s, nc - 4, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "bad_utf8");
-    REQUIRE(hl7c_session_counter(s, nc - 5, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "visit_to_bed.unit_displaced");   // frugal: verifies ISS-508  the counter by name, last of its group
     REQUIRE(hl7c_session_counter(s, nc - 6, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "bad_utf8");
+    REQUIRE(hl7c_session_counter(s, nc - 7, &name, &v).code == HL7C_OK);
+    CHECK(std::string(name) == "visit_to_bed.unit_displaced");   // frugal: verifies ISS-508  the counter by name, last of its group
+    REQUIRE(hl7c_session_counter(s, nc - 8, &name, &v).code == HL7C_OK);
     CHECK(std::string(name) == "visit_to_bed.unchanged");
     CHECK(counter(s, "visit_to_bed.end_by_bed") == 0);   // frugal: verifies ISS-512  the counter by name
     CHECK(counter(s, "visit_to_bed.unit_displaced") == 0);
-    // frugal: verifies ISS-524  frugal: verifies ISS-531  the gauges: aliases, beds, placements (was patients)
-    REQUIRE(hl7c_session_counter(s, nc - 3, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "adt_state.aliases");
-    REQUIRE(hl7c_session_counter(s, nc - 2, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "adt_state.beds");
-    REQUIRE(hl7c_session_counter(s, nc - 1, &name, &v).code == HL7C_OK);
-    CHECK(std::string(name) == "adt_state.placements");
+    // frugal: verifies ISS-524  frugal: verifies ISS-531  the gauges: aliases, beds, evictions, placements (was patients), reloads
+    // (frugal: verifies ISS-552  evictions, reloads)
+    const char* gauges[] = {"adt_state.aliases", "adt_state.beds", "adt_state.evictions", "adt_state.placements", "adt_state.reloads"};
+    for (int32_t i = 0; i < 5; ++i) {
+      REQUIRE(hl7c_session_counter(s, nc - 5 + i, &name, &v).code == HL7C_OK);
+      CHECK(std::string(name) == gauges[i]);
+      if (i == 2 || i == 4) CHECK(v == 0);   // no cap: nothing evicted; no store: nothing reloaded
+    }
     CHECK(counter(s, "visit_to_bed.rows") == 0);
     CHECK(counter(s, "adt_state.aliases") == 0);
   }
@@ -2699,6 +2700,52 @@ TEST_CASE("c abi 10: closed stays through the hl7c_adt_store table and the close
   CHECK((r.code == HL7C_E_ARG && r.position == 1));
   CHECK(hl7c_parse_plan_extractor_set_adt_closed_window(nullptr, 5).code == HL7C_E_ARG);
   hl7c_parse_plan_extractor_free(e);
+  hl7c_session_free(s);
+  hl7c_site_free(p);
+}
+
+// frugal: verifies ISS-552  the merge-group cap through the C ABI: hl7c_session_set_adt_max_groups (a negative cap: HL7C_E_ARG
+// position 1); a writer with cap 1 evicts the older group the store holds and reloads it (find_group) when a message names its prior
+// ID, whose row carries the surviving ID; the counters adt_state.evictions and adt_state.reloads; the site-extractor form
+TEST_CASE("c abi 10: the merge-group cap evicts and reloads through the hl7c_adt_store table", "[capi][bed][iss552]") {
+  hl7c_site* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  hl7c_status r = hl7c_session_set_adt_max_groups(nullptr, 1);
+  CHECK((r.code == HL7C_E_ARG && r.position == 0));
+  r = hl7c_session_set_adt_max_groups(s, -1);
+  CHECK((r.code == HL7C_E_ARG && r.position == 1));
+  REQUIRE(hl7c_session_set_adt_max_groups(s, 1).code == HL7C_OK);
+  MemStore st;
+  REQUIRE(hl7c_session_attach_adt_store(s, &st.table, "feed", -1, HL7C_ADT_WRITER, 0).code == HL7C_OK);
+  REQUIRE(add_at(s, capi_adt("A01", "P5", kCBedX, "V5", "0300"), 0).code == HL7C_OK);
+  REQUIRE(add_at(s, capi_adt("A40", "P6", "", "", "0310", "P5"), 0).code == HL7C_OK);   // {P6: P5}
+  REQUIRE(add_at(s, capi_adt("A03", "P6", "", "V5", "0320"), 0).code == HL7C_OK);
+  REQUIRE(add_at(s, capi_adt("A40", "Q2", "", "", "0330", "Q1"), 0).code == HL7C_OK);   // {Q2: Q1}
+  REQUIRE(add_at(s, capi_adt("A08", "Q2", "", "", "0340"), 0).code == HL7C_OK);         // {P6: P5} evicted
+  CHECK(counter(s, "adt_state.evictions") == 1);
+  CHECK(counter(s, "adt_state.reloads") == 0);
+  REQUIRE(add_at(s, capi_adt("A01", "P5", kCBedY, "V7", "0350"), 0).code == HL7C_OK);   // P5: reloaded
+  CHECK(counter(s, "adt_state.reloads") == 1);
+  CHECK(st.puts == 2);   // a reload sends nothing
+  Taken t;
+  take_all(s, t);
+  const hl7c_batch* v2b = t.b[static_cast<std::size_t>(hl7c_session_bed_count(s) + 1)];
+  const int64_t n = hl7c_batch_row_count(v2b);
+  REQUIRE(n >= 1);
+  CHECK(str_cell(v2b, col_named(v2b, "patient_id"), n - 1) == "P6");
+  const char* want[] = {"visit_to_bed"};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_open(p, want, 1, &e).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_adt_max_groups(e, 5).code == HL7C_OK);
+  r = hl7c_parse_plan_extractor_set_adt_max_groups(e, -5);
+  CHECK((r.code == HL7C_E_ARG && r.position == 1));
+  CHECK(hl7c_parse_plan_extractor_set_adt_max_groups(nullptr, 5).code == HL7C_E_ARG);
+  hl7c_parse_plan_extractor_free(e);
+  hl7c_parse_plan_extractor* pe = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &pe).code == HL7C_OK);
+  CHECK(hl7c_parse_plan_extractor_set_adt_max_groups(pe, 1).code == HL7C_E_ARG);   // a plan extractor
+  hl7c_parse_plan_extractor_free(pe);
   hl7c_session_free(s);
   hl7c_site_free(p);
 }

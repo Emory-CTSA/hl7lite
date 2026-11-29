@@ -110,6 +110,16 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   `hl7c_session_set_adt_closed_window(s, window_ns)` and `hl7c_parse_plan_extractor_set_adt_closed_window(e, window_ns)`
   (`HL7C_E_ARG` position 1 for a negative window, 0 for NULL or a plan extractor); C++ `SessionOptions::adt_closed_window_ns`,
   `Session::set_adt_closed_window`; Python `Session(..., adt_closed_window_ns=N)`.
+- Added before ABI 10 shipped, the merge-group cap (ISS-552, REQ-080; owner 2026-11-29): `hl7c_session_set_adt_max_groups(s,
+  max_groups)` and `hl7c_parse_plan_extractor_set_adt_max_groups(e, max_groups)` (`HL7C_E_ARG` position 1 for a negative cap, 0
+  for NULL or a plan extractor; 0, the default: no limit). With a store attached (either role) the least recently used merge
+  groups the store holds are evicted between messages down to the cap and reloaded with `find_group` when a message names one
+  of their IDs (a writer with a cap now calls `find_group` on a miss); the rows equal those without a cap. Two counters in the
+  `adt_state` group, always enumerated: `adt_state.evictions`, `adt_state.reloads` (the group's keys now aliases, beds,
+  evictions, placements, reloads). The store table is unchanged. C++ `SessionOptions::adt_max_groups`,
+  `Session::set_adt_max_groups`, `SessionReport::adt_evictions` / `adt_reloads`; Python `Session(..., adt_max_groups=N)`,
+  `report()["adt_state"]["evictions"]` / `["reloads"]`. `abi_surface.txt` regenerated with `abi_surface_update_breaking`,
+  `compat/abi10/` re-pinned (the live header copied).
 - Added, functions: `hl7c_session_attach_adt_store(s, store, feed, feed_len, role, checkpoint_every)` (NULL store detaches),
   `hl7c_session_adt_save` (a checkpoint), `hl7c_session_adt_load(s, &loaded)`, `hl7c_session_adt_position(s, &pos)`, and the
   site-extractor forms `hl7c_parse_plan_extractor_attach_adt_store`, `_adt_save`, `_adt_load`, `_adt_position` (`HL7C_E_ARG` for a

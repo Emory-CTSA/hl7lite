@@ -42,7 +42,8 @@ not known whether every feed receives every MRG message, so (owner 2026-11-28):
 - **One writer.** One session is configured as the merge writer; it alone writes merge groups to the store, at the commit of
   the message that made them. Other sessions never write groups, so two feeds cannot record opposite merge directions.
 - **Readers reload on a miss.** When a reader meets an ID text that is not in memory, it asks the store once before treating
-  the ID as new; a hit installs the whole group. A negative memo avoids asking again for the same new ID.
+  the ID as new; a hit installs the whole group. A negative memo avoids asking again for the same new ID. With a merge-group cap
+  (below) the writer does the same, to reload the groups it evicted.
 - **Store choice.** Feeds in one process share a DuckDB store; feeds in separate processes share a SQLite store (WAL mode).
   See `docs/HL7CORE_PY.md` (visit_to_bed join key).
 - **Known gap.** A reader that already holds an ID in memory does not see a merge of that ID made later by the writer until
@@ -52,9 +53,35 @@ not known whether every feed receives every MRG message, so (owner 2026-11-28):
 - Single entities (an ID never merged) are dropped by the sweep between messages (ISS-515) and re-derived from the next
   message that names them; persisting them is unnecessary.
 - Merge groups are never dropped by the sweep: dropping one would make later rows carry a retired ID (breaks REQ-080).
-- **Open: eviction of merge groups (ISS-552).** Groups grow with the number of merges. An LRU eviction backed by the store
-  (a reader reload brings an evicted group back) is the planned answer, built only after the real-feed counts exist: merges per
-  day and how long after a merge a message can still name the prior ID (owner, counts only, `adt-prune.md` Q2).
+- **Eviction of merge groups (ISS-552).** Groups grow with the number of merges, so a session option caps the groups held in
+  memory: `adt_max_groups` (C++ `SessionOptions::adt_max_groups` / `Session::set_adt_max_groups`, C
+  `hl7c_session_set_adt_max_groups` and the site-extractor form, Python `Session(..., adt_max_groups=N)`). Default 0: no limit
+  (today's behaviour); the owner's real-feed counts (merges per day, how long after a merge a prior ID is still named; ISS-558)
+  set a default later. A negative cap is an argument error.
+  - *Only with a store attached* (either role). With no store nothing is evicted: dropping a group would make later rows carry
+    a retired ID.
+  - *What may go:* a group the store holds as it is in memory. A writer's group qualifies once its `put_merge` (after the
+    commit) has returned; a group whose `put_merge` failed stays. A reader's own merges never reach the store (only the writer
+    writes groups), so a group a reader's merge changed stays; a group a reader installed from the store qualifies while no
+    merge of its own changes it, unless the install kept two placed entities apart. Groups loaded from a checkpoint
+    (`adt_load` / `adt_import`) are not known to be the store's and stay until a merge sends them again.
+  - *What stays:* a group whose entity an open placement holds (the sweep's pins), and a group with a name outside its own
+    hash slot (a collision chain).
+  - *When:* between messages, after the sweep (never inside a message, so a rollback is unaffected). Once the groups may exceed
+    the cap by more than an eighth of it (a cap under 8: by one group), the groups are counted (a scan of the entity slots) and the least recently
+    used ones that may go are evicted, oldest first, down to the cap. Least recently used: the message ordinal of the last
+    lookup or merge of the entity, stamped on a hit (no list is moved).
+  - *Reload:* an evicted group's names leave the name tables and the negative memo, so a message naming any of its IDs misses
+    and reloads the whole group from the store (`find_group`). With a cap, the writer looks up on a miss too, so a writer
+    calls `find_group` once per ID it does not hold (as a reader does). The rows equal those without a cap (tested on the corpus
+    and a merge-heavy synthetic stream with caps 1 to 16).
+  - *Counters:* `adt_state.evictions` (groups evicted) and `adt_state.reloads` (groups `find_group` gave), gauges of the state
+    since it was made, reset or imported.
+  - *Restart:* a capped writer restored from its checkpoint and fed the messages after it stores the uninterrupted rows when the
+    store's groups are as the checkpoint left them. The store's group table is not rolled back by `adt_load` (only the closed
+    stays are): a merge committed after the checkpoint and before the crash is already in the store, so a re-fed message that
+    names a not-held ID of that group before the re-fed merge reloads the later group. Without a cap a writer never looks up, so
+    this does not arise (open point of ISS-552).
 
 ## Decisions
 | Point | Decision | Item |
@@ -63,4 +90,4 @@ not known whether every feed receives every MRG message, so (owner 2026-11-28):
 | Lookup structure | per-kind name tables (ID text to key, key to surviving ID) | ISS-501 |
 | Identity | hash of the ID text only; one assigning authority per deployment | ISS-496 (owner 2026-11-28) |
 | Cross-feed merges | one writer; readers reload on a miss | ISS-496, DES-059 |
-| Group eviction | after real-feed counts | ISS-552 |
+| Group eviction | LRU down to `adt_max_groups` (default 0: none) with a store attached; only groups the store holds as they are; reload on a miss in either role | ISS-552 |

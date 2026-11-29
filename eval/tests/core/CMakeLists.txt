@@ -246,6 +246,13 @@ set_tests_properties(core:adt_replay PROPERTIES LABELS "slow" TIMEOUT 900 SKIP_R
 add_test(NAME core:adt_restore COMMAND hl7core_tests "[adt_restore]")
 # (about 2.5 passes over the corpus: some 20 s here, about 16 min in the ASan build of test_matrix.sh)
 set_tests_properties(core:adt_restore PROPERTIES LABELS "slow" TIMEOUT 1800 SKIP_RETURN_CODE 4)
+# ISS-552: merge-group eviction: the 9 corpus files and a merge-heavy synthetic stream give the uncapped rows with a tiny cap; a
+# capped writer restored at sampled checkpoints stores the uninterrupted rows (hidden tests, slow; own tests: the ASan and TSan
+# builds of test_matrix.sh run each for minutes)
+add_test(NAME core:adt_eviction_rows COMMAND hl7core_tests "[adt_eviction_rows]")
+set_tests_properties(core:adt_eviction_rows PROPERTIES LABELS "slow" TIMEOUT 1800 SKIP_RETURN_CODE 4)
+add_test(NAME core:adt_eviction_restore COMMAND hl7core_tests "[adt_eviction_restore]")
+set_tests_properties(core:adt_eviction_restore PROPERTIES LABELS "slow" TIMEOUT 1800 SKIP_RETURN_CODE 4)
 add_custom_target(adt_pins_update COMMAND ${CMAKE_COMMAND} -E env HL7CORE_UPDATE_HASHES=1 $<TARGET_FILE:hl7core_tests> "[adt_corpus],[perf_hash]"
                   DEPENDS hl7core_tests
                   COMMENT "Rewrite eval/tests/core/adt_corpus_hashes.txt and perf_hashes.txt (review the diff)")
