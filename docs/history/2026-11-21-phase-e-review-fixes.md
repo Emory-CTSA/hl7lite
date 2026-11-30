@@ -2,7 +2,10 @@
 
 Branch `phase-e`, commits `f09ea83..phase-e-done` (f09ea83 is the phase D close; tag `phase-e-done` marks the end). Plans:
 `.frugal/plans/review-2026-11-19-code.md`, `review-2026-11-19-ops.md`, `abi8-nanobind.md`, `api-review-stages.md` (open work).
-Reviews: `docs/reviews/2026-11-19-*.md`; frugal issues seen: `docs/reviews/2026-11-21-frugal-issues.md`.
+Later plans: `adt-mrg.md`, `adt-state-redesign.md`, `phase-e-final-review-fixes.md`, `concurrent-humming-giraffe.md` (ISS-496),
+`phase-e-timing.md`, `phase-f.md`, `req047-runtime-dispatch.md`.
+Reviews: `docs/reviews/2026-11-19-*.md`, `2026-11-22-*.md`, `2026-11-24-phase-e-final-review.md`; frugal issues seen:
+`docs/reviews/2026-11-21-frugal-issues.md` (entries 1-19).
 frugal usage phase label: `phase-e` (246 tasks, 1,148,389,818 tokens; collected 2026-11-30, from dbb2c66 at 2026-11-20T01:40Z;
 176 tasks and 561,718,339 tokens at the 2026-11-27 collection).
 
@@ -15,6 +18,22 @@ frugal usage phase label: `phase-e` (246 tasks, 1,148,389,818 tokens; collected 
 - Owner 2026-11-20/21: ISS-436 accepted at its parse cost, redo cheaper before commit; ISS-437 tree/4; ISS-435 operation gate
   rows move from phase F into phase E, with a C-ABI store-loop row that gates I6 (5c80b01, a274391).
 - ISS-388 decided: a runner flag skips the lexical check in gate runs; benchmark runs keep it (fd6d198).
+- Owner 2026-11-21/22: the first-only review (docs/reviews/2026-11-22-first-only-review.md), the phase E code review and the
+  store/bindings review all fixed in phase E (ISS-460 later); store handling affects benchmark times, so gates follow real usage.
+- Owner 2026-11-22: the ADT log, patient-to-bed changes and MRG merges stage (design first, `.frugal/plans/adt-mrg.md`; REQ-078..082);
+  Python package targets (REQ-083 bounds after the binding-overhead profile).
+- Owner 2026-11-23/24: ADT state redesign (128-bit identities with the ID text, visit_to_bed in ABI 9, stale rule, sweep);
+  the phase E final review (docs/reviews/2026-11-24-phase-e-final-review.md) fixed in phase E.
+- Owner 2026-11-26: phase F queue fixed (S-series speed refactors, NTE ownership, runtime dispatch, free-threaded CPython);
+  ISS-540 follow-ups.
+- Owner 2026-11-28: ISS-496 and ISS-497 close in phase E (identity hashes the ID text only, one assigning authority; a shared
+  store behind a C ABI vtable with DuckDB and SQLite adapters; one merge writer, readers reload on a miss; checkpoint plus
+  re-feed); review of C ABI 10 (extractor wiring, the binding rule and format_time into core; ISS-554..557).
+- Owner 2026-11-29: closed stays live in the store only with a session lookback window; ISS-551, ISS-552 and ISS-558 finish in
+  phase E; the whole-phase gate is a record and item gates use their own before/after builds; the cost walk follow-ups
+  ISS-562..566 (churn cost of two change rows per message accepted); timing in two parts (gates, then benchmarks overnight).
+- Owner 2026-11-30: REQ-047 design review (R14 kept, R24 without an SSE4 tier, REQ-047 rescoped to AVX-512 and deferred);
+  ISS-558 counts keep the 24 h window and no merge-group cap; phase E tagged `phase-e-done`, phase F on a new branch from it.
 
 ## What landed
 
