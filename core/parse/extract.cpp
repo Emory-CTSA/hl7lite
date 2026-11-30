@@ -500,13 +500,15 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
     // (plan_cell's: plan and code table, valid while op.gen == gen_). An op_sib op's plan is sib_cell's (it may be a rule's): not read.
     const FieldOp* po = nullptr;
     if (op && op->kind != op_sib && !rules_ && !(tag == kObxTag && n == 5)) {
-      if (op->gen != gen_) {
-        op->plan = other(tag, op->field);
-        op->codes = {};
-        for (unsigned e = 0; e < op->plan.n && op->codes.empty(); ++e)
-          if (op->plan.e[e].target == t_code || op->plan.e[e].target == t_tri) op->codes = code_table_for_field(ver_, tag, op->field);
-        op->gen = gen_, op->fkey = 0;   // put_fast's shape (ff) not computed here: plan_cell recomputes it
-      }
+      // frugal: ISS-569  the fill out of line and cold (once per op and router version): one() keeps plan_at inlined (inline, GCC
+      // left plan_at out of line: hl7-2-large store 2x the L1 I-cache misses of 6f8947a)
+      if (op->gen != gen_) [&]() __attribute__((noinline, cold)) {
+          op->plan = other(tag, op->field);
+          op->codes = {};
+          for (unsigned e = 0; e < op->plan.n && op->codes.empty(); ++e)
+            if (op->plan.e[e].target == t_code || op->plan.e[e].target == t_tri) op->codes = code_table_for_field(ver_, tag, op->field);
+          op->gen = gen_, op->fkey = 0;   // put_fast's shape (ff) not computed here: plan_cell recomputes it
+        }();
       po = op;
     }
     const ParsePlanRef p = po ? po->plan : plan_at(m, i, tag, fc, static_cast<unsigned>(n));   // frugal: ISS-258
@@ -581,16 +583,20 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
     }
   } else if (ti && ti->wide) {
     // frugal: ISS-569  a wide tag (no ops): every field through the scan, its items by the `cur` walk (fields ascending, the tag's
-    // items sorted by field: `cur` only moves forward)
-    std::uint32_t cur = ti->first;
-    const std::uint32_t te = ti->first + ti->count;
-    m.for_each_field(i, [&](std::size_t n, std::string_view f) {
-      if (f.empty()) return;
-      while (cur < te && titems_[cur].field < n) ++cur;
-      std::uint32_t e = cur;
-      while (e < te && titems_[e].field == n) ++e;
-      one(n, f, cur, e, nullptr);
-    });
+    // items sorted by field: `cur` only moves forward). Out of line: the walk's loops (vectorized, about 2 KB) stay out of this
+    // function's hot code (hl7-2-large store: L1 I-cache misses 5.3k -> 4.6k per message)
+    const auto wide = [&]() __attribute__((noinline)) {
+      std::uint32_t cur = ti->first;
+      const std::uint32_t te = ti->first + ti->count;
+      m.for_each_field(i, [&](std::size_t n, std::string_view f) {
+        if (f.empty()) return;
+        while (cur < te && titems_[cur].field < n) ++cur;
+        std::uint32_t e = cur;
+        while (e < te && titems_[e].field == n) ++e;
+        one(n, f, cur, e, nullptr);
+      });
+    };
+    wide();
   } else if (all) {
     // frugal: ISS-569  a bound field: its op, by the op cursor (ops ascending, one per bound field)
     FieldOp* op = ti ? fops_.data() + ti->op_first : nullptr;
