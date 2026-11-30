@@ -9,8 +9,11 @@ call with that call's counts, none at take() (ISS-242).
 Times are int64 UTC epoch ns; `Records.column()` gives INT64_MIN for a null timestamp (the validity mask is authoritative).
 
 Threading (REQ-033, docs/DESIGN.md): a Site is immutable and shared by any number of threads; a Session (message buffer,
-resolver, DST fold stream, batches, report) belongs to one thread. Every call holds the GIL (Q27).
+resolver, DST fold stream, batches, report) belongs to one thread. Every call holds the GIL (Q27); on a free-threaded CPython
+(ISS-547) a call that meets another thread's call on the same Session raises RuntimeError (busy). docs/HL7CORE_PY.md section 2,
+Threads.
 """
+# frugal: ISS-547  module state: tables read once at import; _ADD_TEXT is the one mutable cache (dict; racing inserts are equal)
 from __future__ import annotations
 
 import warnings
@@ -148,7 +151,8 @@ class Outputs:
 # frugal: REQ-068
 # frugal: REQ-033
 class Session:
-    """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Site instead."""
+    """Per-thread (per-stream) builder: add messages, take() batches. Not thread-safe; share the Site instead (a concurrent
+    call from a second thread raises RuntimeError, ISS-547)."""
 
     # frugal: ISS-450  max_message_bytes: a longer message is errors.too_large; None: the site's options.max_message_bytes
     # frugal: REQ-084  adt_closed_window_ns: the ADT closed window (ns of message time; None: 24 h): with a store attached an A13

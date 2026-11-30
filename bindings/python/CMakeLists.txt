@@ -3,8 +3,23 @@
 if(Python3_EXECUTABLE AND NOT Python_EXECUTABLE)
     set(Python_EXECUTABLE ${Python3_EXECUTABLE})
 endif()
+# frugal: ISS-547  a free-threaded interpreter (Py_GIL_DISABLED, e.g. python3.14t) has no abi3 before 3.15 (abi3t, PEP 803) and
+# nanobind builds no linked-mode stable ABI there: such a configure builds version-specific modules (.cpython-314t-*.so) whatever
+# HL7CORE_PY_STABLE_ABI says, instead of failing on Development.SABIModule.
+if(NOT Python_EXECUTABLE)
+    find_package(Python 3.9 REQUIRED COMPONENTS Interpreter)
+endif()
+execute_process(COMMAND ${Python_EXECUTABLE} -c "import sysconfig; print(int(bool(sysconfig.get_config_var('Py_GIL_DISABLED'))))"
+                OUTPUT_VARIABLE _py_ft OUTPUT_STRIP_TRAILING_WHITESPACE)
+set(_py_stable ${HL7CORE_PY_STABLE_ABI})
+if(_py_ft STREQUAL "1")
+    if(HL7CORE_PY_STABLE_ABI)
+        message(STATUS "hl7core: free-threaded Python: version-specific modules (no abi3 before abi3t, Python 3.15)")
+    endif()
+    set(_py_stable OFF)
+endif()
 set(_py_components Interpreter Development.Module)
-if(HL7CORE_PY_STABLE_ABI)
+if(_py_stable)
     list(APPEND _py_components Development.SABIModule)
 endif()
 find_package(Python 3.9 REQUIRED COMPONENTS ${_py_components})
@@ -15,13 +30,15 @@ if(NOT nanobind_DIR)
 endif()
 find_package(nanobind CONFIG REQUIRED)
 
-# One definition for _core, _testing and _bench: nanobind shares the Batch type only between modules of identical flags.
+# One definition for _core, _testing, _bench and _store: nanobind shares the Batch type only between modules of identical flags.
+# frugal: ISS-547  FREE_THREADED on every module (ignored by nanobind on a GIL interpreter): without it, importing any of them
+# re-enables the GIL for the whole process on a free-threaded CPython. The binding's thread rules: docs/HL7CORE_PY.md section 2, Threads.
 function(hl7core_nb_module name src)
     set(_abi)
-    if(HL7CORE_PY_STABLE_ABI)
+    if(_py_stable)
         set(_abi STABLE_ABI)
     endif()
-    nanobind_add_module(${name} NB_STATIC NOMINSIZE ${_abi} ${src})
+    nanobind_add_module(${name} NB_STATIC NOMINSIZE FREE_THREADED ${_abi} ${src})
     target_include_directories(${name} PRIVATE src)
 endfunction()
 
@@ -91,7 +108,7 @@ foreach(_t IN LISTS _stage_targets)
 endforeach()
 # ISS-390: a staged module of the other suffix (.cpython-3xx-*.so vs .abi3.so) from an earlier configure would win the import
 # (the version-specific suffix is tried first): remove it, so the stage holds only what this configuration builds.
-if(HL7CORE_PY_STABLE_ABI AND Python_VERSION VERSION_GREATER_EQUAL 3.12)
+if(_py_stable AND Python_VERSION VERSION_GREATER_EQUAL 3.12)   # frugal: ISS-547  not on a free-threaded Python
     set(_keep_suffix ".abi3${CMAKE_SHARED_MODULE_SUFFIX}")
 else()
     set(_keep_suffix ".${Python_SOABI}${CMAKE_SHARED_MODULE_SUFFIX}")

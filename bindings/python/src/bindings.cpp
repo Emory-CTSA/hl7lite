@@ -4,6 +4,7 @@
 #include <nanobind/stl/string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -61,29 +62,33 @@ struct ViewHold {
 nb::object view(nb::handle self, Batch& b, nb::dlpack::dtype dt, const hl7c_span& sp) {
   const size_t shape[1] = {static_cast<size_t>(sp.ptr ? sp.len : 0)};
   if (!sp.ptr) return RoArray(&kEmpty, 1, shape, self, nullptr, dt).cast();   // an owner keeps nanobind from copying (writable)
-  auto* h = new ViewHold{self.ptr(), &b};
+  b.add_export();   // frugal: ISS-547  atomic; BufferError while a store into the batch runs on another thread
+  ViewHold* h = nullptr;
   nb::capsule owner;
   try {
+    h = new ViewHold{self.ptr(), &b};
     owner = nb::capsule(h, [](void* p) noexcept {
       auto* v = static_cast<ViewHold*>(p);
-      --v->b->exports;
+      v->b->drop_export();
       Py_DECREF(v->self);
       delete v;
     });
   } catch (...) {
     delete h;
+    b.drop_export();
     throw;
   }
   Py_INCREF(self.ptr());
-  ++b.exports;
   return RoArray(sp.ptr, 1, shape, owner, nullptr, dt).cast();
 }
 
-// frugal: ISS-390  the bytearray rule: no store while a view of the batch is alive
-void check_no_exports(const Batch& b) {
-  if (b.exports > 0)
-    throw nb::buffer_error(("Batch has " + std::to_string(b.exports) +
-                            " live views (data/validity/offsets/to_arrow); drop them or store into a new batch").c_str());
+using hl7py::ReadScope;
+using hl7py::StoreClaim;
+
+// frugal: ISS-547  hl7c_batch_row_count etc. under a ReadScope
+int64_t batch_rows(Batch& s) {
+  const ReadScope read(s);
+  return hl7c_batch_row_count(s.b);
 }
 
 // frugal: ISS-269  the fold debug sink of a Session / ParsePlanExtractor: logging.getLogger("hl7core").debug(line). The core calls it only
@@ -112,17 +117,22 @@ struct ParsePlanExtractor {
   ParsePlanExtractor(const ParsePlanExtractor&) = delete;
   ParsePlanExtractor& operator=(const ParsePlanExtractor&) = delete;
   ~ParsePlanExtractor() { hl7c_parse_plan_extractor_free(e); }
-  bool busy = false;  // ISS-463: inside a store_*; a logging handler (the debug sink) re-entering this extractor raises
+  // ISS-463: inside a store_*; a logging handler (the debug sink) re-entering this extractor raises
+  // frugal: ISS-547  atomic and taken by every call that reads or changes the C extractor: a second thread calling into the same
+  // extractor at the same time raises the busy RuntimeError instead of racing (one extractor per thread; docs/HL7CORE_PY.md 2, Threads)
+  mutable std::atomic<bool> busy{false};
   struct Busy {       // frugal: ISS-463  RAII busy flag; the constructor raises if already busy
-    ParsePlanExtractor& x;
-    explicit Busy(ParsePlanExtractor& p) : x(p) { x.check_idle(); x.busy = true; }
-    ~Busy() { x.busy = false; }
+    const ParsePlanExtractor& x;
+    explicit Busy(const ParsePlanExtractor& p) : x(p) {
+      if (x.busy.exchange(true, std::memory_order_acquire))
+        throw std::runtime_error("ParsePlanExtractor is busy: no call on it from inside store (e.g. a logging handler) or from "
+                                 "another thread at the same time");
+    }
+    ~Busy() { x.busy.store(false, std::memory_order_release); }
     Busy(const Busy&) = delete;
     Busy& operator=(const Busy&) = delete;
   };
-  void check_idle() const {
-    if (busy) throw std::runtime_error("ParsePlanExtractor is busy: no call on it from inside store (e.g. a logging handler)");
-  }
+  Busy claim() const { return Busy(*this); }   // frugal: ISS-547  every call holds it (was check_idle)
   void install_debug(const char* what) {   // frugal: ISS-269
     debug = debug_logger();
     check(hl7c_parse_plan_extractor_set_debug_log(e, debug_sink, &debug), what);
@@ -156,8 +166,10 @@ nb::dict desc_dict(const hl7c_column_desc& d) {
 // frugal: ISS-138
 // A string/bytes column (or extras child) -> list of str (UTF-8) / bytes in one C++ loop, None where a top-level nullable
 // column's validity bit is clear: the per-value Python decode loop was the main cost of row materialization.
-// text: decode a bytes column as UTF-8 str too (the extras children: their `raw` entries are str). A copy: counts no export.
-nb::list column_strings(const Batch& self, int col, int child, bool text) {
+// text: decode a bytes column as UTF-8 str too (the extras children: their `raw` entries are str). A copy: counts an export only
+// while it runs (frugal: ISS-547  ReadScope: no store into the batch from another thread meanwhile).
+nb::list column_strings(Batch& self, int col, int child, bool text) {
+  const ReadScope read(self);
   const hl7c_batch* b = self.b;
   hl7c_column_desc d;
   check(hl7c_column_info(b, col, child, &d), "strings");
@@ -193,7 +205,8 @@ nb::list column_strings(const Batch& self, int col, int child, bool text) {
 
 // frugal: ISS-132
 // frugal: REQ-033
-// ABI 5 site handle: immutable, shared by every Session (any thread); a C session keeps its own reference.
+// ABI 5 site handle: immutable, shared by every Session (any thread); a C session keeps its own reference. frugal: ISS-547  no
+// lock: every method only reads the immutable C site (also on a free-threaded CPython).
 struct Site {
   hl7c_site* p = nullptr;
   Site() = default;
@@ -204,12 +217,16 @@ struct Site {
 
 // frugal: ISS-132
 // frugal: REQ-033
-// ABI 5 session: one per thread (or stream); the GIL is held for every call (never released, Q27).
+// ABI 5 session: one per thread (or stream); the GIL is held for every call (never released, Q27). frugal: ISS-547  on a
+// free-threaded CPython there is no GIL: the atomic busy flag turns a second thread's concurrent call into RuntimeError.
 struct Session {
   hl7c_session* s = nullptr;
   nb::object debug;   // ISS-269: debug_sink's target
   nb::object store;   // frugal: REQ-084  the attached ADT store (its table's ctx lives as long as it); ~Session frees s first
-  bool busy = false;  // ISS-463: inside add / add_list; a logging handler (the debug sink) re-entering this Session raises
+  // ISS-463: inside add / add_list; a logging handler (the debug sink) re-entering this Session raises
+  // frugal: ISS-547  atomic and taken by every call that reads or changes the C session: a second thread calling into the same
+  // Session at the same time raises the busy RuntimeError instead of racing (one Session per thread; docs/HL7CORE_PY.md 2, Threads)
+  mutable std::atomic<bool> busy{false};
   Session() = default;
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
@@ -231,15 +248,17 @@ struct Session {
   }
   // frugal: ISS-463  RAII busy flag; the constructor raises if the Session is already busy
   struct Busy {
-    Session& s;
-    explicit Busy(Session& x) : s(x) { s.check_idle(); s.busy = true; }
-    ~Busy() { s.busy = false; }
+    const Session& s;
+    explicit Busy(const Session& x) : s(x) {
+      if (s.busy.exchange(true, std::memory_order_acquire))
+        throw std::runtime_error("Session is busy: no call on it from inside add (e.g. a logging handler) or from another thread "
+                                 "at the same time");
+    }
+    ~Busy() { s.busy.store(false, std::memory_order_release); }
     Busy(const Busy&) = delete;
     Busy& operator=(const Busy&) = delete;
   };
-  void check_idle() const {
-    if (busy) throw std::runtime_error("Session is busy: no call on it from inside add (e.g. a logging handler)");
-  }
+  Busy claim() const { return Busy(*this); }   // frugal: ISS-547  every call holds it (was check_idle)
 };
 
 // The one counter enumeration (ABI 6) -> {messages, numbers{}, rows{}, errors{}, time{}, visit_to_bed{}}: "group.key"
@@ -445,9 +464,10 @@ NB_MODULE(_core, m) {
   m.def("record_names", [] { return names(HL7C_ENUM_RECORD); });  // frugal: ISS-208  R22 (was kind_names)
 
   nb::class_<Batch>(m, "Batch")
-      .def_prop_ro("rows", [](const Batch& s) { return hl7c_batch_row_count(s.b); })
+      .def_prop_ro("rows", &batch_rows)
+      // the column schema (count, column_info) is fixed when the batch is made: read without a ReadScope
       .def_prop_ro("column_count", [](const Batch& s) { return hl7c_batch_column_count(s.b); })
-      .def_prop_ro("exports", [](const Batch& s) { return s.exports; })   // frugal: ISS-390  live views (tests)
+      .def_prop_ro("exports", [](const Batch& s) { return s.live_views(); })   // frugal: ISS-390  live views (tests)
       .def("column_info", [](const Batch& s, int col, int child) {
         hl7c_column_desc d;
         check(hl7c_column_info(s.b, col, child, &d), "column_info");
@@ -467,6 +487,7 @@ NB_MODULE(_core, m) {
       // none: validity only if nullable; offsets for string/bytes/list/extras; data(col) (list: data(col, 0); extras: None)
       .def("buffers", [](nb::handle self) {
         Batch& b = nb::cast<Batch&>(self);
+        const ReadScope read(b);   // frugal: ISS-547  spans read and exported with no store in between
         nb::list out;
         for (int32_t c = 0; c < hl7c_batch_column_count(b.b); ++c) {
           hl7c_column_desc d;
@@ -495,12 +516,14 @@ NB_MODULE(_core, m) {
       .def("strings", &column_strings, nb::arg("col"), nb::arg("child") = -1, nb::arg("text") = false)
       .def("validity", [](nb::handle self, int col) {
         Batch& b = nb::cast<Batch&>(self);
+        const ReadScope read(b);   // frugal: ISS-547
         hl7c_span sp;
         check(hl7c_column_validity(b.b, col, &sp), "validity");
         return view(self, b, nb::dtype<uint8_t>(), sp);
       }, nb::arg("col"))
       .def("data", [](nb::handle self, int col, int child) {
         Batch& b = nb::cast<Batch&>(self);
+        const ReadScope read(b);   // frugal: ISS-547
         hl7c_column_desc d;
         hl7c_span sp;
         check(hl7c_column_info(b.b, col, child, &d), "data");
@@ -509,6 +532,7 @@ NB_MODULE(_core, m) {
       }, nb::arg("col"), nb::arg("child") = -1)
       .def("offsets", [](nb::handle self, int col, int child) {
         Batch& b = nb::cast<Batch&>(self);
+        const ReadScope read(b);   // frugal: ISS-547
         hl7c_span sp;
         check(hl7c_column_offsets(b.b, col, child, &sp), "offsets");
         return view(self, b, nb::dtype<int64_t>(), sp);
@@ -593,9 +617,10 @@ NB_MODULE(_core, m) {
         const ParsePlanExtractor::Busy busy(s);   // frugal: ISS-463
         const PyInput v(msg);
         std::vector<hl7c_batch*> bs;
+        std::vector<StoreClaim> claims;   // frugal: ISS-547  each batch claimed for the call (released in reverse at return)
         for (nb::handle h : batches) {
           Batch& b = nb::cast<Batch&>(h);
-          check_no_exports(b);
+          claims.emplace_back(b);
           bs.push_back(b.b);
         }
         if (static_cast<int32_t>(bs.size()) != hl7c_parse_plan_extractor_output_count(s.e))
@@ -604,17 +629,17 @@ NB_MODULE(_core, m) {
         check(hl7c_parse_plan_extractor_store_outputs(s.e, v.data(), v.size(), source_offset, bs.data(), &o), "store_outputs");
         return outcome_tuple(o);
       }, nb::arg("message"), nb::arg("batches"), nb::arg("source_offset") = 0)
-      .def("reset_stream", [](ParsePlanExtractor& s) { s.check_idle(); check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
+      .def("reset_stream", [](ParsePlanExtractor& s) { const auto busy = s.claim(); check(hl7c_parse_plan_extractor_reset_stream(s.e), "reset_stream"); })
       .def("reset_adt_state", [](ParsePlanExtractor& s) {   // frugal: ISS-532
-        s.check_idle();
+        const auto busy = s.claim();
         check(hl7c_parse_plan_extractor_reset_adt_state(s.e), "reset_adt_state");
       })
       .def("bind", [](ParsePlanExtractor& s, const std::string& segment, int field, int col, int ncols) {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_bind(s.e, segment.c_str(), field, col, ncols), "bind");
       }, nb::arg("segment"), nb::arg("field"), nb::arg("col"), nb::arg("ncols") = 1)
       .def("bind_kind", [](ParsePlanExtractor& s, const std::string& kind, int col) {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, kind);  // frugal: ISS-225  0 is "none": not bindable
         if (k > 0) {
           check(hl7c_parse_plan_extractor_bind_kind(s.e, k, col, k == HL7C_ITEM_PARTITION_KEY ? 4 : 1), "bind_kind");
@@ -623,12 +648,12 @@ NB_MODULE(_core, m) {
         throw std::invalid_argument("unknown item kind: " + kind);
       }, nb::arg("kind"), nb::arg("col"))
       .def("set_dictionaries", [](ParsePlanExtractor& s, bool obx3, bool obx6, bool msh3, bool msh4) {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_set_dictionaries(s.e, (obx3 ? 1 : 0) | (obx6 ? 2 : 0) | (msh3 ? 4 : 0) | (msh4 ? 8 : 0)), "set_dictionaries");
       }, nb::arg("obx3") = false, nb::arg("obx6") = false, nb::arg("msh3") = false, nb::arg("msh4") = false)
-      .def("clear_dictionaries", [](ParsePlanExtractor& s) { s.check_idle(); hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
+      .def("clear_dictionaries", [](ParsePlanExtractor& s) { const auto busy = s.claim(); hl7c_parse_plan_extractor_clear_dictionaries(s.e); })
       .def("dictionary_text", [](ParsePlanExtractor& s, const std::string& kind, uint32_t index) {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         // "obx3" .. "msh4" = the dict_* item kinds without the prefix (frugal: ISS-225)
         const int32_t k = enum_index(HL7C_ENUM_ITEM_KIND, "dict_" + kind);
         if (k > 0) {
@@ -644,24 +669,24 @@ NB_MODULE(_core, m) {
       }, nb::arg("kind"), nb::arg("index"))
       // frugal: ISS-405  None = HL7C_NO_EXTRAS: no extras column (every batch column must be covered by an item)
       .def("set_extras", [](ParsePlanExtractor& s, nb::handle col) {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         check(hl7c_parse_plan_extractor_set_extras(s.e, col.is_none() ? HL7C_NO_EXTRAS : nb::cast<int>(col)), "set_extras");
       }, nb::arg("col").none())
       // frugal: ISS-283  source_offset: the record's byte offset in its source (the record_offset item kind)
       .def("store_message", [](ParsePlanExtractor& s, Batch& b, nb::handle text, int64_t source_offset) {
         const ParsePlanExtractor::Busy busy(s);   // frugal: ISS-463
-        check_no_exports(b);
+        const StoreClaim claim(b);                // frugal: ISS-547  (was check_no_exports)
         const PyInput v(text);
         check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), v.size(), nullptr, source_offset), "store_message");
       }, nb::arg("batch"), nb::arg("message"), nb::arg("source_offset") = 0)
       .def("store_rows", [](ParsePlanExtractor& s, Batch& b, nb::handle text, const std::string& row_segment, int64_t source_offset) {
         const ParsePlanExtractor::Busy busy(s);   // frugal: ISS-463
-        check_no_exports(b);
+        const StoreClaim claim(b);                // frugal: ISS-547  (was check_no_exports)
         const PyInput v(text);
         check(hl7c_parse_plan_extractor_store(s.e, b.b, v.data(), v.size(), row_segment.c_str(), source_offset), "store_rows");
       }, nb::arg("batch"), nb::arg("message"), nb::arg("row_segment") = "OBX", nb::arg("source_offset") = 0)
       .def("report", [](ParsePlanExtractor& s) -> nb::dict {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         if (s.site) {   // frugal: ISS-358  the Session.report shape
           const hl7c_parse_plan_extractor* e = s.e;
           return report_of([e](int32_t i, const char** n, int64_t* v) { return hl7c_parse_plan_extractor_counter(e, i, n, v); });
@@ -690,7 +715,7 @@ NB_MODULE(_core, m) {
         d["error"] = too_wide > 0;
         return d;
       })
-      .def("reset_report", [](ParsePlanExtractor& s) { s.check_idle(); hl7c_parse_plan_extractor_reset_report(s.e); });
+      .def("reset_report", [](ParsePlanExtractor& s) { const auto busy = s.claim(); hl7c_parse_plan_extractor_reset_report(s.e); });
 
   // frugal: ISS-132
   // ABI 5 (bed-centric outputs). site_load(json) -> (Site | None, error name, path, offset); the Python layer
@@ -853,11 +878,11 @@ NB_MODULE(_core, m) {
         check(st, "add_list");
         return result(n);
       }, nb::arg("messages"), nb::arg("source_offsets") = nb::none(), nb::arg("base") = 0)
-      .def("reset_stream", [](Session& s) { s.check_idle(); hl7c_session_reset_stream(s.s); })
-      .def("reset_adt_state", [](Session& s) { s.check_idle(); hl7c_session_reset_adt_state(s.s); })   // frugal: ISS-479
+      .def("reset_stream", [](Session& s) { const auto busy = s.claim(); hl7c_session_reset_stream(s.s); })
+      .def("reset_adt_state", [](Session& s) { const auto busy = s.claim(); hl7c_session_reset_adt_state(s.s); })   // frugal: ISS-479
       // frugal: REQ-084  store None detaches; the Session keeps a reference to the store while it is attached
       .def("attach_adt_store", [](Session& s, nb::handle store, const std::string& feed, bool writer, uint64_t checkpoint_every) {
-        s.check_idle();
+        const auto busy = s.claim();
         if (store.is_none()) {
           check(hl7c_session_attach_adt_store(s.s, nullptr, nullptr, 0, 0, 0), "attach_adt_store");
           s.release_store();
@@ -877,21 +902,21 @@ NB_MODULE(_core, m) {
         s.store = nb::borrow(store);
       }, nb::arg("store").none(), nb::arg("feed"), nb::arg("writer"), nb::arg("checkpoint_every"))
       .def("set_adt_closed_window", [](Session& s, int64_t window_ns) {   // frugal: REQ-084  negative: HL7C_E_ARG (ValueError)
-        s.check_idle();
+        const auto busy = s.claim();
         check(hl7c_session_set_adt_closed_window(s.s, window_ns), "set_adt_closed_window");
       }, nb::arg("window_ns"))
       .def("set_adt_max_groups", [](Session& s, int64_t max_groups) {   // frugal: ISS-552  negative: HL7C_E_ARG (ValueError)
-        s.check_idle();
+        const auto busy = s.claim();
         check(hl7c_session_set_adt_max_groups(s.s, max_groups), "set_adt_max_groups");
       }, nb::arg("max_groups"))
       .def("adt_checkpoint", [](Session& s) {   // frugal: REQ-084
-        s.check_idle();
+        const auto busy = s.claim();
         const hl7c_status st = hl7c_session_adt_save(s.s);
         if (st.code == HL7C_E_STORE) raise_store_error("adt_checkpoint", s.store, nb::int_(st.position), false, nb::none());
         check(st, "adt_checkpoint");
       })
       .def("adt_load", [](Session& s) {   // frugal: REQ-084  -> loaded
-        s.check_idle();
+        const auto busy = s.claim();
         int32_t loaded = 0;
         const hl7c_status st = hl7c_session_adt_load(s.s, &loaded);
         if (st.code == HL7C_E_STORE) raise_store_error("adt_load", s.store, nb::int_(st.position), false, nb::none());
@@ -900,7 +925,7 @@ NB_MODULE(_core, m) {
       })
       // frugal: REQ-084  -> (committed, source_offset | None, control_id, msh_time_ns | None)
       .def("adt_position", [](const Session& s) {
-        s.check_idle();
+        const auto busy = s.claim();
         hl7c_adt_position p{};
         check(hl7c_session_adt_position(s.s, &p), "adt_position");
         nb::object so = p.committed ? nb::object(nb::int_(p.source_offset)) : nb::none();
@@ -912,7 +937,7 @@ NB_MODULE(_core, m) {
       })
       // -> [Batch] : bed kinds (bed_kinds() order), then adt_event, visit_to_bed, message_unrouted, message_error
       .def("take", [](Session& s) {
-        s.check_idle();   // frugal: ISS-463
+        const auto busy = s.claim();   // frugal: ISS-463
         const int32_t n = hl7c_session_bed_count(s.s) + HL7C_SESSION_TAKE_FIXED;  // frugal: ISS-208
         std::vector<hl7c_batch*> out(static_cast<size_t>(n), nullptr);
         check(hl7c_session_take(s.s, out.data(), n), "take");
@@ -929,10 +954,12 @@ NB_MODULE(_core, m) {
         return l;
       })
       // frugal: ISS-145: visit_to_bed{obs, null_pid, null_time, dropped_no_pid, pid_conflict}
-      .def("report", [](const Session& s) { s.check_idle(); return report(s.s); })
-      .def("reset_report", [](Session& s) { s.check_idle(); hl7c_session_reset_report(s.s); });
+      .def("report", [](const Session& s) { const auto busy = s.claim(); return report(s.s); })
+      .def("reset_report", [](Session& s) { const auto busy = s.claim(); hl7c_session_reset_report(s.s); });
 
   // frugal: ISS-433  REQ-077: message-level parse and get over hl7c_message_*; positions are HL7's (1-based, 0 = whole at that level)
+  // frugal: ISS-547  nb::lock_self on every method (a per-object critical section on a free-threaded CPython, nothing on a GIL
+  // build): a parse never frees the input or the C handle under another thread's get/span
   nb::class_<Message>(m, "Message")
       .def("__init__", [](Message* self, nb::handle data, bool escape_scan) {
         new (self) Message();
@@ -944,14 +971,14 @@ NB_MODULE(_core, m) {
         }
       }, nb::arg("data"), nb::kw_only(), nb::arg("escape_scan") = true)
       .def("parse", [](Message& s, nb::handle data, bool escape_scan) { s.parse(data, escape_scan); },
-           nb::arg("data"), nb::kw_only(), nb::arg("escape_scan") = true)
-      .def("__len__", [](const Message& s) { return hl7c_message_segment_count(s.m); })
+           nb::lock_self(), nb::arg("data"), nb::kw_only(), nb::arg("escape_scan") = true)
+      .def("__len__", [](const Message& s) { return hl7c_message_segment_count(s.m); }, nb::lock_self())
       .def("segment_name", [](const Message& s, int64_t i) {
         hl7c_span sp{};
         check(hl7c_message_segment_name(s.m, i, &sp), "segment_name");
         if (!sp.ptr) throw nb::index_error("segment index out of range");
         return std::string(static_cast<const char*>(sp.ptr), static_cast<size_t>(sp.len));
-      }, nb::arg("i"))
+      }, nb::lock_self(), nb::arg("i"))
       .def("segment_names", [](const Message& s) {
         nb::list l;
         const int64_t n = hl7c_message_segment_count(s.m);
@@ -961,26 +988,29 @@ NB_MODULE(_core, m) {
           l.append(nb::str(static_cast<const char*>(sp.ptr), static_cast<size_t>(sp.len)));
         }
         return l;
-      })
+      }, nb::lock_self())
       .def("find_segment", [](const Message& s, const std::string& name, int64_t start) {
         int64_t idx = -1;
         check(hl7c_message_find_segment(s.m, name.c_str(), start, &idx), "find_segment");
         return idx;
-      }, nb::arg("name"), nb::arg("start") = 0)
-      .def("field_count", [](const Message& s, int64_t i) { return hl7c_message_field_count(s.m, i); }, nb::arg("segment"))
+      }, nb::lock_self(), nb::arg("name"), nb::arg("start") = 0)
+      .def("field_count", [](const Message& s, int64_t i) { return hl7c_message_field_count(s.m, i); }, nb::lock_self(),
+           nb::arg("segment"))
       .def("get", [](const Message& s, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub) -> nb::object {
         hl7c_span sp{};
         check(hl7c_message_get(s.m, seg, field, rep, comp, sub, &sp), "get");
         if (!sp.ptr) return nb::none();
         return nb::bytes(static_cast<const char*>(sp.ptr), static_cast<size_t>(sp.len));
-      }, nb::arg("segment"), nb::arg("field"), nb::arg("repetition") = 0, nb::arg("component") = 0, nb::arg("subcomponent") = 0)
+      }, nb::lock_self(), nb::arg("segment"), nb::arg("field"), nb::arg("repetition") = 0, nb::arg("component") = 0,
+         nb::arg("subcomponent") = 0)
       .def("span", [](const Message& s, int64_t seg, int32_t field, int32_t rep, int32_t comp, int32_t sub) -> nb::object {
         hl7c_span sp{};
         check(hl7c_message_get(s.m, seg, field, rep, comp, sub, &sp), "span");
         if (!sp.ptr) return nb::none();
         const int64_t a = s.off(sp.ptr);
         return nb::make_tuple(a, a + sp.len);
-      }, nb::arg("segment"), nb::arg("field"), nb::arg("repetition") = 0, nb::arg("component") = 0, nb::arg("subcomponent") = 0);
+      }, nb::lock_self(), nb::arg("segment"), nb::arg("field"), nb::arg("repetition") = 0, nb::arg("component") = 0,
+         nb::arg("subcomponent") = 0);
 
   // frugal: REQ-076  DES-058: the built-in field rules over a parsed Message
   nb::class_<ValidationReport>(m, "ValidationReport")
@@ -1036,5 +1066,5 @@ NB_MODULE(_core, m) {
         r.truncated = total > static_cast<uint64_t>(kept);
         r.base = body.ptr ? msg.off(body.ptr) : 0;
         return r;
-      }, nb::arg("message"), nb::arg("max_issues") = 0);
+      }, nb::arg("message").lock(), nb::arg("max_issues") = 0);   // frugal: ISS-547  the Message locked (no parse meanwhile); the validator is immutable
 }

@@ -20,7 +20,8 @@ Goals
 - G4 Times: site zone and DST rules (docs/PROFILES.md: gap forward, fold first occurrence then stateful walk-back,
   `tz` required for sites); int64 UTC epoch ns in memory and output; strings only on explicit formatting.
 - G5 Threading per docs/DESIGN.md: `Site` shared and immutable; `Session` (message, resolver, time stream, builders,
-  batches) per thread. The binding holds the GIL (open question Q27).
+  batches) per thread. The binding holds the GIL (open question Q27); on a free-threaded CPython (3.14t) it runs without one
+  (ISS-547; section 2, Threads).
 Non-goals
 - Parquet writers, HL7 file reading, `convert_msg_to_json`, legacy parquet layouts: only in `hl7core_testing`. Seeded synthetic batches (`hl7core_testing.fixture_batch`, extension `hl7core._testing`, built with the tests, not installed; ISS-182) are test support too; `hl7core.fixture_batch` and C `hl7c_fixture_batch` are gone from the library and the ABI.
 - Bit-for-bit hl7lite output. Every difference is listed (section 7 decisions, then the divergence register) for the owner.
@@ -213,7 +214,33 @@ any Python. Release (ISS-486): per-version wheels for CPython 3.12, 3.13 and 3.1
 one `cp312-abi3` wheel as the fallback for newer Pythons; pip prefers the exact-version wheel. The per-version run is
 `cibuildwheel` with `[tool.cibuildwheel]` of `bindings/python/pyproject.toml` (`wheel.py-api=""`, `HL7CORE_PY_STABLE_ABI=OFF`); the abi3
 wheel is the pyproject default, built once on CPython 3.12 (`pip wheel bindings/python`). The packaging test builds both tags on the
-running Python (only 3.12 was verified here). The GIL is never released.
+running Python (only 3.12 was verified here). The GIL is never released. Free-threaded CPython (ISS-547): every module is built
+`FREE_THREADED`, so importing hl7core (and `hl7core.store`) on `python3.14t` keeps the GIL disabled (`sys._is_gil_enabled()` False).
+abi3 does not exist for free-threaded builds before 3.15 (`abi3t`, PEP 803), so a configure on a free-threaded interpreter builds
+version-specific modules (`_core.cpython-314t-*.so`) whatever `HL7CORE_PY_STABLE_ABI` says, and scikit-build-core ignores
+`wheel.py-api` there. Release: one `cp314-cp314t` wheel next to the per-version wheels (`[tool.cibuildwheel]` builds `cp314t-*`);
+`pip wheel bindings/python` on 3.14t makes it locally. `cp315t` / `abi3t` wait for CPython 3.15.
+
+Threads (ISS-547; REQ-033). The same rules hold with and without the GIL; on a free-threaded CPython separate objects run truly in
+parallel.
+- One `Session`, `ParsePlanExtractor` or `Message` per thread (or stream). Sharing one across threads is not supported unless the
+  caller serializes the calls with its own lock. Without a lock nothing is corrupted: a `Session` or `ParsePlanExtractor` call that
+  meets another thread's call on the same object raises `RuntimeError` ("... is busy ..."; the call did nothing), as a re-entry
+  from a logging handler always did (ISS-463); `Message` calls on one object are serialized (a `parse` never frees the input
+  under another thread's `get`/`span`). The order of calls from several threads is then arbitrary, so the rows are too.
+- Shared-safe: a `Site` after `load_site` (immutable; any number of sessions and extractors on any threads); a `Validator`
+  (immutable; `validate` locks the `Message` it reads); the batches of `take()` and the `Records`/`Outputs` around them (read-only:
+  rows, `to_row_dicts`, views, `to_arrow` from any threads at once; drop them on any thread); a store object
+  (`hl7core.store.DuckDBStore`/`SQLiteStore`): one store serves the sessions of several threads (one feed each; the C store locks
+  each call, a checkpoint in progress is kept per thread), and `close()` is refused while any session on any thread has it
+  attached.
+- A `Batch` you store into (`ParsePlanExtractor.store_*`): one thread stores at a time; a store meeting a live view or read of the
+  batch, or another store into it, raises `BufferError` (the bytearray rule, now atomic), and a view or read meeting a store raises
+  `BufferError` too.
+- Module-level state is built once at import and only read after (name tables from the ABI, the type enum); the one mutable cache,
+  `session._ADD_TEXT` (warning text per counts tuple), is a dict whose racing inserts write the same value.
+- The benchmark and test extensions (`hl7core._bench`, `hl7core._testing`) are single-thread tools; `EqExtract.run` is serialized
+  per object.
 
 Report (dict-like, cumulative until `reset_report`): `messages`, `rows[kind]`, `errors[code]` (`parse`, `utf8`,
 `multiple_msh`, `missing_pid` (an ADT message without PID: rejected), `missing_segment`, `unknown_kind`, `delayed_kind`, `recipe`, `shape`, `no_period`, `period_unit`, `skipped_obx` (waveform OBR, section 3.5), `duplicate_segment` (a repeated MSH, PID, PV1 or EVN whose values are not

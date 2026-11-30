@@ -5,7 +5,9 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include <atomic>
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -17,13 +19,60 @@ namespace hl7py {
 // frugal: REQ-035
 // frugal: ISS-390  exports = live zero-copy views (data/validity/offsets arrays and what holds them, e.g. a to_arrow table); a store
 // into the batch is refused while any exist (the bytearray rule), so a store never reallocates under a view.
+// frugal: ISS-547  exports is atomic (a view may be dropped, or a store start, on any thread of a free-threaded CPython): a store
+// claims the batch by swapping 0 for kStoring, so a store and a view (or a read, ReadScope) never overlap and two stores into one
+// batch never run together; the loser raises BufferError instead of racing.
 struct Batch {
+  static constexpr int64_t kStoring = INT64_MIN / 2;   // exports while a store runs (views refused)
   hl7c_batch* b = nullptr;
-  int64_t exports = 0;
+  std::atomic<int64_t> exports{0};
   Batch() = default;
   Batch(const Batch&) = delete;
   Batch& operator=(const Batch&) = delete;
   ~Batch() { hl7c_batch_free(b); }
+  int64_t live_views() const {
+    const int64_t e = exports.load(std::memory_order_relaxed);
+    return e < 0 ? 0 : e;
+  }
+  // one more export (a view, or a read in progress); BufferError while a store runs
+  void add_export() {
+    int64_t e = exports.load(std::memory_order_relaxed);
+    do {
+      if (e < 0) throw nanobind::buffer_error("Batch is being stored into (on another thread): no view or read meanwhile");
+    } while (!exports.compare_exchange_weak(e, e + 1, std::memory_order_acquire, std::memory_order_relaxed));
+  }
+  void drop_export() noexcept { exports.fetch_sub(1, std::memory_order_release); }
+};
+
+// frugal: ISS-547  a read of the batch's buffers (strings, column_info, rows): counts as an export while it runs
+struct ReadScope {
+  Batch& b;
+  explicit ReadScope(Batch& x) : b(x) { b.add_export(); }
+  ~ReadScope() { b.drop_export(); }
+  ReadScope(const ReadScope&) = delete;
+  ReadScope& operator=(const ReadScope&) = delete;
+};
+
+// frugal: ISS-390  the bytearray rule: no store while a view of the batch is alive
+// frugal: ISS-547  claimed atomically: BufferError when a view, a read or another store holds the batch
+struct StoreClaim {
+  Batch* b = nullptr;
+  explicit StoreClaim(Batch& x) {
+    int64_t e = 0;
+    if (!x.exports.compare_exchange_strong(e, Batch::kStoring, std::memory_order_acquire, std::memory_order_relaxed)) {
+      if (e < 0) throw nanobind::buffer_error("Batch is being stored into by another call (one thread at a time)");
+      throw nanobind::buffer_error(("Batch has " + std::to_string(e) +
+                                    " live views (data/validity/offsets/to_arrow); drop them or store into a new batch").c_str());
+    }
+    b = &x;
+  }
+  ~StoreClaim() {
+    if (b) b->exports.store(0, std::memory_order_release);
+  }
+  StoreClaim(StoreClaim&& o) noexcept : b(o.b) { o.b = nullptr; }
+  StoreClaim(const StoreClaim&) = delete;
+  StoreClaim& operator=(const StoreClaim&) = delete;
+  StoreClaim& operator=(StoreClaim&&) = delete;
 };
 
 // A new Python Batch owning b (freed with it).

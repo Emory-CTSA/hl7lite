@@ -20,12 +20,15 @@ namespace {
 
 // frugal: REQ-084  one open store file; the database closes at close() (refused while a Session has it attached) or when the
 // last reference goes (an attached Session holds one). `attached` counts the Sessions it is attached to: hl7core._core calls
-// _attach / _detach (the GIL is held for every call, so a plain counter).
+// _attach / _detach.
+// frugal: ISS-547  one store serves sessions on several threads (the C store locks its own calls): `mu` (nb::ft_mutex, nothing on a
+// GIL build) guards h, t and attached, so close() never runs between another thread's attach check and its count
 struct Store {
   hl7c_adt_store t{};
   hl7store_handle* h = nullptr;
   std::string path;
   int64_t attached = 0;
+  mutable nb::ft_mutex mu;
   Store() = default;
   Store(const Store&) = delete;
   Store& operator=(const Store&) = delete;
@@ -40,7 +43,12 @@ struct Store {
 }
 
 void check_open(const Store& s, const char* what) {
-  if (!s.h) raise_error(std::string(what) + ": the store is closed");
+  bool open = false;
+  {
+    nb::ft_lock_guard g(s.mu);   // frugal: ISS-547  (raise_error imports: outside the lock)
+    open = s.h != nullptr;
+  }
+  if (!open) raise_error(std::string(what) + ": the store is closed");
 }
 
 struct DuckDBStore : Store {};
@@ -75,27 +83,44 @@ NB_MODULE(_store, m) {
       // the table for hl7core._core (valid while this store lives and is open)
       .def_prop_ro("_hl7c_adt_store", [](Store& s) {
         check_open(s, "attach_adt_store");
-        return nb::capsule(&s.t, "hl7c_adt_store");
+        return nb::capsule(&s.t, "hl7c_adt_store");    // frugal: ISS-547  &s.t is stable; _attach checks again under the lock
       })
       // frugal: REQ-084  hl7core._core: a Session attaches (refused when closed) / detaches or goes
       .def("_attach", [](Store& s) {
-        check_open(s, "attach_adt_store");
-        ++s.attached;
+        {
+          nb::ft_lock_guard g(s.mu);   // frugal: ISS-547  the check and the count in one step
+          if (s.h) {
+            ++s.attached;
+            return;
+          }
+        }
+        raise_error("attach_adt_store: the store is closed");
       })
       .def("_detach", [](Store& s) {
+        nb::ft_lock_guard g(s.mu);   // frugal: ISS-547
         if (s.attached > 0) --s.attached;
       })
       // frugal: REQ-084  close the database now; idempotent; refused while a Session has the store attached
       .def("close", [](Store& s) {
-        if (!s.h) return;
-        if (s.attached > 0)
-          raise_error("Store.close: the store is attached to " + std::to_string(s.attached) +
-                      " session(s); detach them first (Session.attach_adt_store(None))");
-        hl7store_close(s.h);
-        s.h = nullptr;
-        s.t = hl7c_adt_store{};
+        int64_t n = 0;
+        {
+          nb::ft_lock_guard g(s.mu);   // frugal: ISS-547  no attach between the count check and the close
+          if (!s.h) return;
+          n = s.attached;
+          if (n == 0) {
+            hl7store_close(s.h);
+            s.h = nullptr;
+            s.t = hl7c_adt_store{};
+            return;
+          }
+        }
+        raise_error("Store.close: the store is attached to " + std::to_string(n) +
+                    " session(s); detach them first (Session.attach_adt_store(None))");
       })
-      .def_prop_ro("closed", [](const Store& s) { return s.h == nullptr; })
+      .def_prop_ro("closed", [](Store& s) {
+        nb::ft_lock_guard g(s.mu);   // frugal: ISS-547
+        return s.h == nullptr;
+      })
       .def("__enter__", [](nb::handle self) {
         check_open(nb::cast<const Store&>(self), "Store.__enter__");
         return nb::borrow(self);

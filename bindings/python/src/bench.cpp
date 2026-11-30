@@ -256,7 +256,7 @@ NB_MODULE(_bench, m) {
   m.def("extras_numbers", &extras_numbers, nb::arg("batch"), nb::arg("col"), nb::arg("segment"), nb::arg("field"),
         nb::arg("comp") = "^", nb::arg("rep") = "~", nb::arg("row") = -1);
   nb::class_<EqExtract>(m, "EqExtract").def(nb::init<const std::string&>(), nb::arg("profile_json"))
-      .def("run", &EqExtract::run, nb::arg("message"));
+      .def("run", &EqExtract::run, nb::lock_self(), nb::arg("message"));   // frugal: ISS-547  run refills the handle's arrays
   m.def("extras_epoch_ns", &extras_epoch_ns, nb::arg("batch"), nb::arg("col"), nb::arg("segment"), nb::arg("field"),
         nb::arg("row") = -1);
   // frugal: ISS-241
