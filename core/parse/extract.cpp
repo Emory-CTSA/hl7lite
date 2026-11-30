@@ -458,33 +458,35 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
   };
   constexpr std::size_t kNone = static_cast<std::size_t>(-1);
   // One bound field: kind and text items take it whole (binding order); plan items and raw text siblings decide after the scan.
-  // Fields come in ascending order and the tag's items are sorted by field: `cur` only moves forward.
-  std::uint32_t cur = ti ? ti->first : 0;
-  const auto one = [&](std::size_t n, std::string_view f) {
-    const ExtraCtx x{sb.extras_col, name, set_id, static_cast<std::int32_t>(n), extras};   // frugal: ISS-236  with extras the name is valid UTF-8
+  // frugal: ISS-569  the field's items are titems_[j, je) (its op's range; a wide tag's from the `cur` walk) and `op` its field op
+  // (null: a wide tag, no program), whose cached plan the lookup below reads. Fields come in ascending order.
+  // frugal: ISS-569  built once per segment, the field number set per call. frugal: ISS-236  with extras the name is valid UTF-8
+  ExtraCtx x{sb.extras_col, name, set_id, 0, extras};
+  const auto one = [&](std::size_t n, std::string_view f, std::uint32_t j, const std::uint32_t je, FieldOp* const op) {
+    x.field = static_cast<std::int32_t>(n);
     sib_.clear();
     std::size_t raw = kNone;
     unsigned sc = 255;   // the scope of the first plan / raw candidate: siblings share it
     bool took = false;   // frugal: ISS-234  a text item stored the field: every other text item of it stores its own part too
-    const std::uint32_t je = ti->first + ti->count;
-    while (cur < je && titems_[cur].field < n) ++cur;
-    for (std::uint32_t j = cur; j < je && titems_[j].field == n; ++j) {
-      const std::size_t k = titems_[j].k;
-      if (done_[k] || !((mask >> esc_[k]) & 1)) continue;
-      const StoreBinding::Item& it = sb.items[k];
-      if (it.kind == StoreBinding::plan || (it.kind == StoreBinding::text && it.when == StoreBinding::inexact)) {
-        if (sc == 255) sc = esc_[k];
-        if (esc_[k] != sc) continue;
-        if (it.kind == StoreBinding::plan) sib_.push_back(k);
+    for (; j < je; ++j) {
+      const TItem& t = titems_[j];   // frugal: ISS-569  its class and scope fixed at prepare
+      const std::size_t k = t.k;
+      if (done_[k] || !((mask >> t.esc) & 1)) continue;
+      if (t.cls <= tc_raw) {
+        if (sc == 255) sc = t.esc;
+        if (t.esc != sc) continue;
+        if (t.cls == tc_plan) sib_.push_back(k);
         else if (raw == kNone) raw = k;
         continue;
       }
       // ISS-229 text items (stored without a plan); ISS-099 dictionary and partition-key items (their field is fixed by the kind)
-      const std::size_t tn = it.kind == StoreBinding::text ? scope_n_[esc_[k]] : 1;   // frugal: ISS-236
-      if (it.kind == StoreBinding::text ? store_text(m, it, f, b, x, extras && !took, rep, tn) : store_special(m, it, f, b, x, extras, rep)) {
+      const StoreBinding::Item& it = sb.items[k];
+      const bool text = t.cls == tc_text;
+      const std::size_t tn = text ? scope_n_[t.esc] : 1;   // frugal: ISS-236
+      if (text ? store_text(m, it, f, b, x, extras && !took, rep, tn) : store_special(m, it, f, b, x, extras, rep)) {
         done_[k] = tn == 1 ? 1 : 2;
         ++typed;
-        if (it.kind != StoreBinding::text) return;
+        if (!text) return;
         took = true;   // frugal: ISS-234  e.g. OBR-4 whole and OBR-4.1 (the first one's extras only: no part is pushed twice)
       }
     }
@@ -494,13 +496,30 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
       else if (count_whole_) ++rep.undecoded;   // frugal: ISS-441  kNoExtras: counted, not stored
       return;
     }
-    const ParsePlanRef p = plan_at(m, i, tag, fc, static_cast<unsigned>(n));   // frugal: ISS-258
+    // frugal: ISS-569  without site rules and outside OBX-5 the plan depends only on (router version, tag, field): the field op's cache
+    // (plan_cell's: plan and code table, valid while op.gen == gen_). An op_sib op's plan is sib_cell's (it may be a rule's): not read.
+    const FieldOp* po = nullptr;
+    if (op && op->kind != op_sib && !rules_ && !(tag == kObxTag && n == 5)) {
+      if (op->gen != gen_) {
+        op->plan = other(tag, op->field);
+        op->codes = {};
+        for (unsigned e = 0; e < op->plan.n && op->codes.empty(); ++e)
+          if (op->plan.e[e].target == t_code || op->plan.e[e].target == t_tri) op->codes = code_table_for_field(ver_, tag, op->field);
+        op->gen = gen_, op->fkey = 0;   // put_fast's shape (ff) not computed here: plan_cell recomputes it
+      }
+      po = op;
+    }
+    const ParsePlanRef p = po ? po->plan : plan_at(m, i, tag, fc, static_cast<unsigned>(n));   // frugal: ISS-258
     const auto decode = [&](const StoreBinding::Item& it, std::string_view t, const ExtraCtx* xp) {
       ++decodes_;
+      const CodeTableView* cp = po && !po->codes.empty() ? &po->codes : nullptr;
       CodeTableView tv;
-      for (unsigned e = 0; e < p.n && tv.empty(); ++e)
-        if (p.e[e].target == t_code || p.e[e].target == t_tri) tv = code_table_for_field(ver_, tag, static_cast<unsigned>(n));
-      return put(p, t, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(t.data() - base), rep, xp, tv.empty() ? nullptr : &tv);
+      if (!po) {
+        for (unsigned e = 0; e < p.n && tv.empty(); ++e)
+          if (p.e[e].target == t_code || p.e[e].target == t_tri) tv = code_table_for_field(ver_, tag, static_cast<unsigned>(n));
+        if (!tv.empty()) cp = &tv;
+      }
+      return put(p, t, m, b, it.col, it.ncols, record, static_cast<std::uint32_t>(t.data() - base), rep, xp, cp);
     };
     // frugal: ISS-234  a narrowed plan item decodes its part only; an empty or `""` part is no value (left for none_item)
     const auto text_of = [&](const StoreBinding::Item& it, std::string_view& t) {
@@ -556,16 +575,31 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
   if (!extras && !count_whole_ && ti->op_count != kNoProg) {   // frugal: ISS-234  a kNoExtras binding: the tag's field program
     // the program up to each op_general field, that field through the scan below, then on: the fields stay in ascending order
     for (std::uint32_t q = 0; (q = store_program(m, i, fc, b, sb, rep, record, mask, *ti, q, typed)) < ti->op_count; ++q) {
-      const FieldOp& op = fops_[ti->op_first + q];
+      FieldOp& op = fops_[ti->op_first + q];
       const std::string_view f = fc.field(op.field);
-      if (!f.empty()) one(op.field, f);
+      if (!f.empty()) one(op.field, f, op.first, op.first + op.count, &op);
     }
-  } else if (all || ti->wide) {
+  } else if (ti && ti->wide) {
+    // frugal: ISS-569  a wide tag (no ops): every field through the scan, its items by the `cur` walk (fields ascending, the tag's
+    // items sorted by field: `cur` only moves forward)
+    std::uint32_t cur = ti->first;
+    const std::uint32_t te = ti->first + ti->count;
     m.for_each_field(i, [&](std::size_t n, std::string_view f) {
       if (f.empty()) return;
-      if (ti && (ti->wide || (n < 64 && ((ti->bits >> n) & 1)))) one(n, f);
-      else if (!all) return;
-      else if (xw_.col && !xbuffer_ && xw_b_ == &b && xw_.index == sb.extras_col) {   // frugal: ISS-438  an unbound field: the writer
+      while (cur < te && titems_[cur].field < n) ++cur;
+      std::uint32_t e = cur;
+      while (e < te && titems_[e].field == n) ++e;
+      one(n, f, cur, e, nullptr);
+    });
+  } else if (all) {
+    // frugal: ISS-569  a bound field: its op, by the op cursor (ops ascending, one per bound field)
+    FieldOp* op = ti ? fops_.data() + ti->op_first : nullptr;
+    m.for_each_field(i, [&](std::size_t n, std::string_view f) {
+      if (f.empty()) return;
+      if (ti && n < 64 && ((ti->bits >> n) & 1)) {
+        while (op->field < n) ++op;
+        one(n, f, op->first, op->first + op->count, op);
+      } else if (xw_.col && !xbuffer_ && xw_b_ == &b && xw_.index == sb.extras_col) {   // frugal: ISS-438  an unbound field: the writer
         xw_.push(name, set_id, static_cast<std::int32_t>(n), -1, -1, -1, f);
         ++pushed_;
         ++rep.undecoded;
@@ -573,11 +607,10 @@ std::size_t ParsePlanExtractor::store_segment(const Message& m, std::size_t i, R
         whole(n, f);   // an unbound field
       }
     });
-  } else {   // only the bound fields, in field order (an unbound one would be skipped anyway)
-    for (std::uint64_t bits = ti->bits; bits; bits &= bits - 1) {
-      const auto n = static_cast<std::size_t>(std::countr_zero(bits));
-      const std::string_view f = fc.field(n);
-      if (!f.empty()) one(n, f);
+  } else {   // only the bound fields, in field order (an unbound one would be skipped anyway): frugal: ISS-569  the tag's ops
+    for (FieldOp *op = fops_.data() + ti->op_first, *const oe = op + ti->op_count; op < oe; ++op) {
+      const std::string_view f = fc.field(op->field);
+      if (!f.empty()) one(op->field, f, op->first, op->first + op->count, op);
     }
   }
   if (count_whole_ && !ti->wide) count_unbound(m, i, ti, rep);   // frugal: ISS-441  the fields no item binds (wide: one() counted them)

@@ -1418,6 +1418,95 @@ TEST_CASE("kNoExtras field program: the same typed cells as the item scan of an 
   CHECK(cell<float>(bb, 6, 0) == 60.0f);
 }
 
+// frugal: verifies ISS-569
+// An extras binding's item scan reads each field's plan from its op's cache (no site rules, not OBX-5). Over repeated OBR / OBX
+// segments, MSH-12 changing mid-run and site value_rules set and removed mid-run, every message's batch equals the one of an extractor
+// that never uses the cache (value_rules that match nothing: every plan is looked up per field), with the same counts.
+TEST_CASE("extras item scan: the cached field plans equal the uncached lookup across repeats, version and rule changes") {
+  constexpr std::uint32_t kObrT = segment_tag("OBR"), kMsh = segment_tag("MSH");
+  constexpr ColumnDesc cols[] = {kDt[0], kDt[1], kDt[2],
+                                 {"msh11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh11s", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obr7", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obr8", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true},
+                                 {"obx3", HL7C_T_STRING, HL7C_T_STRING, true}, kF32[0], {"raw5", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obx11s", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obx14", HL7C_T_TIMESTAMP_NS, HL7C_T_TIMESTAMP_NS, true}, {"obx6", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"msh15", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"msh15s", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 {"obr11", HL7C_T_UINT8, HL7C_T_UINT8, true}, {"obr11s", HL7C_T_STRING, HL7C_T_STRING, true},
+                                 kList[0], kExtras};
+  SBk sb;
+  sb.items = {{.tag = kMsh, .field = 7, .col = 0, .ncols = 3, .scope = SBk::message},
+              {.tag = kMsh, .field = 11, .col = 3, .ncols = 2, .scope = SBk::message},
+              {.tag = kObrT, .field = 7, .col = 5, .ncols = 1, .scope = SBk::parent},
+              {.tag = kObrT, .field = 8, .col = 6, .ncols = 1, .scope = SBk::parent},
+              {.tag = kObx, .field = 3, .col = 7, .ncols = 1, .kind = SBk::text},
+              {.tag = kObx, .field = 5, .col = 8, .ncols = 1},
+              {.tag = kObx, .field = 5, .col = 9, .ncols = 1, .kind = SBk::text, .when = SBk::inexact},
+              {.tag = kObx, .field = 11, .col = 10, .ncols = 2},
+              {.tag = kObx, .field = 14, .col = 12, .ncols = 1},
+              {.tag = kObx, .field = 6, .col = 13, .ncols = 1},   // OBX-6: a plan item with no plan (kept whole in extras)
+              // plans that differ by version (2.3: none, kept whole in extras; 2.5 / 2.6: code_hl7), so a stale cache shows
+              {.tag = kMsh, .field = 15, .col = 14, .ncols = 2, .scope = SBk::message},
+              {.tag = kObrT, .field = 11, .col = 16, .ncols = 2, .scope = SBk::parent},
+              {.tag = kObx, .field = 5, .col = 18, .ncols = 1}};   // OBX-5: two plan siblings and the raw one (an op_general field)
+  sb.extras_col = std::size(cols) - 1;
+  // OBR-7: dt_whole in 2.3 and 2.6, ts_c1 in 2.5 (a component part decodes only there)
+  const auto text = [](const string& ver, int i) {
+    const string d = std::to_string(i % 10);
+    return "MSH|^~\\&|APP|FAC|A|B|2024010203040" + d + "||ORU^R01|" + std::to_string(i) + "|P|" + ver + "|||AL\rPID|1||12\rOBR|1||||||2024010300000" + d +
+           "^X|2024010300100" + d + "|||A\rOBX|1|NM|HR^Heart||6" + d + "|bpm||||F|||2024010300000" + d + "\rOBX|2|NM|X||1.5^mg|u||||R|||bad" +
+           "\rOBR|2||||||\"\"|20240103|||L\rOBX|1|NM|SP^O2||x|%||||C|||2024010300000" + d + "\rOBX|2|ST|T||hi||||||||";
+  };
+  const auto load = [](const char* doc) {
+    LoadResult lr = load_site(doc);
+    REQUIRE(lr.ok());
+    return lr.site;
+  };
+  const auto none = load(R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"none","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"ZZ"}}]}]})j");
+  const auto nm64 = load(R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]},
+    {"id":"obr11","plan":"nm_f64","fields":["OBR.11"],"tests":[{"field":"OBR.11","when":{"c1":"A"}}]}]})j");
+  const std::vector<ParsePlanExtractor::RowRef> rows = {{3, 2}, {4, 2}, {6, 5}, {7, 5}};
+  for (const bool unbound : {true, false}) {
+    INFO("store_unbound " << unbound);
+    sb.store_unbound = unbound;
+    TimeParser tp{none->tz};
+    ParsePlanExtractor ea{EngineContext(tp)}, er{EngineContext(tp)};
+    er.set_value_rules(none);
+    REQUIRE(er.has_rules());
+    BatchReport ra, rr;
+    int i = 0;
+    // MSH-12 changes mid-run; rules on for messages 4..6 (both sides the same rules), off again from message 7
+    for (const char* ver : {"2.3", "2.3", "2.6", "2.6", "2.3", "2.5", "2.5", "2.3", "2.6"}) {
+      if (i == 4) ea.set_value_rules(nm64), er.set_value_rules(nm64);
+      if (i == 7) ea.set_value_rules(nullptr), er.set_value_rules(none);
+      INFO("message " << i << " " << ver);
+      const string t = text(ver, i++);
+      Message m;
+      REQUIRE(parse(t, m).ok());
+      RecordBatch ba{std::span<const ColumnDesc>(cols)}, br{std::span<const ColumnDesc>(cols)};
+      const auto sa = ea.store_rows(m, ba, sb, std::span<const ParsePlanExtractor::RowRef>(rows), ra);
+      const auto sr = er.store_rows(m, br, sb, std::span<const ParsePlanExtractor::RowRef>(rows), rr);
+      REQUIRE(ba.rows() == 4);
+      string ca, cr;
+      write_canonical(ba, ca);
+      write_canonical(br, cr);
+      CHECK(ca == cr);
+      // OBR-11 "A" (the first OBR's rows): the rule's nm_f64 fits no code column while rules are on (null); else the router's code
+      // (2.5 / 2.6) or no plan (2.3). OBR-11 "L" (the second OBR's rows) never meets the rule.
+      const bool coded = string(ver) != "2.3";
+      CHECK(valid(ba, 16, 0) == (coded && ea.has_rules() == false));
+      CHECK(valid(ba, 16, 2) == coded);
+      CHECK(sa.typed == sr.typed);
+      CHECK(sa.extras == sr.extras);
+    }
+    CHECK_FALSE(ea.has_rules());
+    CHECK(ea.decodes() == er.decodes());
+    CHECK(ra.undecoded == rr.undecoded);
+    CHECK(ea.prepares() == 1);
+  }
+}
+
 // frugal: verifies ISS-234
 // The prepare key is every member of every item: a binding changed in place (`when`, `comp`) is prepared again. Two text items of OBX-5,
 // both when = always, are one text op (each stores the field); the second flipped to inexact makes it a raw sibling of a field a text

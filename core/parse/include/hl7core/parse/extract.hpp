@@ -568,7 +568,8 @@ class ParsePlanExtractor {
   enum : std::uint8_t { op_text = 0, op_plan, op_general, op_sib };
   struct FieldOp {
     std::uint32_t first = 0;   // titems_ index of the field's first item (count items, binding order)
-    std::uint16_t field = 0, count = 0;
+    std::uint32_t count = 0;   // frugal: ISS-569  the item scan reads [first, first + count): every item of the field
+    std::uint16_t field = 0;
     std::uint8_t kind = op_general;
     std::uint8_t sib_plan = 0;   // op_sib: titems_[first + sib_plan] is the plan item, the other one the raw sibling
     std::int8_t fit = 0;         // op_sib: fit() of `plan` in the plan item's columns
@@ -638,7 +639,11 @@ class ParsePlanExtractor {
     bool part = false;              // first_rep || comp: the item reads part(f, comp), else the whole field
     std::uint8_t esc = 0;           // effective scope (esc_[k])
     std::uint8_t shape = 0;         // text item: 0 not a string column, 1 non-nullable, 2 nullable
+    std::uint8_t cls = 0;           // frugal: ISS-569  the item scan's class (tc_*), fixed at prepare
   };
+  // frugal: ISS-569  TItem::cls: a plan item, a raw text sibling (text, when = inexact), a text item (when = always), a kind item
+  // (dict_*, partition_key)
+  enum : std::uint8_t { tc_plan = 0, tc_raw, tc_text, tc_special };
   std::vector<TItem> titems_;
   std::vector<unsigned> ifield_;   // index_items: per item, its effective field number (0 = none)
   std::vector<std::uint32_t> scratch_tags_;   // index_items: per item, its effective tag

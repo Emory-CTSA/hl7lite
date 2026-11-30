@@ -60,8 +60,12 @@ void ParsePlanExtractor::index_items(const StoreBinding& sb) {
     if (tag_of[k] == 0 || ifield_[k] == 0) continue;
     const StoreBinding::Item& it = sb.items[k];
     if (it.col > UINT32_MAX || it.ncols > UINT32_MAX) throw std::invalid_argument("store: an item column index exceeds 2^32");
+    const std::uint8_t cls = it.kind == StoreBinding::plan ? tc_plan
+                             : it.kind != StoreBinding::text ? tc_special
+                             : it.when == StoreBinding::inexact ? tc_raw
+                                                                 : tc_text;   // frugal: ISS-569
     const TItem r{static_cast<std::uint32_t>(k), ifield_[k], static_cast<std::uint32_t>(it.col), static_cast<std::uint32_t>(it.ncols),
-                  it.comp, it.first_rep || it.comp, esc_[k], 0};   // frugal: ISS-281
+                  it.comp, it.first_rep || it.comp, esc_[k], 0, cls};   // frugal: ISS-281
     for (TagIdx& e : tidx_)
       if (e.tag == tag_of[k]) {
         std::uint32_t j = e.first + e.count++;
@@ -71,7 +75,9 @@ void ParsePlanExtractor::index_items(const StoreBinding& sb) {
       }
   }
   fops_.clear();
-  if (sb.extras_col == StoreBinding::kNoExtras) build_program(sb);   // frugal: ISS-234  the extras path keeps the item scan
+  // frugal: ISS-569  the field ops of every binding: an extras binding still stores through the item scan (store_segment's program
+  // dispatch, prepare_runs and build_row_program are for kNoExtras bindings only); its scan reads the plan cached in the field's op
+  build_program(sb);
 }
 
 // frugal: ISS-234
@@ -92,7 +98,7 @@ void ParsePlanExtractor::build_program(const StoreBinding& sb) {
       FieldOp op;
       op.first = j;
       op.field = static_cast<std::uint16_t>(n);
-      op.count = static_cast<std::uint16_t>(e - j);
+      op.count = e - j;
       if (e - j > 0xffffu) op.kind = op_general;
       else if (text) op.kind = op_text;
       else if (e - j == 1 && sb.items[titems_[j].k].kind == StoreBinding::plan) op.kind = op_plan;
