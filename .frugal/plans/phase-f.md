@@ -21,8 +21,8 @@ instruction screen first and on cycles only on a quiet machine.
 ## 1. Python and packaging
 - **ISS-547** free-threaded CPython: `FREE_THREADED` on the nanobind modules, audit binding statics, threading tests under TSan,
   contract "one Session per thread" documented.
-- **ISS-560** one abi3 wheel (cp312, covers 3.12+ GIL builds) per platform; no per-version wheels. Free-threaded wheels
-  (cp314t, later abi3t on 3.15) are added by ISS-547.
+- **ISS-560** retired (owner 2026-11-30): superseded by ISS-486 (per-version wheels cp312-cp314 plus the cp312-abi3 fallback;
+  abi3 is 4-7% slower on takes). Free-threaded wheels come with ISS-547.
 - **ISS-561** the store becomes its own distribution `hl7core-store` (module `hl7core_store`, libduckdb and libsqlite bundled
   by auditwheel), pinned to the same hl7core version; `hl7core[store]` requires it, so the base wheel stays small (today's store
   wheel is 22.9 MB) and `pip install hl7core[store]` works. It reaches `_core` only through the C ABI `hl7c_adt_store` table
