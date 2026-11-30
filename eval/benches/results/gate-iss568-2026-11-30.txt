@@ -1,0 +1,140 @@
+base tree 4f65eb6381e9d7dfac6b90bbfd943259d3f9d981: building
+-- Configuring done (0.8s)
+-- Generating done (0.0s)
+CMake Warning:
+  Manually-specified variables were not used by the project:
+
+    HL7CORE_DEBUG_OPT
+    HL7CORE_PY_STABLE_ABI
+
+
+-- Build files have been written to: /home/opencode/src/hl7lite/build/cmp/4f65eb6381e9d7dfac6b90bbfd943259d3f9d981/build
+[1/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/parsers/time.cpp.o
+[2/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/dispatch/sha256.cpp.o
+[3/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/dispatch/field_rules.cpp.o
+[4/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/validate.cpp.o
+[5/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/parsers/message.cpp.o
+[6/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/extract_prepare.cpp.o
+[7/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/adt_state.cpp.o
+[8/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/adt_closed.cpp.o
+[9/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/dispatch/plan_routing.cpp.o
+[10/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/extract.cpp.o
+[11/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/session_cold.cpp.o
+[12/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/extract_named.cpp.o
+[13/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/parsers/time_format.cpp.o
+[14/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/records/batch.cpp.o
+[15/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/records/batch_runs.cpp.o
+[16/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/records/batch_pool.cpp.o
+[17/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/sites/json.cpp.o
+[18/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/session.cpp.o
+[19/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/plan_extractor_holder.cpp.o
+[20/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/extract_site.cpp.o
+[21/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/sites/matcher.cpp.o
+[22/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/sites/site.cpp.o
+[23/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/extract_decode.cpp.o
+[24/38] Building CXX object core/testing/CMakeFiles/hl7core_source_root.dir/src/source_root.cpp.o
+[25/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/sites/recipe_compile.cpp.o
+[26/38] Building CXX object core/tools/io/CMakeFiles/hl7core_io.dir/mapped_file.cpp.o
+[27/38] Building CXX object core/tools/io/CMakeFiles/hl7core_split.dir/split.cpp.o
+[28/38] Linking CXX static library core/testing/libhl7core_source_root.a
+[29/38] Linking CXX static library core/tools/io/libhl7core_io.a
+[30/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/sites/recipe.cpp.o
+[31/38] Building CXX object core/cabi/CMakeFiles/hl7core_c.dir/src/c_api.cpp.o
+[32/38] Building CXX object core/cabi/CMakeFiles/hl7core_c.dir/src/adt_store_adapter.cpp.o
+[33/38] Building CXX object core/CMakeFiles/hl7core.dir/parse/extract_put.cpp.o
+[34/38] Linking CXX static library core/libhl7core.a
+[35/38] Linking CXX static library core/tools/io/libhl7core_split.a
+[36/38] Linking CXX static library core/cabi/libhl7core_c.a
+[37/38] Building CXX object eval/benches/runners/hl7core/CMakeFiles/hl7core_runner.dir/hl7core_runner.cpp.o
+[38/38] Linking CXX executable eval/benches/runners/hl7core/hl7core_runner
+old rows skipped: a runner has no old engine (BedRowBuilder)
+keep: core 3, busy limit 1.0, pairs 3..9
+mixed/new g100: 35336 messages (~0.25 s per pass)
+mixed/new g1: 25130 messages (~0.25 s per pass)
+mixed/bed g100: 37617 messages (~0.25 s per pass)
+mixed/parse: 349570 messages (~0.25 s per pass)
+mixed/get: 49583 messages (~0.25 s per pass)
+mixed/validate: 25126 messages (~0.25 s per pass)
+mixed/store: 74056 messages (~0.25 s per pass)
+vitals/new g100: 46925 messages (~0.25 s per pass)
+vitals/new g1: 33302 messages (~0.25 s per pass)
+vitals/bed g100: 62245 messages (~0.25 s per pass)
+waveform/new g100: 30440 messages (~0.25 s per pass)
+waveform/new g1: 23738 messages (~0.25 s per pass)
+waveform/bed g100: 34492 messages (~0.25 s per pass)
+stays-mixed/new g100: 47118 messages (~0.25 s per pass)
+stays-mixed/new g1: 32196 messages (~0.25 s per pass)
+stays-mixed/bed g100: 28783 messages (~0.25 s per pass)
+stays-vitals/new g100: 73673 messages (~0.25 s per pass)
+stays-vitals/new g1: 44841 messages (~0.25 s per pass)
+stays-vitals/bed g100: 62481 messages (~0.25 s per pass)
+hl7-2-large/parse: 27484 messages (~0.25 s per pass)
+hl7-2-large/get: 5470 messages (~0.25 s per pass)
+hl7-2-large/validate: 1100 messages (~0.25 s per pass)
+hl7-2-large/store: 1281 messages (~0.25 s per pass)
+mixed/get: 45 passes
+mixed/validate: 11 passes
+hl7-2-large/get: 220 passes
+hl7-2-large/validate: 5 passes
+busy 1.1 CPUs > 1.0: waiting (at most 120 s)
+quiet after 1 s (busy 1.0 CPUs)
+busy 1.0 CPUs > 1.0: waiting (at most 120 s)
+quiet after 1 s (busy 0.5 CPUs)
+mixed/new g100: layout band: relinking the base with 3 shuffled archive orders
+mixed/new g100: layout band 0.9871..1.0129 (seeds 0.9871, 1.0102, 1.0129)
+mixed/bed g100: layout band: relinking the base with 3 shuffled archive orders
+mixed/bed g100: layout band 0.9810..1.0013 (seeds 1.0013, 0.9810, 0.9925)
+mixed/get: layout band: relinking the base with 3 shuffled archive orders
+mixed/get: layout band 1.0000..1.0153 (seeds 1.0037, 1.0153, 1.0092)
+mixed/validate: layout band: relinking the base with 3 shuffled archive orders
+mixed/validate: layout band 0.9961..1.0079 (seeds 0.9961, 1.0079, 0.9987)
+mixed/store: layout band: relinking the base with 3 shuffled archive orders
+mixed/store: layout band 1.0000..1.0192 (seeds 1.0192, 1.0019, 1.0188)
+vitals/new g100: layout band: relinking the base with 3 shuffled archive orders
+vitals/new g100: layout band 0.9934..1.0075 (seeds 0.9934, 1.0075, 0.9996)
+vitals/bed g100: layout band: relinking the base with 3 shuffled archive orders
+vitals/bed g100: layout band 0.9865..1.0178 (seeds 1.0178, 0.9865, 0.9887)
+waveform/new g100: layout band: relinking the base with 3 shuffled archive orders
+waveform/new g100: layout band 0.9994..1.0222 (seeds 1.0222, 1.0113, 0.9994)
+waveform/bed g100: layout band: relinking the base with 3 shuffled archive orders
+waveform/bed g100: layout band 1.0000..1.0067 (seeds 1.0067, 1.0045, 1.0011)
+stays-mixed/new g100: layout band: relinking the base with 3 shuffled archive orders
+stays-mixed/new g100: layout band 0.9900..1.0171 (seeds 1.0171, 0.9900, 1.0013)
+stays-mixed/bed g100: layout band: relinking the base with 3 shuffled archive orders
+stays-mixed/bed g100: layout band 0.9946..1.0139 (seeds 1.0106, 0.9946, 1.0139)
+stays-vitals/new g100: layout band: relinking the base with 3 shuffled archive orders
+busy 1.3 CPUs > 1.0: waiting (at most 120 s)
+quiet after 1 s (busy 1.0 CPUs)
+stays-vitals/new g100: layout band 0.9903..1.0238 (seeds 0.9903, 0.9996, 1.0238)
+stays-vitals/bed g100: layout band: relinking the base with 3 shuffled archive orders
+stays-vitals/bed g100: layout band 1.0000..1.0103 (seeds 1.0054, 1.0103, 1.0079)
+hl7-2-large/get: layout band: relinking the base with 3 shuffled archive orders
+hl7-2-large/get: layout band 1.0000..1.0074 (seeds 1.0074, 1.0028, 1.0031)
+hl7-2-large/store: layout band: relinking the base with 3 shuffled archive orders
+hl7-2-large/store: layout band 1.0000..1.0076 (seeds 1.0054, 1.0076, 1.0028)
+| row | A instr | B instr | B/A | A cycles (med) | B cycles (med) | B/A min..max (med) | pairs | limit | decision | busy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mixed/new g100 | 53,233 | 53,306 | 1.0014 | 27,742 | 28,208 | 0.982..1.042 (1.012) | 9 | 1.005 | layout: instr equal, cycles med 1.0121 inside layout band 0.9871..1.0129 (+0.0258 -> 1.0386); was inconclusive | 3% run 2% |
+| mixed/new g1 (target) | 69,245 | 66,420 | 0.9592 | 38,223 | 35,551 | 0.921..0.933 (0.927) | 3 | 0.990 | PASS: clear after 3 pairs | 3% run 2% |
+| mixed/bed g100 | 55,308 | 55,389 | 1.0015 | 24,521 | 24,692 | 0.986..1.020 (1.006) | 9 | 1.005 | layout: instr equal, cycles med 1.0058 inside layout band 0.9810..1.0013 (+0.0203 -> 1.0216); was inconclusive | 6% run 3% |
+| mixed/parse | 6,036 | 6,036 | 1.0000 | 3,072 | 3,077 | 0.999..1.001 (0.999) | 3 | 1.005 | PASS: clear after 3 pairs | 3% run 2% |
+| mixed/get | 1,319 | 1,319 | 1.0000 | 900 | 899 | 0.985..1.296 (0.996) | 9 | 1.005 | inconclusive: unclear at max 9 pairs; outside layout band 1.0000..1.0307 | 13% run 23% |
+| mixed/validate | 19,362 | 19,362 | 1.0000 | 7,216 | 7,089 | 0.970..1.007 (0.987) | 9 | 1.005 | inconclusive: unclear at max 9 pairs; outside layout band 0.9961..1.0196 | 17% run 2% |
+| mixed/store | 29,600 | 29,621 | 1.0007 | 13,462 | 13,589 | 0.996..1.032 (1.007) | 9 | 1.005 | layout: instr equal, cycles med 1.0065 inside layout band 1.0000..1.0192 (+0.0192 -> 1.0383); was inconclusive | 7% run 5% |
+| vitals/new g100 | 37,922 | 37,953 | 1.0008 | 19,228 | 19,278 | 0.978..1.048 (1.002) | 9 | 1.005 | layout: instr equal, cycles med 1.0016 inside layout band 0.9934..1.0075 (+0.0141 -> 1.0216); was inconclusive | 8% run 4% |
+| vitals/new g1 (target) | 54,420 | 51,589 | 0.9480 | 28,513 | 26,698 | 0.914..0.947 (0.938) | 3 | 0.990 | PASS: clear after 3 pairs | 3% run 1% |
+| vitals/bed g100 | 37,766 | 37,837 | 1.0019 | 15,518 | 15,412 | 0.977..1.035 (0.999) | 9 | 1.005 | layout: instr equal, cycles med 0.9986 inside layout band 0.9865..1.0178 (+0.0312 -> 1.0490); was inconclusive | 4% run 8% |
+| waveform/new g100 | 64,456 | 64,505 | 1.0008 | 31,954 | 32,479 | 0.982..1.028 (1.007) | 9 | 1.005 | layout: instr equal, cycles med 1.0073 inside layout band 0.9994..1.0222 (+0.0228 -> 1.0450); was inconclusive | 5% run 4% |
+| waveform/new g1 (target) | 80,846 | 78,039 | 0.9653 | 41,776 | 39,420 | 0.929..0.958 (0.949) | 3 | 0.990 | PASS: clear after 3 pairs | 3% run 1% |
+| waveform/bed g100 | 67,250 | 67,352 | 1.0015 | 28,307 | 28,362 | 0.983..1.372 (1.001) | 9 | 1.005 | layout: instr equal, cycles med 1.0005 inside layout band 1.0000..1.0067 (+0.0067 -> 1.0134); was inconclusive | 3% run 16% |
+| stays-mixed/new g100 | 42,922 | 42,943 | 1.0005 | 20,948 | 20,954 | 0.986..1.020 (1.007) | 9 | 1.005 | layout: instr equal, cycles med 1.0070 inside layout band 0.9900..1.0171 (+0.0271 -> 1.0441); was inconclusive | 3% run 2% |
+| stays-mixed/new g1 (target) | 57,405 | 53,660 | 0.9348 | 30,418 | 26,718 | 0.871..0.888 (0.885) | 3 | 0.990 | PASS: clear after 3 pairs | 5% run 3% |
+| stays-mixed/bed g100 | 55,678 | 55,757 | 1.0014 | 24,452 | 24,749 | 0.987..1.030 (1.012) | 9 | 1.005 | layout: instr equal, cycles med 1.0125 inside layout band 0.9946..1.0139 (+0.0193 -> 1.0332); was inconclusive | 7% run 4% |
+| stays-vitals/new g100 | 27,331 | 27,306 | 0.9991 | 12,682 | 12,743 | 0.976..1.032 (1.008) | 9 | 1.005 | layout: instr equal, cycles med 1.0076 inside layout band 0.9903..1.0238 (+0.0335 -> 1.0572); was inconclusive | 3% run 2% |
+| stays-vitals/new g1 (target) | 42,381 | 38,617 | 0.9112 | 21,271 | 18,672 | 0.860..0.903 (0.873) | 3 | 0.990 | PASS: clear after 3 pairs | 0% run 2% |
+| stays-vitals/bed g100 | 37,774 | 37,840 | 1.0018 | 15,541 | 15,436 | 0.966..1.015 (0.993) | 9 | 1.005 | inconclusive: unclear at max 9 pairs; outside layout band 1.0000..1.0205 | 6% run 3% |
+| hl7-2-large/parse | 108,189 | 108,189 | 1.0000 | 39,582 | 39,597 | 1.000..1.001 (1.001) | 3 | 1.005 | PASS: clear after 3 pairs | 4% run 1% |
+| hl7-2-large/get | 2,400 | 2,400 | 1.0000 | 1,742 | 1,739 | 0.989..1.036 (1.000) | 9 | 1.005 | inconclusive: unclear at max 9 pairs; outside layout band 1.0000..1.0149 | 10% run 13% |
+| hl7-2-large/validate | 966,307 | 966,307 | 1.0000 | 302,961 | 299,996 | 0.987..1.000 (0.997) | 3 | 1.005 | PASS: clear after 3 pairs | 33% run 26% |
+| hl7-2-large/store | 1,199,077 | 1,199,690 | 1.0005 | 505,372 | 507,308 | 0.967..1.016 (1.005) | 9 | 1.005 | layout: instr equal, cycles med 1.0053 inside layout band 1.0000..1.0076 (+0.0076 -> 1.0153); was inconclusive | 1% run 2% |
+INCONCLUSIVE (noisy or unclear): rerun on a quiet host or raise --max

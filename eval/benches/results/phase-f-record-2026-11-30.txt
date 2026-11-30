@@ -1,0 +1,47 @@
+old rows skipped: a runner has no old engine (BedRowBuilder)
+core 3, busy limit 1.0 of 3 other CPUs, best of 5
+| corpus | row | A instr | B instr | B/A | A cycles (spread) | B cycles (spread) | B/A | busy |
+|---|---|---|---|---|---|---|---|---|
+| vitals20 | new g100 | 37,613 | 37,648 | 1.001 | 19,763 (961) | 19,567 (208) | 0.990 | 5% run 0% |
+| vitals20 | new g1 | 53,956 | 51,132 | 0.948 | 28,807 (1,188) | 26,208 (531) | 0.910 | 1% run 0% |
+vitals/bed g100: layout band: relinking the base with 3 shuffled archive orders
+vitals/bed g100: layout band 0.9980..1.0481 (seeds 0.9980, 1.0057, 1.0481)
+| vitals20 | bed g100 | 37,576 | 37,633 | 1.002 | 15,208 (303) | 15,256 (54) | 1.003 | 8% run 0% |
+| mixed | new g100 | 58,072 | 53,222 | 0.916 | 29,465 (1,155) | 27,916 (471) | 0.947 | 3% run 0% |
+| mixed | new g1 | 73,800 | 66,044 | 0.895 | 40,261 (545) | 35,443 (486) | 0.880 | 5% run 0% |
+| mixed | bed g100 | 60,224 | 55,377 | 0.920 | 25,776 (155) | 24,475 (153) | 0.950 | 3% run 0% |
+mixed/parse: layout band: relinking the base with 3 shuffled archive orders
+mixed/parse: layout band 0.9863..1.0163 (seeds 0.9863, 1.0163, 1.0025)
+| mixed | parse | 6,054 | 6,054 | 1.000 | 2,997 (204) | 3,008 (68) | 1.004 | 3% run 0% |
+mixed/get: layout band: relinking the base with 3 shuffled archive orders
+mixed/get: layout band 0.9865..1.0087 (seeds 0.9865, 1.0087, 0.9919)
+| mixed | get | 1,315 | 1,315 | 1.000 | 875 (58) | 891 (67) | 1.019 | 7% run 0% |
+| mixed | validate | 19,343 | 19,343 | 1.000 | 7,133 (137) | 7,056 (217) | 0.989 | 5% run 0% |
+mixed/store: layout band: relinking the base with 3 shuffled archive orders
+mixed/store: layout band 0.9992..1.0318 (seeds 1.0318, 1.0135, 0.9992)
+| mixed | store | 29,604 | 29,624 | 1.001 | 13,200 (728) | 13,555 (620) | 1.027 | 11% run 0% |
+| waveform | new g100 | 73,881 | 65,778 | 0.890 | 34,918 (696) | 32,572 (438) | 0.933 | 6% run 0% |
+| waveform | new g1 | 90,054 | 79,089 | 0.878 | 45,309 (9,357) | 40,038 (1,388) | 0.884 | 4% run 0% |
+| waveform | bed g100 | 76,680 | 68,626 | 0.895 | 31,106 (1,668) | 28,804 (633) | 0.926 | 13% run 0% |
+stays-vitals/new g100: layout band: relinking the base with 3 shuffled archive orders
+stays-vitals/new g100: layout band 0.9753..1.0172 (seeds 1.0073, 0.9753, 1.0172)
+| stays-vitals20 | new g100 | 27,161 | 27,141 | 0.999 | 12,599 (1,186) | 12,694 (190) | 1.008 | 8% run 0% |
+| stays-vitals20 | new g1 | 42,067 | 38,304 | 0.911 | 20,626 (881) | 18,599 (652) | 0.902 | 1% run 0% |
+stays-vitals/bed g100: layout band: relinking the base with 3 shuffled archive orders
+stays-vitals/bed g100: layout band 0.9833..1.0107 (seeds 1.0107, 1.0075, 0.9833)
+| stays-vitals20 | bed g100 | 37,560 | 37,628 | 1.002 | 15,279 (257) | 15,313 (81) | 1.002 | 3% run 0% |
+| stays-mixed | new g100 | 47,840 | 42,917 | 0.897 | 22,373 (341) | 20,826 (290) | 0.931 | 5% run 0% |
+| stays-mixed | new g1 | 62,136 | 53,448 | 0.860 | 31,486 (340) | 26,480 (827) | 0.841 | 5% run 0% |
+| stays-mixed | bed g100 | 60,258 | 55,399 | 0.919 | 25,489 (244) | 24,248 (179) | 0.951 | 4% run 0% |
+| hl7-2-large | parse | 108,404 | 108,404 | 1.000 | 39,588 (962) | 39,522 (655) | 0.998 | 3% run 0% |
+hl7-2-large/get: layout band: relinking the base with 3 shuffled archive orders
+hl7-2-large/get: layout band 0.9830..1.0058 (seeds 0.9830, 1.0058, 1.0021)
+| hl7-2-large | get | 2,411 | 2,411 | 1.000 | 1,687 (115) | 1,696 (26) | 1.005 | 1% run 0% |
+busy 1.0 CPUs > 1.0: waiting (at most 120 s)
+quiet after 1 s (busy 1.0 CPUs)
+| hl7-2-large | validate | 965,705 | 965,705 | 1.000 | 303,035 (2,449) | 301,779 (1,711) | 0.996 | 33% run 0% |
+hl7-2-large/store: layout band: relinking the base with 3 shuffled archive orders
+busy 1.1 CPUs > 1.0: waiting (at most 120 s)
+quiet after 1 s (busy 1.0 CPUs)
+hl7-2-large/store: layout band 0.9911..1.0183 (seeds 0.9996, 0.9911, 1.0183)
+| hl7-2-large | store | 1,197,698 | 1,198,310 | 1.001 | 500,816 (6,906) | 505,104 (44,165) | 1.009 | 9% run 0% |
