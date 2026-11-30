@@ -1,4 +1,9 @@
-# REQ-047 runtime CPU dispatch: design draft (2026-11-30, for owner review)
+# REQ-047 runtime CPU dispatch: design draft (2026-11-30)
+
+Owner review 2026-11-30: R14 kept (x86-64-v3 baseline, no v2 floor); R24 without an SSE4 tier (option b); REQ-047 rescoped to
+AVX-512 kernels picked at run time on the v3 baseline, deferred until AVX-512 hardware. This draft is kept as a record: its
+per-message dispatch, ODR containment and ISA-leak guard apply when the AVX-512 work starts. Questions 3-8 are moot; the
+proposed items are not applied.
 
 ## Context
 REQ-047: one binary built without -mavx2 selects the AVX2 scan and decode kernels on an AVX2 CPU; forced scalar and SSE2

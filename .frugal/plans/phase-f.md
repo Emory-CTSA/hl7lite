@@ -30,12 +30,14 @@ instruction screen first and on cycles only on a quiet machine.
 - **ISS-559** manylinux_2_28 release wheels (pypa image, cibuildwheel): waits (owner 2026-11-29: release builds wait; no
   container tool on this host). Host-built wheels (manylinux_2_39 here) stay development-only; ISS-560 and ISS-561 are built and
   tested with host wheels meanwhile.
-- ISA: wheels keep the x86-64-v3 floor (AVX2, `CMakeLists.txt` HL7CORE_MARCH default; ISS-406 refuses cleanly on older CPUs)
-  until REQ-047 lands; then the floor drops to x86-64-v2 with AVX2 kernels picked at run time.
+- ISA: wheels keep the x86-64-v3 floor (AVX2, `CMakeLists.txt` HL7CORE_MARCH default; ISS-406 refuses cleanly on older CPUs);
+  owner 2026-11-30: R14 kept, no v2 floor.
 - ISS-109 (packaging follow-ups) is folded into ISS-561 / ISS-559 where it overlaps (sdist, clean install path).
 
-## 2. Runtime CPU dispatch
-- **REQ-047** (owner 2026-11-29: in phase F, design item first): one binary built without -mavx2 selects the AVX2 scan and
+## 2. Runtime CPU dispatch (removed from phase F, owner 2026-11-30)
+- REQ-047 rescoped to AVX-512 kernels picked at run time on the v3 baseline, deferred until AVX-512 hardware (R14 kept;
+  R24 without an SSE4 tier). Design draft kept as a record: `.frugal/plans/req047-runtime-dispatch.md`.
+- Original scope, superseded: one binary built without -mavx2 selects the AVX2 scan and
   decode kernels on an AVX2 CPU; forced scalar and SSE2 switches for tests; parity tests on every kernel. Gates: instruction
   screen on the AVX2 host (dispatch must cost nothing measurable), the matrix presets.
 
@@ -55,7 +57,7 @@ instruction screen first and on cycles only on a quiet machine.
 1. New items ISS-558..561: accepted.
 2. Order: packaging, dispatch, NTE, speed; ISS-551, ISS-552 (and ISS-558) finish in phase E.
 3. Release builds (ISS-559) wait.
-4. REQ-047 in phase F, design item first.
+4. REQ-047 in phase F, design item first; superseded 2026-11-30: R14 kept, REQ-047 rescoped to AVX-512 and deferred.
 5. ISS-460 waits for the hl7 spec update.
 6. C ABI 10 is released later (not tied to ISS-551).
 
