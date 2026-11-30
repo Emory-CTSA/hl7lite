@@ -139,7 +139,6 @@ Gate outcome (2026-11-29): no item reverted; ISS-391 closed (dcab1a8).
 - REQ-083's bound 2 passed with a thin margin (0.398 vs 1/3) on a host slightly over the busy limit; a fully quiet rerun of
   eval/benches/results/req083_2026-11-29_quiet.json would firm it up.
 - Phase F queue: .frugal/plans/phase-f.md (owner decisions 2026-11-29).
-- Waiting for the owner: ISS-108, ISS-275 (see `frugal plan status`).
 
 ## Timing results
 | check | result |
