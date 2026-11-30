@@ -68,3 +68,8 @@ instruction screen first and on cycles only on a quiet machine.
 - REQ-068 (Python API) > ISS-547, ISS-559, ISS-560 (ISS-560 depends_on ISS-559); REQ-084 > ISS-561.
 - REQ-047 > design item (new, at the start of section 2). ISS-460 > design item (after stage 12).
 - ISS-263/276/278/279 under their S-series parent.
+
+## Update 2026-11-30
+- Done: ISS-547, ISS-561, ISS-567, ISS-568. Retired: ISS-560, ISS-263, ISS-276, ISS-278, ISS-279 (profiles in eval/benches/results/).
+- New: ISS-569 (extract path with extras: field-to-item matching and plan lookup), profile first.
+- Waiting: ISS-559 (container tool), ISS-460 (hl7 spec update).
