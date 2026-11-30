@@ -35,9 +35,14 @@ message(NOTICE "hl7store: building the ${_hl7store_list} adapter(s)")
 
 add_library(hl7store STATIC ${_hl7store_srcs})
 target_include_directories(hl7store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(hl7store PUBLIC hl7core)
-# the C face includes hl7core/cabi/hl7core_c.h (its types only; the caller links the C ABI library it attaches the table with)
-target_include_directories(hl7store PUBLIC $<TARGET_PROPERTY:hl7core_c,INTERFACE_INCLUDE_DIRECTORIES>)
+# frugal: ISS-561  hl7store uses hl7core's headers only, never its code: the snapshot types (hl7core/parse/adt_snapshot.hpp and
+# time_state.hpp, all inline) and the C ABI table (hl7core/cabi/hl7core_c.h, with the generated hl7core_schema.h). It links no
+# libhl7core, so the separate hl7core-store distribution (bindings/python-store) builds it from these files alone and reaches the
+# session only through the hl7c_adt_store table; a C caller links the C ABI library it attaches the table with. The roots are
+# relative to this directory: the repo, or the hl7core-store sdist's hl7src/ copy (tools/stage_sdist.py).
+get_filename_component(_hl7store_src_root ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
+target_include_directories(hl7store PUBLIC ${_hl7store_src_root}/cabi/include ${_hl7store_src_root}/core/generated/records/include
+                           ${_hl7store_src_root}/core/parse/include ${_hl7store_src_root}/core/parse/parsers/include)
 target_compile_features(hl7store PUBLIC cxx_std_20)
 if(SQLite3_FOUND)
     target_link_libraries(hl7store PRIVATE SQLite::SQLite3)

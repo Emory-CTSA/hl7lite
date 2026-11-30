@@ -1,7 +1,8 @@
-// nanobind module hl7core._store (REQ-084, DES-059; plan .frugal/plans/concurrent-humming-giraffe.md, design 5): the hl7store ADT
-// store adapters as Python objects, over the hl7store C face (hl7store/hl7store_c.h). Built only with HL7CORE_BUILD_STORE. A store
-// holds an hl7c_adt_store table; hl7core._core reads it from the `_hl7c_adt_store` capsule at Session.attach_adt_store and keeps a
-// reference to the store while attached (the extension modules share no C++ types: the table is plain C).
+// nanobind module hl7core_store._store (REQ-084, DES-059; plan .frugal/plans/concurrent-humming-giraffe.md, design 5): the hl7store
+// ADT store adapters as Python objects, over the hl7store C face (hl7store/hl7store_c.h). Built by the hl7core-store distribution
+// (bindings/python-store; ISS-561), and in the dev tree with HL7CORE_BUILD_STORE. A store holds an hl7c_adt_store table;
+// hl7core._core reads it from the `_hl7c_adt_store` capsule at Session.attach_adt_store and keeps a reference to the store while
+// attached (the extension modules share no C++ types and no library: the table is plain C, ABI_VERSION says which C ABI it is).
 // frugal: REQ-084
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/filesystem.h>
@@ -75,6 +76,13 @@ std::string last_error() {
 NB_MODULE(_store, m) {
   nb::set_leak_warnings(false);
   m.doc() = "hl7core ADT store adapters (hl7store: DuckDB, SQLite) for Session.attach_adt_store";
+  // frugal: ISS-561  the C ABI this table layout was compiled for (hl7core_store checks it against hl7core._core.abi_version())
+  m.attr("ABI_VERSION") = HL7C_ABI_VERSION;
+#ifdef HL7CORE_STORE_VERSION
+  m.attr("VERSION") = HL7CORE_STORE_VERSION;
+#else
+  m.attr("VERSION") = "0+unknown";
+#endif
   m.attr("HAS_DUCKDB") = hl7store_has_duckdb() != 0;
   m.attr("HAS_SQLITE") = hl7store_has_sqlite() != 0;
 

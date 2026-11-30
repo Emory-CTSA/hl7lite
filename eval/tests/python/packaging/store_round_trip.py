@@ -1,9 +1,11 @@
-"""Store wheel round trip (REQ-084, DES-059): clean_install_test.py runs this with `python -I` in a fresh venv that has the store
-wheel (tools/build_store_wheel.sh) installed, with no libduckdb on the loader path. argv: the site profile JSON, a work directory.
-For DuckDB and SQLite: a writer Session feeds a synthetic ADT stream (admission, update, merge, move) into a store, checkpoints,
-closes it; a new Session on the reopened file loads the checkpoint at the same position. libduckdb and libsqlite3 must be the
-copies the wheel bundles (hl7core.libs). One line out; exit 0 on pass."""
+"""Store wheel round trip (REQ-084, DES-059, ISS-561): clean_install_test.py runs this with `python -I` in a fresh venv that has
+`hl7core[store]` installed (the plain hl7core wheel plus the hl7core-store wheel of tools/build_store_wheel.sh), with no libduckdb on
+the loader path. argv: the site profile JSON, a work directory. For DuckDB and SQLite: a writer Session feeds a synthetic ADT stream
+(admission, update, merge, move) into a store, checkpoints, closes it; a new Session on the reopened file loads the checkpoint at
+the same position. libduckdb and libsqlite3 must be the copies the store wheel bundles (hl7core_store.libs). One line out; exit 0
+on pass."""
 # frugal: verifies REQ-084
+# frugal: verifies ISS-561
 import sys
 from pathlib import Path
 
@@ -59,7 +61,7 @@ def main():
     round_trip(site, store.SQLiteStore, work / "rt.sqlite")
     for lib in ("libduckdb", "libsqlite3"):
         paths = mapped(lib)
-        assert paths and all("hl7core.libs" in p for p in paths), (lib, paths)
+        assert paths and all("hl7core_store.libs" in p for p in paths), (lib, paths)
     print(f"store: duckdb + sqlite round trip ok; libduckdb from {Path(next(iter(mapped('libduckdb')))).parent.name}")
 
 

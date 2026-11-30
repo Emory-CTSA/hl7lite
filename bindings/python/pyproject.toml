@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=3.0,<4"]
+requires = ["scikit-build-core>=0.11", "nanobind>=3.0,<4"]   # 0.11: the template metadata provider (ISS-561)
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -8,14 +8,14 @@ version = "0.1.0"
 description = "Python binding for the hl7core C++ record core (DES-014)"
 requires-python = ">=3.9"
 dependencies = ["numpy"]
+# frugal: ISS-561  extras: test; store = the hl7core-store distribution (bindings/python-store: hl7core.store's adapters, libduckdb
+# and libsqlite3 bundled) at exactly this version (the template below), so `pip install hl7core[store]` adds it and this wheel stays
+# free of store code. `version` above is the one version source: hl7core-store reads it too.
+dynamic = ["optional-dependencies"]
 
-[project.optional-dependencies]
-test = ["pytest"]
-# REQ-084: hl7core.store (the ADT store adapters, extension hl7core._store) needs no Python package; it is compiled in only when the
-# build has HL7CORE_BUILD_STORE=ON. The store wheel (tools/build_store_wheel.sh: that define, then auditwheel repair, which bundles
-# libduckdb and libsqlite3) has it; the default wheel does not. A marker only: an extra adds Python requirements and cannot select
-# the store build of this distribution's own wheel (docs/HL7CORE_PY.md 3.7).
-store = []
+[tool.scikit-build.metadata.optional-dependencies]
+provider = "scikit_build_core.metadata.template"
+result = { test = ["pytest"], store = ["hl7core-store=={project[version]}"] }
 
 [tool.scikit-build]
 cmake.source-dir = "../.."

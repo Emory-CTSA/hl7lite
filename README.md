@@ -13,7 +13,7 @@ rules are site data. Architecture: `docs/ARCHITECTURE.md`; Python API: `docs/HL7
 
 # Building
 
-The Python package is built with scikit-build-core (venv first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`): `pip install bindings/python` (needs a C++ compiler, CMake).
+The Python package is built with scikit-build-core (venv first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`): `pip install bindings/python` (needs a C++ compiler, CMake). The ADT store adapters (`hl7core.store`, DuckDB and SQLite) are the separate distribution `hl7core-store` (`bindings/python-store`), installed by `pip install hl7core[store]`; `tools/build_store_wheel.sh --core OUT_DIR` builds both wheels locally (docs/HL7CORE_PY.md 3.7).
 
 # hl7lite (legacy)
 

@@ -397,7 +397,8 @@ placement holds; ISS-524) are gauges of the state after the last message, as are
 ISS-552). A `ParsePlanExtractor` opened on a site keeps its own ADT
 state: `reset_adt_state()` clears it, `reset_stream()` keeps it (ISS-532).
 
-ADT state persistence, Python API (REQ-084, DES-059). `hl7core.store` has the two adapters: `DuckDBStore(path)` and
+ADT state persistence, Python API (REQ-084, DES-059). `hl7core.store` (from `pip install hl7core[store]`, the `hl7core-store`
+distribution; install notes below) has the two adapters: `DuckDBStore(path)` and
 `SQLiteStore(path, busy_timeout_ms=10000)` (the file is created on first open and closed by `close()` or when the last reference
 goes; `HAS_DUCKDB` / `HAS_SQLITE` say which engines the build has). `store.close()` closes the database now; it is idempotent and
 raises `hl7core.Error` while any Session still has the store attached (detach with `attach_adt_store(None)` or drop the Session
@@ -466,19 +467,32 @@ with SQLiteStore("/var/lib/feeds/adt.sqlite") as st:
     s.adt_checkpoint()                                 # e.g. at shutdown
     s.attach_adt_store(None)                           # so the block's end can close the store
 ```
-Build: `hl7core._store` is compiled only with the CMake option `HL7CORE_BUILD_STORE` (on in the `dev` preset; each engine only
-where its library is found: `libsqlite3-dev`, and the DuckDB C library that `tools/migrate_setup.sh --store` puts in `~/.local`).
-The default wheel leaves it out. The store wheel: `tools/build_store_wheel.sh [-j N] [OUT_DIR]` (default `dist/store`) builds the
-default wheel with `-C cmake.define.HL7CORE_BUILD_STORE=ON` (both engines required) and runs `auditwheel repair`, which copies
-`libduckdb` and `libsqlite3` into `hl7core.libs/` and points `_store` at them, so the wheel needs neither library on the target
-(needs `pip install auditwheel patchelf`; env `DUCKDB_PREFIX`, default `~/.local`). Install it with `pip install <OUT_DIR>/hl7core-*.whl`.
-The wheel is about 23 MB (libduckdb is 69 MB uncompressed); its manylinux tag follows the build host's glibc (`manylinux_2_39`
-on the dev machine; a manylinux container gives an older one). The packaging test
-(`eval/perf/packaging_test.sh`) builds it, installs it in a fresh venv with no `LD_LIBRARY_PATH` and runs a DuckDB and a SQLite
-round trip on the bundled libraries (`eval/tests/python/packaging/store_round_trip.py`), and builds a store-enabled wheel from the
-sdist (which carries `tools/store`). The `store` extra stays a marker: an extra can only add Python requirements, and the store is
-compiled into this distribution's own wheel, so `pip install hl7core[store]` cannot select the store build. C callers use the same
-adapters through `hl7store/hl7store_c.h` (`hl7store_open_duckdb` / `hl7store_open_sqlite` fill an `hl7c_adt_store` table).
+Install (ISS-561): the adapters are a distribution of their own, `hl7core-store` (module `hl7core_store`, `bindings/python-store`),
+so the hl7core wheel carries no store code and stays small. `pip install hl7core[store]` installs both: the `store` extra requires
+`hl7core-store==<the same version>`, and `hl7core-store` requires `hl7core==<that version>` (one version source: `version` in
+`bindings/python/pyproject.toml`, which hl7core-store's pyproject reads). Import path: `hl7core.store`, which re-exports
+`hl7core_store`; without it, `import hl7core.store` raises `ImportError` naming `pip install hl7core[store]`. The extension
+`hl7core_store._store` links the hl7store adapters (`tools/store`), `libduckdb` and `libsqlite3`, and from hl7core only its headers:
+no libhl7core, so it holds no Session state, and a Session reaches a store only through the C ABI table `hl7c_adt_store` (the store's
+`_hl7c_adt_store` capsule). At import `hl7core_store` compares the `HL7C_ABI_VERSION` it was compiled with (`hl7core_store.ABI_VERSION`)
+with the running `hl7core._core.abi_version()` and raises `ImportError` with both numbers when they differ.
+Build: `tools/build_store_wheel.sh [-j N] [--core] [OUT_DIR]` (default `dist/store`) builds the `hl7core-store` wheel (both engines
+required) and runs `auditwheel repair`, which copies `libduckdb` and `libsqlite3` into `hl7core_store.libs/` and points `_store` at
+them, so the wheel needs neither library on the target (needs `pip install auditwheel patchelf`, scikit-build-core >= 0.11; env
+`DUCKDB_PREFIX`, default `~/.local`); it also writes the `hl7core-store` sdist (`tools/stage_sdist.py store`: `tools/store`,
+`store.cpp` and the few hl7core headers it uses, under `hl7src/`). `--core` adds the plain hl7core wheel and sdist, so
+`pip install --no-index --find-links <OUT_DIR> hl7core[store]` works offline. The store wheel is about 22 MB (libduckdb is 69 MB
+uncompressed; `_store` itself is under 0.4 MB); the plain hl7core wheel is unchanged. Tags follow ISS-486: the script builds the
+`cp312-abi3` fallback; the release's per-version wheels (cp312, cp313, cp314, and cp314t, free-threaded, which has no abi3) use
+`[tool.cibuildwheel]` of `bindings/python-store/pyproject.toml`, the same as hl7core's. The manylinux tag follows the build host's
+glibc (`manylinux_2_39` on the dev machine: development only; release containers are ISS-559). Dev tree: with the CMake option
+`HL7CORE_BUILD_STORE` (on in the `dev` preset; each engine only where its library is found: `libsqlite3-dev`, and the DuckDB C
+library that `tools/migrate_setup.sh --store` puts in `~/.local`) the build stages `<build>/python/hl7core_store` next to `hl7core`
+for pytest; it is never installed into the hl7core wheel. The packaging test (`eval/perf/packaging_test.sh`) builds both wheels,
+installs `hl7core[store]` offline from them in a fresh venv with no `LD_LIBRARY_PATH`, runs a DuckDB and a SQLite round trip on the
+bundled libraries (`eval/tests/python/packaging/store_round_trip.py`) and a faked ABI mismatch, checks that the plain wheel alone
+gives the `ImportError`, and builds both sdists to wheels. C callers use the same adapters through `hl7store/hl7store_c.h`
+(`hl7store_open_duckdb` / `hl7store_open_sqlite` fill an `hl7c_adt_store` table).
 No-pid policy (ISS-145, DV-12/DV-36, O-5): each observation needs a non-empty
 patient id from its OWN source (PID-3 via `pid_3` for sources 0/1; the OBX `mrn` code for source 2); one without (no PID
 segment, empty or `""` PID-3, unresolved recipe, OBX codes without an mrn) is not stored and is counted

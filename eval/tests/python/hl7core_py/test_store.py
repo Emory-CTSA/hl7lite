@@ -1,5 +1,5 @@
 """hl7core.store and the Session ADT store calls (REQ-084, DES-059; docs/HL7CORE_PY.md 3.7). Skips when this build has no
-hl7core._store (CMake option HL7CORE_BUILD_STORE off). A synthetic ADT stream (Emory site; admissions, moves, discharges, A13
+hl7core_store (the hl7core-store package, staged in the dev tree with the CMake option HL7CORE_BUILD_STORE; ISS-561). A synthetic ADT stream (Emory site; admissions, moves, discharges, A13
 cancels, A40/A42 merges, placeholder visits; the stream of eval/tests/store/adt_store_test.cpp)."""
 # frugal: verifies REQ-084
 import datetime as dt

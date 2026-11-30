@@ -2,14 +2,19 @@
 """Clean-install test (REQ-069, ISS-094). Terse output; exit 0 on pass.
 
 Steps: cmake install into a temp prefix -> C consumer via find_package(hl7core)
--> wheel + sdist (HL7CORE_PKG_OFFLINE=1: no index, host numpy via .pth) -> fresh venv: install wheel, import, use, ABI check
--> store wheel (REQ-084: tools/build_store_wheel.sh, libduckdb bundled; skipped with the reason when DuckDB, SQLite headers or
-auditwheel are missing): fresh venv, no LD_LIBRARY_PATH, DuckDB + SQLite round trip -> sdist -> wheel rebuild (and a store-enabled one).
+-> wheel + sdist (HL7CORE_PKG_OFFLINE=1: no index, host numpy via .pth) -> fresh venv: install wheel, import, use, ABI check,
+`import hl7core.store` fails with the install hint (no store code in the plain wheel)
+-> hl7core-store (REQ-084, ISS-561: tools/build_store_wheel.sh, its own wheel with libduckdb and libsqlite3 bundled, and its sdist;
+skipped with the reason when DuckDB, SQLite headers or auditwheel are missing): fresh venv, `pip install hl7core[store]` offline
+from the two local wheels, no LD_LIBRARY_PATH, DuckDB + SQLite round trip on the bundled libraries, a faked C ABI mismatch fails
+the import -> both sdists rebuild to wheels.
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools"))
+import stage_sdist  # noqa: E402  (tools/stage_sdist.py: the sdist trees of hl7core and hl7core-store; ISS-561)
 step_no = 0
 
 
@@ -27,27 +32,8 @@ def step(msg):
 
 
 def stage_sdist_tree(dst: Path):
-    """Self-contained source tree (the wheel project's cmake.source-dir is the repo root). tools/store: the ADT store adapters of a
-    store-enabled build (REQ-084; their tests, eval/tests/store, are built only with HL7CORE_BUILD_TESTS, never in a wheel)."""
-    for d in ("core", "cabi", "eval/benches/c", "cmake", "tools/store"):
-        top = ROOT / d
-
-        def skip(path, names, top=top):
-            # Only the top-level tests/bench/tools of each copied root go; the _bench extension's scan_c.h header
-            # (eval/benches/c/include/hl7core/eval/benches/c) stays. __pycache__ anywhere.
-            drop = {"__pycache__"} | ({"tests", "bench", "tools"} if Path(path) == top else set())
-            return [n for n in names if n in drop]
-
-        shutil.copytree(top, dst / d, ignore=skip)
-    shutil.copy(ROOT / "CMakeLists.txt", dst)
-    py = ROOT / "bindings/python"
-    for n in ("src", "hl7core"):
-        shutil.copytree(py / n, dst / n, ignore=shutil.ignore_patterns("__pycache__"))
-    pp = (py / "pyproject.toml").read_text().replace('cmake.source-dir = "../.."', 'cmake.source-dir = "."')
-    (dst / "pyproject.toml").write_text(pp)
-    (dst / "bindings/python").mkdir(parents=True)
-    shutil.copytree(py / "src", dst / "bindings/python/src")
-    (dst / "bindings/python/CMakeLists.txt").write_text((py / "CMakeLists.txt").read_text())
+    """hl7core's self-contained source tree (tools/stage_sdist.py core; ISS-561: no tools/store, the store is hl7core-store's)."""
+    stage_sdist.stage_core(dst)
 
 
 def abi_version() -> int:
@@ -79,6 +65,14 @@ def check_plain_include(prefix: Path, src: Path, obj: Path):
     run([cc, "-std=c11", "-Wall", "-Werror", f"-I{prefix / 'include'}", "-c", src, "-o", obj])
 
 
+def wheel_metadata(wheel: Path):
+    """The wheel's METADATA as an email.message.Message (Version, Requires-Dist, ...)."""
+    from email.parser import Parser
+    z = zipfile.ZipFile(wheel)
+    name = next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))
+    return Parser().parsestr(z.read(name).decode())
+
+
 # frugal: verifies ISS-313
 def check_wheel_contents(wheel: Path):
     """The wheel ships neither hl7core_bench nor hl7core_testing (nor the _bench / _testing extensions; ISS-347: both packages live
@@ -88,6 +82,15 @@ def check_wheel_contents(wheel: Path):
                                               "hl7core/_bench.", "hl7core/_testing."))]
     if bad:
         sys.exit(f"FAIL: wheel ships {bad[:3]}")
+    # frugal: verifies ISS-561  no store code in the plain wheel (hl7core.store only re-exports hl7core_store), and the extra pins it
+    store = [n for n in names if n.startswith(("hl7core/_store.", "hl7core.libs/", "hl7core_store"))]
+    if store:
+        sys.exit(f"FAIL: the plain wheel ships store code {store[:3]}")
+    meta = wheel_metadata(wheel)
+    pin = f"hl7core-store=={meta['Version']}"
+    if not any(r.replace(" ", "").startswith(pin + ";") and "extra==\"store\"" in r.replace(" ", "").replace("'", '"')
+               for r in meta.get_all("Requires-Dist") or []):
+        sys.exit(f"FAIL: the store extra does not require {pin}: {meta.get_all('Requires-Dist')}")
     if not any(n.startswith("hl7core/_core.") for n in names):
         sys.exit("FAIL: wheel has no hl7core/_core extension")
     check_abi3(wheel, names)
@@ -182,11 +185,19 @@ def store_unavailable():
 
 
 def has_store_engines(wheel: Path) -> bool:
-    """The wheel's hl7core/_store links both engines' libraries (hl7store leaves out an engine whose library it does not find)."""
+    """The wheel's hl7core_store/_store links both engines' libraries (hl7store leaves out an engine whose library it does not
+    find)."""
     z = zipfile.ZipFile(wheel)
-    so = [n for n in z.namelist() if n.startswith("hl7core/_store.")]
+    so = [n for n in z.namelist() if n.startswith("hl7core_store/_store.")]
     blob = z.read(so[0]) if so else b""
     return b"libduckdb" in blob and b"libsqlite3" in blob
+
+
+def host_numpy_pth(venv: Path):
+    """Offline: the host interpreter's numpy (and its site-packages) on the venv's path, through a .pth file."""
+    import numpy
+    site = next((venv / "lib").glob("python*/site-packages"))
+    (site / "host_numpy.pth").write_text(str(Path(numpy.__file__).parent.parent) + "\n")
 
 
 def fresh_venv(venv: Path, wheel: Path, offline: bool) -> Path:
@@ -195,51 +206,107 @@ def fresh_venv(venv: Path, wheel: Path, offline: bool) -> Path:
     vpy = venv / "bin/python"
     if offline:
         run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps", wheel])
-        import numpy
-        site = next((venv / "lib").glob("python*/site-packages"))
-        (site / "host_numpy.pth").write_text(str(Path(numpy.__file__).parent.parent) + "\n")
+        host_numpy_pth(venv)
     else:
         run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", wheel])
     return vpy
 
 
+# frugal: verifies ISS-561
+def check_no_store(vpy: Path, work: Path):
+    """The plain wheel: `import hl7core.store` raises ImportError naming `pip install hl7core[store]`."""
+    code = ("import sys\ntry:\n    import hl7core.store\nexcept ImportError as e:\n    assert 'pip install hl7core[store]' in str(e), e\n"
+            "    print('no store: ImportError:', str(e)[:60])\nelse:\n    sys.exit('import hl7core.store did not fail')")
+    print("    " + run([vpy, "-I", "-c", code], cwd=work).strip())
+
+
+def store_venv(venv: Path, links: Path) -> Path:
+    """A new venv with `pip install hl7core[store]` from the wheels in `links` only (no index; numpy from the host via .pth, which
+    pip counts as installed); -> its python"""
+    run([sys.executable, "-m", "venv", venv])
+    host_numpy_pth(venv)
+    vpy = venv / "bin/python"
+    run([vpy, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-index", "--find-links", links, "hl7core[store]"])
+    return vpy
+
+
+# the store package's C ABI check in an installed venv: a _core that reports another ABI fails `import hl7core.store` with both numbers
+ABI_MISMATCH = """import sys
+import hl7core._core as c
+real = c.abi_version()
+c.abi_version = lambda: real + 1
+try:
+    import hl7core.store
+except ImportError as e:
+    assert f"C ABI {real}" in str(e) and f"C ABI {real + 1}" in str(e), e
+    print("abi mismatch detected:", real, "vs", real + 1)
+else:
+    sys.exit("a faked C ABI mismatch was not detected")
+"""
+
+# both distributions installed at one version, hl7core.store re-exports hl7core_store
+VERSIONS = """from importlib.metadata import version, requires
+import hl7core, hl7core.store, hl7core_store
+v, vs = version("hl7core"), version("hl7core-store")
+assert v == vs and f"hl7core=={v}" in [r.replace(" ", "") for r in requires("hl7core-store")], (v, vs, requires("hl7core-store"))
+assert hl7core.store.DuckDBStore is hl7core_store.DuckDBStore and hl7core_store.ABI_VERSION == hl7core.ABI_VERSION
+print("hl7core", v, "+ hl7core-store", vs, "abi", hl7core_store.ABI_VERSION)
+"""
+
+
 # frugal: verifies REQ-084
-def check_store_wheel(work: Path, offline: bool):
-    """The store wheel (tools/build_store_wheel.sh): repaired (manylinux tag, hl7core.libs/libduckdb-*.so), installed in a fresh venv
-    and run with no LD_LIBRARY_PATH: a DuckDB and a SQLite round trip on the bundled libraries (store_round_trip.py)."""
+# frugal: verifies ISS-561
+def check_store_dist(work: Path, plain_wheel: Path):
+    """hl7core-store (tools/build_store_wheel.sh): a repaired wheel (manylinux tag, hl7core_store.libs/libduckdb-*.so, _store with
+    both engines, Requires-Dist hl7core==<same version>) and an sdist. A fresh venv gets `pip install hl7core[store]` offline from
+    the plain hl7core wheel and the store wheel, then runs with no LD_LIBRARY_PATH: versions and re-export, a DuckDB and a SQLite
+    round trip on the bundled libraries (store_round_trip.py), and a faked C ABI mismatch. -> the store sdist (None: skipped)."""
     why = store_unavailable()
     if why:
-        print(f"    SKIP store wheel: {why}")
-        return
-    out = work / "store_wheels"
+        print(f"    SKIP hl7core-store: {why}")
+        return None
+    out = work / "store_dist"
     run(["sh", ROOT / "tools/build_store_wheel.sh", out], env={**os.environ, "PYTHON": sys.executable,
                                                                "DUCKDB_PREFIX": str(duckdb_prefix())})
-    wheel = next(out.glob("hl7core-*.whl"))
+    wheel = next(out.glob("hl7core_store-*.whl"))
+    sdist = next(out.glob("hl7core_store-*.tar.gz"))
     names = zipfile.ZipFile(wheel).namelist()
-    if "manylinux" not in wheel.name or not any(n.startswith("hl7core.libs/libduckdb") for n in names) or not has_store_engines(wheel):
-        sys.exit(f"FAIL: store wheel: {wheel.name} (no manylinux tag, bundled libduckdb or _store with both engines)")
-    print(f"    {wheel.name} ({wheel.stat().st_size / 1e6:.1f} MB)")
-    vpy = fresh_venv(work / "venv_store", wheel, offline)
+    if ("manylinux" not in wheel.name or not any(n.startswith("hl7core_store.libs/libduckdb") for n in names)
+            or not has_store_engines(wheel) or any(n.startswith("hl7core/") for n in names)):
+        sys.exit(f"FAIL: store wheel: {wheel.name} (no manylinux tag, bundled libduckdb or _store with both engines; or hl7core/ files)")
+    if abi3_expected() and "-cp312-abi3-" not in wheel.name:
+        sys.exit(f"FAIL: store wheel tag is not cp312-abi3: {wheel.name}")
+    meta, core_meta = wheel_metadata(wheel), wheel_metadata(plain_wheel)
+    if meta["Version"] != core_meta["Version"] or f"hl7core=={core_meta['Version']}" not in [
+            r.replace(" ", "") for r in meta.get_all("Requires-Dist") or []]:
+        sys.exit(f"FAIL: hl7core-store {meta['Version']} does not pin hl7core=={core_meta['Version']}: {meta.get_all('Requires-Dist')}")
+    print(f"    {wheel.name} ({wheel.stat().st_size / 1e6:.1f} MB); plain {plain_wheel.name} "
+          f"({plain_wheel.stat().st_size / 1e6:.1f} MB)")
+    links = work / "links"
+    links.mkdir()
+    shutil.copy(wheel, links)
+    shutil.copy(plain_wheel, links)
+    vpy = store_venv(work / "venv_store", links)
     env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH")}
+    print("    " + run([vpy, "-I", "-c", VERSIONS], cwd=work, env=env).strip())
     rt = work / "store_rt"
     rt.mkdir()
     print("    " + run([vpy, "-I", ROOT / "eval/tests/python/packaging/store_round_trip.py", ROOT / "profiles/sites/emory.profile.json",
                         rt], cwd=work, env=env).strip())
+    print("    " + run([vpy, "-I", "-c", ABI_MISMATCH], cwd=work, env=env).strip())
+    return sdist
 
 
-# frugal: verifies REQ-084
+# frugal: verifies ISS-561
 def check_store_sdist(sdist: Path, work: Path):
-    """The sdist builds a store-enabled wheel (it carries tools/store): hl7core/_store with both engines."""
-    if store_unavailable():
-        return
+    """The hl7core-store sdist (tools/stage_sdist.py store) builds a wheel: hl7core_store/_store with both engines."""
     duck = duckdb_prefix()
     run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", work / "w3",
-         f"-Cbuild-dir={work / 'ssb'}", "-Ccmake.define.HL7CORE_BUILD_STORE=ON",
-         f"-Ccmake.define.HL7STORE_DUCKDB_INCLUDE_DIR={duck / 'include'}",
+         f"-Cbuild-dir={work / 'ssb'}", f"-Ccmake.define.HL7STORE_DUCKDB_INCLUDE_DIR={duck / 'include'}",
          f"-Ccmake.define.HL7STORE_DUCKDB_LIBRARY={duck / 'lib/libduckdb.so'}", sdist])
-    if not has_store_engines(next((work / "w3").glob("hl7core-*.whl"))):
-        sys.exit("FAIL: the sdist's store-enabled wheel has no hl7core/_store with both engines")
-    print("    sdist: store-enabled wheel ok")
+    if not has_store_engines(next((work / "w3").glob("hl7core_store-*.whl"))):
+        sys.exit("FAIL: the hl7core-store sdist's wheel has no hl7core_store/_store with both engines")
+    print(f"    {sdist.name}: wheel ok")
 
 
 def requested(argv=None) -> bool:
@@ -296,12 +363,8 @@ def main():
         wheel = next(wheels.glob("hl7core-*.whl"))
         check_wheel_contents(wheel)
         check_per_version(work)
-        tree = work / "sdist_tree"
-        stage_sdist_tree(tree)
-        r = run([sys.executable, "-c",
-                 "import sys;from scikit_build_core.build import build_sdist;print(build_sdist(sys.argv[1]))", sd],
-                cwd=tree)
-        sdist = sd / r.strip().splitlines()[-1]
+        r = run([sys.executable, ROOT / "tools/stage_sdist.py", "--sdist", "core", sd], cwd=work)   # ISS-561: one staging
+        sdist = Path(r.strip().splitlines()[-1])
 
         step("fresh venv: install wheel, import, use")
         # No index (HL7CORE_PKG_OFFLINE=1): install the wheel without deps; numpy comes from the host interpreter via a .pth file.
@@ -313,15 +376,18 @@ def main():
                    "print('hl7core', hl7core.__version__, 'abi', hl7core.ABI_VERSION, 'records', len(hl7core.record_names()))"],
                   cwd=work)
         print("    " + out.strip())
+        check_no_store(vpy, work)
         check_second_interpreter(wheel, work)
 
-        step("store wheel (bundled libduckdb): fresh venv, no loader path, DuckDB + SQLite round trip")
-        check_store_wheel(work, offline)
+        step("hl7core-store (bundled libduckdb): pip install hl7core[store] offline, no loader path, round trips, ABI check")
+        store_sdist = check_store_dist(work, wheel)
 
-        step("sdist rebuilds to a wheel (and to a store-enabled one)")
+        step("sdists rebuild to wheels (hl7core, hl7core-store)")
         run([sys.executable, "-m", "pip", "wheel", "--no-build-isolation", "--no-deps", "-q", "-w", work / "w2",
              f"-Cbuild-dir={work / 'sb'}", sdist])
-        check_store_sdist(sdist, work)
+        print(f"    {sdist.name}: wheel ok")
+        if store_sdist:
+            check_store_sdist(store_sdist, work)
         print("PASS")
     finally:
         if a.keep:

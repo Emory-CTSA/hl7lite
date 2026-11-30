@@ -30,7 +30,7 @@ if(NOT nanobind_DIR)
 endif()
 find_package(nanobind CONFIG REQUIRED)
 
-# One definition for _core, _testing, _bench and _store: nanobind shares the Batch type only between modules of identical flags.
+# One definition for _core, _testing and _bench: nanobind shares the Batch type only between modules of identical flags.
 # frugal: ISS-547  FREE_THREADED on every module (ignored by nanobind on a GIL interpreter): without it, importing any of them
 # re-enables the GIL for the whole process on a free-threaded CPython. The binding's thread rules: docs/HL7CORE_PY.md section 2, Threads.
 function(hl7core_nb_module name src)
@@ -58,14 +58,11 @@ if(HL7CORE_BUILD_BENCH)
     hl7core_nb_module(_bench src/bench.cpp)
     target_link_libraries(_bench PRIVATE hl7core_bench_c hl7core_split)   # ISS-409: HL7IO_SPLIT_* for scan_buffer
 endif()
-# frugal: REQ-084  hl7core._store (hl7core.store.DuckDBStore, SQLiteStore) over the hl7store C face: built and staged only when hl7store
-# is (HL7CORE_BUILD_STORE and at least one engine found, tools/store/CMakeLists.txt). The default wheel leaves it out (the option is
-# OFF there); the store wheel (tools/build_store_wheel.sh: -C cmake.define.HL7CORE_BUILD_STORE=ON, then auditwheel repair) installs
-# it with libduckdb and libsqlite3 bundled in hl7core.libs (docs/HL7CORE_PY.md 3.7).
+# frugal: ISS-561  the ADT store adapters (hl7core.store) are the separate distribution hl7core-store (module hl7core_store,
+# bindings/python-store). In the dev tree (HL7CORE_BUILD_STORE, with hl7store built) its CMake stages <build>/python/hl7core_store
+# next to hl7core for pytest and installs nothing, so the hl7core wheel never carries store code, whatever HL7CORE_BUILD_STORE says.
 if(TARGET hl7store)
-    hl7core_nb_module(_store src/store.cpp)
-    target_link_libraries(_store PRIVATE hl7store)
-    install(TARGETS _store DESTINATION hl7core)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/bindings/python-store ${CMAKE_CURRENT_BINARY_DIR}/store)
 endif()
 
 # Stage an importable package <build>/python/hl7core: symlinks to the package sources (edits are live) plus the built
@@ -100,9 +97,6 @@ endif()
 if(HL7CORE_BUILD_TESTS)
     list(APPEND _stage_targets _testing)
 endif()
-if(TARGET _store)
-    list(APPEND _stage_targets _store)
-endif()
 foreach(_t IN LISTS _stage_targets)
     set_target_properties(${_t} PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${HL7CORE_PY_STAGE})
 endforeach()
@@ -116,7 +110,8 @@ endif()
 foreach(_t IN ITEMS _core _bench _testing _store)
     file(GLOB _old ${HL7CORE_PY_STAGE}/${_t}.*${CMAKE_SHARED_MODULE_SUFFIX})
     foreach(_f IN LISTS _old)
-        if(NOT _f STREQUAL "${HL7CORE_PY_STAGE}/${_t}${_keep_suffix}" OR NOT TARGET ${_t})   # frugal: REQ-084  or no longer built
+        # frugal: REQ-084  or no longer built; frugal: ISS-561  hl7core/_store is gone for good (now hl7core_store/_store)
+        if(NOT _f STREQUAL "${HL7CORE_PY_STAGE}/${_t}${_keep_suffix}" OR NOT TARGET ${_t} OR _t STREQUAL "_store")
             file(REMOVE ${_f})
         endif()
     endforeach()
