@@ -21,4 +21,13 @@ comparable to this one's except as ratios measured on that machine (see machines
 
 ## Records from this machine
 - `eval/benches/results/ledger.jsonl` rows carry this machine's `machine.cpu_model`; `eval/benches/results/gates.jsonl` lines too.
-- TODO: list result files as they are produced; archive build/meas and tmp text here before leaving the machine.
+- Phase E timing, 2026-11-29 (all in `eval/benches/results/`; summary in `docs/history/2026-11-21-phase-e-review-fixes.md`):
+  - item gates ISS-415, ISS-436, ISS-416 and the phase D -> E pstat record: `gates.jsonl` lines of 2026-11-29;
+  - benchmark run t4: `operations_class_t4.md` and `operations_class_t4_{get_large,validate,get_py,tree}.json` (+ `.equiv.json`);
+  - REQ-034: `req034_2026-11-29.json`; REQ-083: `req034_py_2026-11-29_recheck.json`, `req083_2026-11-29_quiet.json`,
+    `req083_lab_2026-11-29.md`, `req034_083_2026-11-29.md`;
+  - ISS-220 kernel record: `kernel_2026-11-29_v3.jsonl`, `kernel_2026-11-29_v2.jsonl` (tables in `docs/KERNEL_SELECTION.md`).
+- Host load observed 2026-11-29: the busy limit for benchmark runs (0.25 x 7 other CPUs = 1.75) was exceeded for most of the
+  night (3.0-4.6 busy from outside the container); quiet windows came after 6-30 min of waiting and lasted minutes. Gate pairs
+  saw 3-33% busy. Plan timing in short windows and re-run rows whose ratios disagree between runs.
+- TODO: archive build/meas and tmp text here before leaving the machine.
