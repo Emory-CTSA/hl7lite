@@ -3,6 +3,8 @@
 #include "batch_pool.hpp"
 
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -55,6 +57,20 @@ void scrub(Column& c) noexcept {
     for (Column& ch : c.children) scrub(ch);
 }
 
+// frugal: ISS-568  debug and ASan builds: a table give() skips (no rows, no run open) must already be as scrub() leaves it: every
+// column (and child) with no values and empty buffers, offsets {0} or none. A table that fails this was changed without
+// RecordBatch::written_ being set (a writer that misses it) and would go back to the pool unreset: abort.
+#if !defined(NDEBUG) || defined(HL7CORE_POOL_ASAN)
+#define HL7CORE_POOL_CHECK_EMPTY 1
+bool is_reset(const Column& c) noexcept {
+  if (c.length != 0 || !c.validity.empty() || !c.data.empty() || c.offsets.size() > 1) return false;
+  if (!c.offsets.empty() && c.offsets[0] != 0) return false;
+  for (const Column& ch : c.children)
+    if (!is_reset(ch)) return false;
+  return true;
+}
+#endif
+
 std::size_t capacity_bytes(const std::vector<Column>& cols) noexcept {
   std::size_t n = 0;
   for (const Column& c : cols)
@@ -70,8 +86,10 @@ std::uint64_t RecordBatch::stamp_epoch() noexcept {
   return epoch_ = n.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
+// frugal: ISS-568  a batch never written (no rows, no run open, no cell appended) hands its table back as already reset (empty: give
+// skips the scrub walk)
 void RecordBatch::release() noexcept {
-  home_->give(slot_, std::move(cols_), oversized_);
+  home_->give(slot_, std::move(cols_), oversized_, rows_ == 0 && run_token_ == 0 && run_cols_.empty() && !written_);
   oversized_ = false;
   home_.reset();
 }
@@ -87,6 +105,7 @@ RecordBatch& RecordBatch::operator=(RecordBatch&& o) noexcept {
     home_ = std::move(o.home_);
     slot_ = o.slot_;
     oversized_ = o.oversized_;
+    written_ = o.written_;   // frugal: ISS-568
     epoch_ = 0;   // frugal: ISS-404  the columns are another batch's: no run a writer opened here is valid
   }
   return *this;
@@ -95,7 +114,7 @@ RecordBatch& RecordBatch::operator=(RecordBatch&& o) noexcept {
 RecordBatch BatchPool::make(const std::shared_ptr<BatchPool>& p, std::uint32_t s, int kind, const RecordBatch* like) {
   std::vector<Column> cols;
   {
-    std::lock_guard<std::mutex> g(p->mu_);
+    std::lock_guard g(p->mu_);
     cols.swap(p->spare_[s]);
   }
   const bool hit = !cols.empty();
@@ -107,11 +126,26 @@ RecordBatch BatchPool::make(const std::shared_ptr<BatchPool>& p, std::uint32_t s
   return b;
 }
 
-void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols, bool oversized) noexcept {
+// frugal: ISS-568  empty (a batch with no rows, no run open and no cell ever written): no scrub walk. S6 (ISS-397) holds without it: take() trims every run
+// column to rows() = 0 (trim_runs), a failed store's cut zeroes the bytes it drops (OpenRowsGuard / discard_open_rows, ISS-270,
+// ISS-565), and bytes past size() are zero by the ISS-563 invariant, so a closed 0-row table holds no readable value; its sizes are
+// already scrub()'s (no values, empty buffers, offsets {0}). At group 1 most of a take's tables are empty: the walk over their
+// columns was 4-5% of the instructions per message (eval/benches/results/iss567-568-profile-2026-11-30.md).
+void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols, bool oversized, bool empty) noexcept {
   std::vector<Column> drop;   // freed after the lock
-  for (Column& c : cols) scrub(c);
+  if (!empty) {
+    for (Column& c : cols) scrub(c);
+  } else {
+#ifdef HL7CORE_POOL_CHECK_EMPTY
+    for (const Column& c : cols)
+      if (!is_reset(c)) {
+        std::fputs("hl7core: BatchPool::give: an unwritten batch holds values (a writer missed written_)\n", stderr);
+        std::abort();
+      }
+#endif
+  }
   {
-    std::lock_guard<std::mutex> g(mu_);
+    std::lock_guard g(mu_);
     if (closed_ || oversized) {   // close() emptied spare_: a batch freed after its builder must not index it; oversized (ISS-397): not kept
       drop = std::move(cols);
       return;
@@ -134,7 +168,7 @@ void BatchPool::give(std::uint32_t s, std::vector<Column>&& cols, bool oversized
 void BatchPool::close() noexcept {
   std::vector<std::vector<Column>> drop;
   {
-    std::lock_guard<std::mutex> g(mu_);
+    std::lock_guard g(mu_);
     closed_ = true;
     for (auto& sp : spare_) poison(sp, false);
     drop.swap(spare_);

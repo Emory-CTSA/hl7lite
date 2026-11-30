@@ -244,11 +244,12 @@ class RecordBatch {
   // frugal: ISS-237  a batch from a builder's take() is linked to the builder's pool: when it is destroyed (or assigned over) its
   // columns go back there for a later take() to reuse. A move carries the link; a copy is a plain, unlinked batch.
   // frugal: ISS-300  the run-column list goes with the token
-  RecordBatch(const RecordBatch& o) : cols_(o.cols_), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), run_cols_(o.run_cols_) {}
+  RecordBatch(const RecordBatch& o)
+      : cols_(o.cols_), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), run_cols_(o.run_cols_), written_(o.written_) {}
   RecordBatch(RecordBatch&& o) noexcept
       : cols_(std::move(o.cols_)), rows_(o.rows_), kind_(o.kind_), run_token_(o.run_token_), run_cols_(std::move(o.run_cols_)),
         home_(std::move(o.home_)), slot_(o.slot_),
-        oversized_(o.oversized_) {}
+        oversized_(o.oversized_), written_(o.written_) {}
   RecordBatch& operator=(const RecordBatch& o) {
     if (this != &o) *this = RecordBatch(o);
     return *this;
@@ -418,6 +419,11 @@ class RecordBatch {
   void release() noexcept;   // columns back to home_ (batch_pool.cpp)
   void trim_run_cols() noexcept;   // frugal: ISS-300  the listed run columns cut back to rows(), the list cleared
   void open_check(std::size_t c) const;   // frugal: ISS-300  open_run's debug checks
+  // frugal: ISS-568  column c for a writer: marks the batch written (one plain store; see written_)
+  Column& wcol(std::size_t c) {
+    written_ = true;
+    return cols_.at(c);
+  }
   static void reserve_like(Column& c, const Column& o) {
     c.validity.reserve(o.validity.size());
     c.data.reserve(o.data.size());
@@ -433,6 +439,10 @@ class RecordBatch {
   std::shared_ptr<BatchPool> home_;   // frugal: ISS-237  the pool the columns go back to (null: freed)
   std::uint32_t slot_ = 0;
   bool oversized_ = false;
+  // frugal: ISS-568  set by every member that puts a value into a column (the appenders, list pushes, run and extras opens), never
+  // cleared: a batch from the pool starts false. release() lets give() skip the scrub walk only for a batch never written (a 0-row
+  // batch whose cells were appended without end_row and then dropped is scrubbed like any other).
+  bool written_ = false;
 };
 
 }  // namespace hl7core

@@ -350,27 +350,27 @@ RecordBatch::RecordBatch(int kind, ReserveHint hint) : kind_(kind) {
   for (std::size_t i = 0; i < k.column_count; ++i) cols_.push_back(make_column(k.columns[i], hint));
 }
 
-void RecordBatch::append_null(std::size_t c) { put_null(cols_.at(c), c); }
-void RecordBatch::append_int(std::size_t c, std::int64_t v) { put_int(cols_.at(c), c, v); }
-void RecordBatch::append_f64(std::size_t c, double v) { put_f64(cols_.at(c), c, v); }
-void RecordBatch::append_bytes(std::size_t c, std::string_view v) { put_bytes(cols_.at(c), c, v); }
+void RecordBatch::append_null(std::size_t c) { put_null(wcol(c), c); }
+void RecordBatch::append_int(std::size_t c, std::int64_t v) { put_int(wcol(c), c, v); }
+void RecordBatch::append_f64(std::size_t c, double v) { put_f64(wcol(c), c, v); }
+void RecordBatch::append_bytes(std::size_t c, std::string_view v) { put_bytes(wcol(c), c, v); }
 // frugal: ISS-151
-void RecordBatch::append_bytes_trusted(std::size_t c, std::string_view v) { put_bytes(cols_.at(c), c, v, false); }
+void RecordBatch::append_bytes_trusted(std::size_t c, std::string_view v) { put_bytes(wcol(c), c, v, false); }
 
-void RecordBatch::append_i16(std::size_t c, std::int16_t v) { put_typed(cols_.at(c), c, HL7C_T_INT16, v); }
-void RecordBatch::append_u16(std::size_t c, std::uint16_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT16, v); }
-void RecordBatch::append_i32(std::size_t c, std::int32_t v) { put_typed(cols_.at(c), c, HL7C_T_INT32, v); }
+void RecordBatch::append_i16(std::size_t c, std::int16_t v) { put_typed(wcol(c), c, HL7C_T_INT16, v); }
+void RecordBatch::append_u16(std::size_t c, std::uint16_t v) { put_typed(wcol(c), c, HL7C_T_UINT16, v); }
+void RecordBatch::append_i32(std::size_t c, std::int32_t v) { put_typed(wcol(c), c, HL7C_T_INT32, v); }
 // frugal: ISS-212
-void RecordBatch::append_u32(std::size_t c, std::uint32_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT32, v); }
-void RecordBatch::append_f32(std::size_t c, float v) { put_typed(cols_.at(c), c, HL7C_T_FLOAT32, v); }
-void RecordBatch::append_u8(std::size_t c, std::uint8_t v) { put_typed(cols_.at(c), c, HL7C_T_UINT8, v); }
+void RecordBatch::append_u32(std::size_t c, std::uint32_t v) { put_typed(wcol(c), c, HL7C_T_UINT32, v); }
+void RecordBatch::append_f32(std::size_t c, float v) { put_typed(wcol(c), c, HL7C_T_FLOAT32, v); }
+void RecordBatch::append_u8(std::size_t c, std::uint8_t v) { put_typed(wcol(c), c, HL7C_T_UINT8, v); }
 // frugal: ISS-097
-void RecordBatch::append_i64(std::size_t c, std::int64_t v) { put_typed(cols_.at(c), c, HL7C_T_INT64, v); }
+void RecordBatch::append_i64(std::size_t c, std::int64_t v) { put_typed(wcol(c), c, HL7C_T_INT64, v); }
 
 // frugal: ISS-078
 void RecordBatch::append_dec(std::size_t c, std::int64_t mantissa, std::int8_t scale) {
-  Column& a = cols_.at(c);
-  Column& s = cols_.at(c + 1);
+  Column& a = wcol(c);
+  Column& s = wcol(c + 1);
   need(a, c, HL7C_T_INT64), need(s, c + 1, HL7C_T_INT8);
   put_typed(a, c, HL7C_T_INT64, mantissa);
   put_typed(s, c + 1, HL7C_T_INT8, scale);
@@ -378,9 +378,9 @@ void RecordBatch::append_dec(std::size_t c, std::int64_t mantissa, std::int8_t s
 
 // frugal: REQ-062
 void RecordBatch::append_dt(std::size_t c, std::int64_t utc_ns, std::uint8_t precision, std::int16_t zone_min) {
-  Column& a = cols_.at(c);
-  Column& b = cols_.at(c + 1);
-  Column& z = cols_.at(c + 2);
+  Column& a = wcol(c);
+  Column& b = wcol(c + 1);
+  Column& z = wcol(c + 2);
   need(a, c, HL7C_T_TIMESTAMP_NS), need(b, c + 1, HL7C_T_UINT8), need(z, c + 2, HL7C_T_INT16);
   if (zone_min < -1440 || zone_min > 1440) bad("zone minutes out of range", c + 2);
   put_typed(a, c, HL7C_T_TIMESTAMP_NS, utc_ns);
@@ -390,9 +390,9 @@ void RecordBatch::append_dt(std::size_t c, std::int64_t utc_ns, std::uint8_t pre
 
 // frugal: REQ-062
 void RecordBatch::append_tod(std::size_t c, std::int64_t ns, std::uint8_t precision, std::int16_t zone_min) {
-  Column& a = cols_.at(c);
-  Column& b = cols_.at(c + 1);
-  Column& z = cols_.at(c + 2);
+  Column& a = wcol(c);
+  Column& b = wcol(c + 1);
+  Column& z = wcol(c + 2);
   need(a, c, HL7C_T_INT64), need(b, c + 1, HL7C_T_UINT8), need(z, c + 2, HL7C_T_INT16);
   if (ns < 0 || ns >= 86'400'000'000'000LL) bad("time of day out of range", c);
   if (zone_min < -1440 || zone_min > 1440) bad("zone minutes out of range", c + 2);
@@ -403,8 +403,8 @@ void RecordBatch::append_tod(std::size_t c, std::int64_t ns, std::uint8_t precis
 
 // frugal: REQ-062
 void RecordBatch::append_code(std::size_t c, std::uint32_t index, std::string_view raw) {
-  Column& a = cols_.at(c);
-  Column& r = cols_.at(c + 1);
+  Column& a = wcol(c);
+  Column& r = wcol(c + 1);
   if (a.desc.type != HL7C_T_UINT8 && a.desc.type != HL7C_T_UINT16) bad("code index column is not uint8/uint16", c);
   need(r, c + 1, HL7C_T_STRING);
   if (index > (a.desc.type == HL7C_T_UINT8 ? UINT8_MAX : UINT16_MAX)) bad("code index does not fit the column type", c);
@@ -417,16 +417,16 @@ void RecordBatch::append_code(std::size_t c, std::uint32_t index, std::string_vi
 
 void RecordBatch::append_tri(std::size_t c, std::uint8_t v) {
   if (v > 2) bad("tri-state value above 2", c);
-  put_typed(cols_.at(c), c, HL7C_T_UINT8, v);
+  put_typed(wcol(c), c, HL7C_T_UINT8, v);
 }
 
 // frugal: REQ-062
 // frugal: ISS-232  SN.3 separator column (c + 2) between the numbers
 void RecordBatch::append_cmp(std::size_t c, std::uint8_t op, std::optional<float> n1, std::optional<std::uint8_t> sep, std::optional<float> n2) {
-  Column& a = cols_.at(c);
-  Column& x = cols_.at(c + 1);
-  Column& s = cols_.at(c + 2);
-  Column& y = cols_.at(c + 3);
+  Column& a = wcol(c);
+  Column& x = wcol(c + 1);
+  Column& s = wcol(c + 2);
+  Column& y = wcol(c + 3);
   need(a, c, HL7C_T_UINT8), need(x, c + 1, HL7C_T_FLOAT32), need(s, c + 2, HL7C_T_UINT8), need(y, c + 3, HL7C_T_FLOAT32);
   if ((!n1 && !x.desc.nullable) || (!n2 && !y.desc.nullable)) bad("absent number in a non-nullable column", c + 1);
   if (!sep && !s.desc.nullable) bad("absent separator in a non-nullable column", c + 2);
@@ -439,24 +439,24 @@ void RecordBatch::append_cmp(std::size_t c, std::uint8_t op, std::optional<float
 }
 
 void RecordBatch::list_push_int(std::size_t c, std::int64_t v) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_int(col.children[0], c, v);
 }
 void RecordBatch::list_push_f64(std::size_t c, double v) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_f64(col.children[0], c, v);
 }
 void RecordBatch::list_push_f32(std::size_t c, float v) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_typed(col.children[0], c, HL7C_T_FLOAT32, v);
 }
 // frugal: ISS-152  the item column is never nullable (kItemTemplate), so no validity bits; the bytes are float-aligned (only
 // 4-byte items in a heap buffer)
 float* RecordBatch::list_grow_f32(std::size_t c, std::size_t n) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   Column& it = col.children[0];
   if (it.desc.type != HL7C_T_FLOAT32) bad("column type does not match the typed appender", c);
@@ -466,7 +466,7 @@ float* RecordBatch::list_grow_f32(std::size_t c, std::size_t n) {
   return reinterpret_cast<float*>(it.data.data() + at);
 }
 void RecordBatch::list_trim_f32(std::size_t c, std::size_t k) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   Column& it = col.children[0];
   if (it.desc.type != HL7C_T_FLOAT32) bad("column type does not match the typed appender", c);
@@ -475,12 +475,12 @@ void RecordBatch::list_trim_f32(std::size_t c, std::size_t k) {
   it.length -= static_cast<std::int64_t>(k);
 }
 void RecordBatch::list_push_i32(std::size_t c, std::int32_t v) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_typed(col.children[0], c, HL7C_T_INT32, v);
 }
 void RecordBatch::list_push_bytes(std::size_t c, std::string_view v) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST) bad("not a list column", c);
   put_bytes(col.children[0], c, v);
 }
@@ -516,16 +516,16 @@ static_assert(schema::extra_columns[6].type == HL7C_T_BYTES && !schema::extra_co
 void RecordBatch::list_push_extra(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                                   std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
                                   std::string_view raw) {
-  push_extra(cols_.at(c), c, segment, set_id, field, repetition, component, subcomponent, raw, true);
+  push_extra(wcol(c), c, segment, set_id, field, repetition, component, subcomponent, raw, true);
 }
 // frugal: ISS-236
 void RecordBatch::list_push_extra_trusted(std::size_t c, std::string_view segment, std::int32_t set_id, std::int32_t field,
                                           std::int32_t repetition, std::int32_t component, std::int32_t subcomponent,
                                           std::string_view raw) {
-  push_extra(cols_.at(c), c, segment, set_id, field, repetition, component, subcomponent, raw, false);
+  push_extra(wcol(c), c, segment, set_id, field, repetition, component, subcomponent, raw, false);
 }
 void RecordBatch::end_list(std::size_t c) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type != HL7C_T_LIST && col.desc.type != HL7C_T_EXTRAS) bad("not a list column", c);
   assert(exact_buffers(col));   // frugal: ISS-273
   push_validity(col, true);
@@ -540,11 +540,11 @@ void RecordBatch::end_row() {
 }
 
 // frugal: ISS-153
-void RecordBatch::append_null_repeat(std::size_t c, std::size_t n) { put_null_n(cols_.at(c), c, n); }
-void RecordBatch::append_int_repeat(std::size_t c, std::int64_t v, std::size_t n) { put_int_n(cols_.at(c), c, v, n); }
-void RecordBatch::append_bytes_repeat(std::size_t c, std::string_view v, std::size_t n) { put_bytes_n(cols_.at(c), c, v, n, true); }
+void RecordBatch::append_null_repeat(std::size_t c, std::size_t n) { put_null_n(wcol(c), c, n); }
+void RecordBatch::append_int_repeat(std::size_t c, std::int64_t v, std::size_t n) { put_int_n(wcol(c), c, v, n); }
+void RecordBatch::append_bytes_repeat(std::size_t c, std::string_view v, std::size_t n) { put_bytes_n(wcol(c), c, v, n, true); }
 void RecordBatch::append_bytes_repeat_trusted(std::size_t c, std::string_view v, std::size_t n) {
-  put_bytes_n(cols_.at(c), c, v, n, false);
+  put_bytes_n(wcol(c), c, v, n, false);
 }
 
 namespace {
@@ -579,7 +579,7 @@ void copy_elems(Column& ch, std::size_t lo, std::size_t k) {
 
 // frugal: ISS-230
 void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   if (col.desc.type == HL7C_T_EXTRAS) bad("repeat of an extras column", c);
   assert(exact_buffers(col));   // frugal: ISS-273
   if (col.length == 0) bad("repeat of a column with no value", c);
@@ -634,8 +634,8 @@ void RecordBatch::append_last_repeat(std::size_t c, std::size_t n) {
 
 // frugal: ISS-234
 void RecordBatch::append_copy_last(std::size_t dst, std::size_t src, std::size_t n) {
-  Column& s = cols_.at(src);
-  Column& d = cols_.at(dst);
+  Column& s = wcol(src);
+  Column& d = wcol(dst);
   const hl7c_type t = s.desc.type;
   if (t != d.desc.type || is_varlen(t) || t == HL7C_T_LIST || t == HL7C_T_EXTRAS) bad("copy between columns of another or variable-width type", dst);
   if (s.length == 0) bad("copy from a column with no value", src);
@@ -667,7 +667,7 @@ void RunCol::grow(std::size_t need) {
 // frugal: ISS-161  validity to ceil((length + n) / 8) bytes (new bits 0, push_validity's invariant), fixed-width data to
 // (length + n) zeroed slots, string offsets to length + n + 1 and data to its size + bytes
 RunCol RecordBatch::run_open(std::size_t c, std::size_t n, std::size_t bytes) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);
   const hl7c_type t = col.desc.type;
   if (t == HL7C_T_LIST || t == HL7C_T_EXTRAS) bad("run write into a list column", c);
   RunCol r;

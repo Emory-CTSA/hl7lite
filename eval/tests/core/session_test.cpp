@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -4541,13 +4542,18 @@ std::size_t col_capacity(const RecordBatch& b) {
   for (std::size_t i = 0; i < b.column_count(); ++i) n += b.column(i).data.capacity() + b.column(i).offsets.capacity();
   return n;
 }
+// ISS-568: give() walks (scrubs) only a table with rows: the white-box fills below close their poked cells as n rows of every column
+void close_fake_rows(RecordBatch& b, std::int64_t n) {
+  for (std::size_t i = 0; i < b.column_count(); ++i) const_cast<Column&>(b.column(i)).length = n;
+  b.end_rows(static_cast<std::size_t>(n));
+}
 }  // namespace
 
 // ISS-397 (b): a batch table far over the slot's running typical capacity is freed, not kept as the spare.
 // frugal: verifies ISS-397
 TEST_CASE("batch pool: an outlier table is not kept as the spare", "[bed_rows][iss397]") {
   auto pool = std::make_shared<BatchPool>(1);
-  auto grow = [](RecordBatch& b, std::size_t n) { const_cast<Column&>(b.column(0)).data.resize(n); };
+  auto grow = [](RecordBatch& b, std::size_t n) { const_cast<Column&>(b.column(0)).data.resize(n), close_fake_rows(b, 1); };
   std::size_t small_cap = 0;
   {
     RecordBatch s = BatchPool::make(pool, 0, 0, nullptr);
@@ -4577,6 +4583,7 @@ TEST_CASE("batch pool: a returned table is zeroed", "[bed_rows][iss397]") {
     RecordBatch b = BatchPool::make(pool, 0, 0, nullptr);
     Column& c = const_cast<Column&>(b.column(0));
     c.data.assign(64, 0xAB);
+    close_fake_rows(b, 1);
   }
   RecordBatch next = BatchPool::make(pool, 0, 0, nullptr);   // the spare (rows reset, buffers kept)
   Column& c = const_cast<Column&>(next.column(0));
@@ -4608,6 +4615,7 @@ TEST_CASE("batch pool: a returned table comes back reset and zeroed, children an
     ch.length = 5;
     ch.data.assign(bytes / 2, 0xCD);
     ch.offsets.assign({0, static_cast<std::int64_t>(bytes / 2)});
+    close_fake_rows(b, 2);
   };
   auto check_reset = [](const Column& c) {
     CHECK(c.length == 0);
@@ -4640,6 +4648,126 @@ TEST_CASE("batch pool: a returned table comes back reset and zeroed, children an
   check_reset(c);
   CHECK(all_zero(c, 64));
   CHECK(all_zero(c.children[0], 32));
+}
+
+// ISS-568: give() skips the scrub walk only for a batch never written. A table whose rows were written through the appenders and
+// then discarded (an open row cut by discard_open_rows, the OpenRowsGuard path; closed rows cut by truncate_rows(0), a failed
+// message) comes back reset, and no byte of the discarded values is readable in the reused spare (S6).
+// frugal: verifies ISS-568
+TEST_CASE("batch pool: a 0-row table whose rows were written and discarded comes back reset and zeroed", "[bed_rows][iss397][iss568]") {
+  const int kind = HL7C_RECORD_MESSAGE_ERROR;   // string and integer columns only
+  auto write_row = [](RecordBatch& b) {
+    for (std::size_t i = 0; i < b.column_count(); ++i) {
+      const hl7c_type t = b.column(i).desc.type;
+      if (t == HL7C_T_STRING) b.append_bytes(i, "SECRET-0123456789-ABCDEFGHIJ");
+      else if (t == HL7C_T_BOOL) b.append_int(i, 1);
+      else b.append_int(i, 0x5A5A5A);
+    }
+  };
+  for (const bool closed : {false, true}) {
+    CAPTURE(closed);
+    auto pool = std::make_shared<BatchPool>(1);
+    std::vector<std::size_t> used;   // bytes each column's data held before the cut
+    {
+      RecordBatch b = BatchPool::make(pool, 0, kind, nullptr);
+      write_row(b);
+      if (closed) {
+        b.end_row();
+        write_row(b);
+        b.end_row();
+        write_row(b);   // and an open row
+        REQUIRE(b.rows() == 2);
+      }
+      for (std::size_t i = 0; i < b.column_count(); ++i) used.push_back(b.column(i).data.size());
+      if (closed) b.truncate_rows(0);
+      else b.discard_open_rows();
+      REQUIRE(b.rows() == 0);
+    }   // given back with 0 rows: no scrub walk
+    const RecordBatch next = BatchPool::make(pool, 0, kind, nullptr);   // the spare
+    REQUIRE(next.column_count() == used.size());
+    for (std::size_t i = 0; i < next.column_count(); ++i) {
+      CAPTURE(i);
+      const Column& c = next.column(i);
+      CHECK(c.length == 0);
+      CHECK(c.validity.empty());
+      CHECK(c.data.empty());
+      CHECK(c.offsets.size() <= 1);
+      if (!c.offsets.empty()) CHECK(c.offsets[0] == 0);
+      REQUIRE(used[i] > 0);
+      REQUIRE(c.data.capacity() >= used[i]);
+      bool zero = true;
+      for (std::size_t k = 0; k < used[i]; ++k) zero = zero && c.data.data()[k] == 0;
+      CHECK(zero);
+    }
+  }
+}
+
+// ISS-568: a C++ caller appends cells to a batch from take() and drops it without end_row (rows() stays 0). The batch is marked
+// written, so give() scrubs it: the take() that hands the table out again gets it reset, the dropped cells' bytes zero. (Without
+// the written flag the table went back unscrubbed: the debug/ASan check aborts, a release build hands out a non-reset table.)
+// frugal: verifies ISS-568
+TEST_CASE("batch pool: a taken batch dropped with cells but no end_row comes back reset and zeroed", "[bed_rows][iss397][iss568]") {
+  Session s(emory());
+  std::vector<std::size_t> used;
+  {
+    SessionOutputs o = s.take();
+    RecordBatch& b = o.message_error;   // string and integer columns only
+    for (std::size_t i = 0; i < b.column_count(); ++i) {
+      const hl7c_type t = b.column(i).desc.type;
+      if (t == HL7C_T_STRING) b.append_bytes(i, "SECRET-0123456789-ABCDEFGHIJ");
+      else b.append_int(i, t == HL7C_T_BOOL ? 1 : 0x5A5A5A);
+      used.push_back(b.column(i).data.size());
+    }
+    REQUIRE(b.rows() == 0);
+  }   // dropped with an open row: back to the pool's message_error slot
+  s.take();   // the session's next batches come from the pool: message_error is the dropped table
+  const SessionOutputs o = s.take();
+  const RecordBatch& b = o.message_error;
+  REQUIRE(b.column_count() == used.size());
+  CHECK(b.rows() == 0);
+  for (std::size_t i = 0; i < b.column_count(); ++i) {
+    CAPTURE(i);
+    const Column& c = b.column(i);
+    CHECK(c.length == 0);
+    CHECK(c.validity.empty());
+    CHECK(c.data.empty());
+    CHECK(c.offsets.size() <= 1);
+    if (!c.offsets.empty()) CHECK(c.offsets[0] == 0);
+    REQUIRE(used[i] > 0);
+    REQUIRE(c.data.capacity() >= used[i]);   // the same table (its buffers kept)
+    bool zero = true;
+    for (std::size_t k = 0; k < used[i]; ++k) zero = zero && c.data.data()[k] == 0;
+    CHECK(zero);
+  }
+}
+
+// ISS-568: the pool's lock (a flag in place of std::mutex): threads making and giving back tables of one slot at once, with rows
+// and without, always get a reset table (run under TSan by the sanitizer matrix).
+// frugal: verifies ISS-568
+TEST_CASE("batch pool: concurrent make and give on one slot", "[bed_rows][iss237][iss568]") {
+  auto pool = std::make_shared<BatchPool>(1);
+  constexpr int kThreads = 4, kIters = 2000;
+  std::atomic<int> bad{0};
+  std::vector<std::thread> th;
+  for (int t = 0; t < kThreads; ++t)
+    th.emplace_back([&, t] {
+      for (int i = 0; i < kIters; ++i) {
+        RecordBatch b = BatchPool::make(pool, 0, HL7C_RECORD_MESSAGE_ERROR, nullptr);
+        for (std::size_t c = 0; c < b.column_count(); ++c)
+          if (b.column(c).length != 0 || !b.column(c).data.empty()) ++bad;
+        if ((i + t) % 2) {   // a row, so give() scrubs; else an empty give
+          for (std::size_t c = 0; c < b.column_count(); ++c) {
+            const hl7c_type ty = b.column(c).desc.type;
+            if (ty == HL7C_T_STRING) b.append_bytes(c, "X");
+            else b.append_int(c, ty == HL7C_T_BOOL ? 1 : i);
+          }
+          b.end_row();
+        }
+      }
+    });
+  for (auto& x : th) x.join();
+  CHECK(bad == 0);
+  pool->close();
 }
 
 // ISS-397 (a): opt-in max_message_bytes rejects a longer message as a counted too_large error (a message_error row); default no limit.

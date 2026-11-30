@@ -86,6 +86,7 @@ void RecordBatch::open_check(std::size_t c) const {
 // frugal: ISS-300  in place, sized to `rows` rows; listed as a run column unless the token is set (a reopen by the same writer)
 void RecordBatch::open_run(RunCol& r, std::size_t c, std::size_t rows) {
   open_check(c);
+  written_ = true;   // frugal: ISS-568
   if (!run_token_) {
     if (run_cols_.capacity() == 0) run_cols_.reserve(cols_.size());   // one allocation per batch at most
     run_cols_.push_back(static_cast<std::uint32_t>(c));
@@ -96,6 +97,7 @@ void RecordBatch::open_run(RunCol& r, std::size_t c, std::size_t rows) {
 // frugal: ISS-300  open_run for each of rc (column rc[i].index), in one pass: -> the least room
 std::size_t RecordBatch::open_runs(std::span<RunCol> rc, std::size_t rows) {
   const bool list = !run_token_;
+  written_ = true;   // frugal: ISS-568
   if (list && run_cols_.capacity() == 0) run_cols_.reserve(cols_.size());
   std::size_t room = std::numeric_limits<std::size_t>::max();
   for (RunCol& r : rc) {
@@ -191,7 +193,7 @@ void size_extras(ExtrasRun& r, std::size_t ncap, std::size_t b0, std::size_t b1)
 
 // frugal: ISS-438  sized to the buffers' existing capacity (no allocation): the entries the int32 children and both offset vectors hold
 ExtrasRun RecordBatch::extras_open(std::size_t c) {
-  Column& col = cols_.at(c);
+  Column& col = wcol(c);   // frugal: ISS-568
   if (col.desc.type != HL7C_T_EXTRAS) throw std::logic_error("not an extras column (column " + std::to_string(c) + ")");
   assert(col.offsets.size() == static_cast<std::size_t>(col.length) + 1);
   ExtrasRun r;
