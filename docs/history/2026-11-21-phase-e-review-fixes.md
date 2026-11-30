@@ -1,8 +1,6 @@
-DRAFT: the lead finalises this record after the timing results (placeholders marked TBD).
+# Phase E review fixes, validate, ABI 8, nanobind, ADT log and restart: record (2026-11-19 .. 2026-11-30)
 
-# Phase E review fixes, validate, ABI 8 and nanobind: record (2026-11-19 .. 2026-11-21)
-
-Branch `phase-e`, commits `f09ea83..a274391` (about 130 commits; f09ea83 is the phase D close). Plans:
+Branch `phase-e`, commits `f09ea83..phase-e-done` (f09ea83 is the phase D close; tag `phase-e-done` marks the end). Plans:
 `.frugal/plans/review-2026-11-19-code.md`, `review-2026-11-19-ops.md`, `abi8-nanobind.md`, `api-review-stages.md` (open work).
 Reviews: `docs/reviews/2026-11-19-*.md`; frugal issues seen: `docs/reviews/2026-11-21-frugal-issues.md`.
 frugal usage phase label: `phase-e` (246 tasks, 1,148,389,818 tokens; collected 2026-11-30, from dbb2c66 at 2026-11-20T01:40Z;
