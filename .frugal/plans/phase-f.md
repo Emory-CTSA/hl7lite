@@ -48,7 +48,9 @@ instruction screen first and on cycles only on a quiet machine.
 
 ## 4. Speed refactors (last; each: profile, instruction screen, cycles on a quiet machine)
 - Order from the earlier attempts (patches in build/meas/):
-  1. **ISS-263** S5-R5: profile mixed first; the 2026-11-12 premise did not hold.
+  0. **ISS-567** float decode kernels (21-31% of instructions on mixed) and **ISS-568** per-batch cost at g1 (9-11%):
+     profile first, filed 2026-11-30 after ISS-263's profile (owner: option b).
+  1. **ISS-263** retired 2026-11-30: the profile showed at most 0.02-0.08% (no bad or empty tokens; eval/benches/results/iss263-profile-2026-11-30.md).
   2. **ISS-278** S6: one field path for both extras modes (each mode keeps its counts, owner 2026-11-12).
   3. **ISS-276** S4: after S6 (store_text and extras unified); settle order judged by the canon.
   4. **ISS-279** S7: retire the repeat-appender family (bed_rows is gone, ISS-235); after S4/S6 remove the last users.
