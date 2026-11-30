@@ -210,54 +210,82 @@ HL7CORE_HOT bool floats_lock_sep_ok(const char* p, const char* end, std::uint32_
 // windows while end/cap leave room for one (40 bytes, 16 slots), counting the pause down per window as the caller would; where the pause
 // runs out it does the caller's sniff when floats_lock_sep_ok shows the sniff must fail (a failed sniff's pause update) and returns
 // otherwise, so the caller sniffs. The constants and the calls are paid once per run. Returns the tokens stored.
+// frugal: ISS-567  a window takes at most 8 tokens (it ends at its 8th separator, found by clearing the lowest set bit 7 times: no pdep,
+// which is microcoded on AMD Zen 1/2), so it is always one group; the constants are built once per run, p / j / parsed / the pause are
+// kept in locals and written once, and the next window's test is the i4 case of floats_window_test alone (no dot mask, no 9-byte run).
 HL7CORE_NOINLINE unsigned floats_window_i4(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCounts& c,
                                            __m256i vrep, __m256i vcomp, const char* end, std::size_t cap, unsigned* skip, unsigned* wait) {
   unsigned total = 0;
-  for (;;) {
-  std::uint32_t m = msep;
-  unsigned s = 0;
-  const __m256i hi = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(x, 1)), lo = _mm256_broadcastsi128_si256(_mm256_castsi256_si128(x));
-  for (unsigned g = 0; g < (na + 7) / 8; ++g) {
-  std::uint64_t acc = 0;
-  for (unsigned i = 0; i < 8; ++i) {
-    acc |= static_cast<std::uint64_t>(std::countr_zero(m)) << (8 * i);  // 32 for the padding lanes: zeroed below
-    m &= m - 1;
-  }
-  const __m128i E = _mm_cvtsi64_si128(static_cast<long long>(acc));
-  const __m128i Sv = _mm_insert_epi8(_mm_slli_si128(_mm_add_epi8(E, _mm_set1_epi8(1)), 1), static_cast<int>(s), 0);  // token starts: previous end + 1
-  s = static_cast<unsigned>((acc >> 56) & 0xff) + 1;
-  const __m256i EB = _mm256_broadcastsi128_si256(E), SB = _mm256_broadcastsi128_si256(Sv);
+  const char* q = p;
+  std::size_t jj = j;
+  unsigned sk = skip ? *skip : 0;
   const __m256i cE = _mm256_setr_epi8(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7);
   const __m256i j4 = _mm256_setr_epi8(-4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1, -4, -3, -2, -1);
-  const __m256i idx = _mm256_add_epi8(_mm256_shuffle_epi8(EB, cE), j4);                                                      // source offset of each lane byte
-  const __m256i valid = _mm256_cmpgt_epi8(idx, _mm256_sub_epi8(_mm256_shuffle_epi8(SB, cE), _mm256_set1_epi8(1)));           // idx >= token start
-  const __m256i lt16 = _mm256_cmpgt_epi8(_mm256_set1_epi8(16), idx);
-  const __m256i none = _mm256_set1_epi8(-128);
-  const __m256i clo = _mm256_blendv_epi8(none, idx, _mm256_and_si256(valid, lt16));
-  const __m256i chi = _mm256_blendv_epi8(none, _mm256_sub_epi8(idx, _mm256_set1_epi8(16)), _mm256_andnot_si256(lt16, valid));
-  __m256i Z = _mm256_or_si256(_mm256_shuffle_epi8(lo, clo), _mm256_shuffle_epi8(hi, chi));
-  Z = _mm256_and_si256(Z, _mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(na - 8 * g)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7)));
-  const __m256i neg = _mm256_xor_si256(_mm256_cmpeq_epi32(_mm256_cmpeq_epi8(Z, _mm256_set1_epi8('-')), _mm256_setzero_si256()), _mm256_set1_epi32(-1));
-  const __m256i dg = _mm256_subs_epu8(Z, _mm256_set1_epi8('0'));  // digits 0..9; sign and zero fill become 0
-  const __m256i V = _mm256_madd_epi16(_mm256_maddubs_epi16(dg, _mm256_set1_epi16(0x010A)), _mm256_set1_epi32(0x00010064));
-  _mm256_storeu_ps(out + j + 8 * g, _mm256_xor_ps(_mm256_cvtepi32_ps(V), _mm256_and_ps(_mm256_castsi256_ps(neg), _mm256_castsi256_ps(_mm256_set1_epi32(static_cast<int>(0x80000000u))))));
+  const __m256i c16 = _mm256_set1_epi8(16), none = _mm256_set1_epi8(-128), c1 = _mm256_set1_epi8(1), lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+  const __m256i cminus = _mm256_set1_epi8('-'), cplus = _mm256_set1_epi8('+'), c0 = _mm256_set1_epi8('0'), c9 = _mm256_set1_epi8(9);
+  const __m256i k1 = _mm256_set1_epi16(0x010A), k2 = _mm256_set1_epi32(0x00010064);
+  const __m256 sgn = _mm256_castsi256_ps(_mm256_set1_epi32(static_cast<int>(0x80000000u)));
+  for (;;) {
+    if (na > 8) {  // the window ends at its 8th separator
+      std::uint32_t m8 = msep;
+      for (unsigned i = 0; i < 7; ++i) m8 &= m8 - 1;
+      last = static_cast<unsigned>(std::countr_zero(m8));
+      msep &= static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);
+      na = 8;
+    }
+    std::uint32_t m = msep;
+    std::uint64_t acc = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+      acc |= static_cast<std::uint64_t>(std::countr_zero(m)) << (8 * i);  // 32 for the padding lanes: zeroed below
+      m &= m - 1;
+    }
+    const __m256i hi = _mm256_broadcastsi128_si256(_mm256_extracti128_si256(x, 1)), lo = _mm256_broadcastsi128_si256(_mm256_castsi256_si128(x));
+    const __m128i E = _mm_cvtsi64_si128(static_cast<long long>(acc));
+    const __m128i Sv = _mm_slli_si128(_mm_add_epi8(E, _mm256_castsi256_si128(c1)), 1);  // token starts: previous end + 1 (the first is 0)
+    const __m256i EB = _mm256_broadcastsi128_si256(E), SB = _mm256_broadcastsi128_si256(Sv);
+    const __m256i idx = _mm256_add_epi8(_mm256_shuffle_epi8(EB, cE), j4);                          // source offset of each lane byte
+    const __m256i valid = _mm256_cmpgt_epi8(idx, _mm256_sub_epi8(_mm256_shuffle_epi8(SB, cE), c1));  // idx >= token start
+    const __m256i lt16 = _mm256_cmpgt_epi8(c16, idx);
+    const __m256i clo = _mm256_blendv_epi8(none, idx, _mm256_and_si256(valid, lt16));
+    const __m256i chi = _mm256_blendv_epi8(none, _mm256_sub_epi8(idx, c16), _mm256_andnot_si256(lt16, valid));
+    __m256i Z = _mm256_or_si256(_mm256_shuffle_epi8(lo, clo), _mm256_shuffle_epi8(hi, chi));
+    Z = _mm256_and_si256(Z, _mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(na)), lanes));
+    const __m256i pos = _mm256_cmpeq_epi32(_mm256_cmpeq_epi8(Z, cminus), _mm256_setzero_si256());  // all-ones when NOT negative
+    const __m256i dg = _mm256_subs_epu8(Z, c0);  // digits 0..9; sign and zero fill become 0
+    const __m256i V = _mm256_madd_epi16(_mm256_maddubs_epi16(dg, k1), k2);
+    _mm256_storeu_ps(out + jj, _mm256_xor_ps(_mm256_cvtepi32_ps(V), _mm256_andnot_ps(_mm256_castsi256_ps(pos), sgn)));
+    jj += na;
+    q += last + 1;
+    total += na;
+    if (!skip) break;  // one window
+    if (sk) --sk;
+    if (end - q < 40 || cap - jj < 16) break;
+    x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(q));
+    // floats_window_test(...) == 1: separators, no empty token, only digits | separators | signs at token starts up to the last
+    // separator, a digit after every sign, no token of 5+ bytes
+    msep = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, vrep), _mm256_cmpeq_epi8(x, vcomp))));
+    if (!msep || (msep & ((msep << 1) | 1u))) break;
+    const __m256i d = _mm256_sub_epi8(x, c0);
+    const std::uint32_t mdig = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_min_epu8(d, c9), d)));
+    const std::uint32_t msg = static_cast<std::uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(_mm256_cmpeq_epi8(x, cminus), _mm256_cmpeq_epi8(x, cplus))));
+    last = 31u - static_cast<unsigned>(std::countl_zero(msep));
+    const std::uint32_t wm = static_cast<std::uint32_t>((std::uint64_t{2} << last) - 1);
+    const std::uint32_t sg = msg & ((msep << 1) | 1u);
+    std::uint32_t r4 = ~msep & (~msep >> 1);
+    r4 &= r4 >> 2;  // bit i: bytes i..i+3 are not separators
+    if ((((~(mdig | msep | sg)) | ((sg << 1) & ~mdig) | (r4 & (~msep >> 4))) & wm) != 0) break;
+    na = static_cast<unsigned>(std::popcount(msep));
+    if (!sk) {  // the caller would sniff for a lock here: done here when floats_lock_sep_ok shows the sniff must fail
+      if (floats_lock_sep_ok(q, end, msep, vrep, vcomp)) break;
+      HL7CORE_NSTAT(floats_sniffs, 1);
+      sk = *wait;
+      if (*wait < 256) *wait *= 2;
+    }
   }
-  j += na;
-  c.parsed += na;
-  p += last + 1;
-  total += na;
-  if (!skip) break;  // one window
-  if (*skip) --*skip;
-  if (end - p < 40 || cap - j < 16) break;
-  x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
-  if (floats_window_test(x, vrep, vcomp, msep, last, na) != 1) break;
-  if (!*skip) {  // the caller would sniff for a lock here: done here when floats_lock_sep_ok shows the sniff must fail
-    if (floats_lock_sep_ok(p, end, msep, vrep, vcomp)) break;
-    HL7CORE_NSTAT(floats_sniffs, 1);
-    *skip = *wait;
-    if (*wait < 256) *wait *= 2;
-  }
-  }
+  if (skip) *skip = sk;
+  p = q;
+  j = jj;
+  c.parsed += total;
   return total;
 }
 HL7CORE_NOINLINE unsigned floats_window_ints(const char*& p, __m256i x, std::uint32_t msep, unsigned na, unsigned last, float* out, std::size_t& j, NumberCounts& c) {
@@ -722,6 +750,9 @@ inline std::size_t decode_floats_impl(std::string_view obx5, const Separators& s
         cool = backoff;
         if (backoff < 288) backoff *= 2;
       }
+      // frugal: ISS-567  the field tail (under 40 bytes: no window or lock fits, so only scalar tokens are left) through the fused tiny
+      // loop: the same grammar, values, counts and marks as the burst below (rep and comp are not number characters here)
+      if (end - p < 40) return j + detail::floats_tiny(p, end, rep, comp, out + j, cap - j, c, mark);
     }
 #endif
     // The scalar tier takes a burst of tokens before the kernels are tried again (until the lock or window pause runs out), in a

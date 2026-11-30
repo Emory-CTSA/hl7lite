@@ -585,3 +585,91 @@ TEST_CASE("decode_floats: every compiled tier equals the scalar tier", "[floats]
     });
   }
 }
+
+namespace {
+// The reference check (check) plus every compiled tier against the scalar tier: values, counts, bad_at and the empty count.
+void check_tiers(string_view s, const char* what) {
+  check(s, what);
+  struct Out {
+    std::size_t n, nm, empty;
+    NumberCounts c, cm;
+    std::vector<std::uint32_t> v, vm;
+    std::vector<std::size_t> bad_at;
+    bool operator==(const Out&) const = default;
+  };
+  const auto in = std::make_unique<char[]>(s.size() ? s.size() : 1);
+  if (!s.empty()) std::memcpy(in.get(), s.data(), s.size());
+  const string_view sv(in.get(), s.size());
+  const std::size_t cap = s.size() / 2 + 1;
+  const auto run = [&](auto t) {
+    constexpr SimdTier T = decltype(t)::value;
+    Out o{};
+    const auto out = std::make_unique<float[]>(cap);
+    o.n = decode_floats<T>(sv, Separators{}, out.get(), cap, o.c);
+    for (std::size_t k = 0; k < o.n; ++k) o.v.push_back(bits(out[k]));
+    o.nm = decode_floats_marked<T>(sv, Separators{}, out.get(), cap, o.cm, o.bad_at, o.empty);
+    for (std::size_t k = 0; k < o.nm; ++k) o.vm.push_back(bits(out[k]));
+    return o;
+  };
+  const Out want = run(std::integral_constant<SimdTier, SimdTier::scalar>{});
+  detail::for_each_tier<detail::kF32Tiers>([&](auto t) {
+    INFO(what << ": tier " << static_cast<unsigned>(decltype(t)::value) << " len " << s.size());
+    REQUIRE(run(t) == want);
+  });
+}
+// An integer token of `w` bytes (1..4, the sign included), random sign when signed.
+string i4_token(unsigned w, bool sign) {
+  string t;
+  if (sign && w > 1 && rng() % 2) t.push_back(rng() % 4 == 0 ? '+' : '-');
+  while (t.size() < w) t.push_back(static_cast<char>('0' + rng() % 10));
+  return t;
+}
+}  // namespace
+
+// frugal: verifies ISS-567
+// The i4 window run with its 8-token cap and the field tail through the fused tiny loop: windows whose 32 bytes hold exactly 7, 8, 9, 15
+// or 16 tokens (so a window ends exactly at, or is cut at, its 8th separator), tails of every length 1..39 after an i4 run (empty, junk,
+// '+', decimals and exponents in the tail), extreme values and signs at the 8th and 9th token, each against the reference and every tier.
+TEST_CASE("decode_floats: i4 windows capped at 8 tokens and the field tail", "[floats][i4]") {
+  // fixed widths: w bytes + separator; 32 / (w + 1) tokens per window (16, 10, 8, 6) and mixed widths, every token count
+  for (const char sep : string(kSeps))
+    for (unsigned w = 0; w <= 4; ++w)
+      for (unsigned n = 1; n <= 60; ++n) {
+        string s;
+        for (unsigned i = 0; i < n; ++i) {
+          if (i) s.push_back(sep);
+          s += i4_token(w ? w : 1 + static_cast<unsigned>(rng() % 4), true);
+        }
+        check_tiers(s, "i4 run");
+        check_tiers(s + sep, "i4 run, trailing separator");
+      }
+  // tails of 1..39 bytes after an i4 run of 40..120 bytes: random tokens of every family, empties included
+  for (unsigned tail = 1; tail <= 39; ++tail)
+    for (unsigned rep = 0; rep < 12; ++rep) {
+      string s;
+      const std::size_t head = 40 + rng() % 81;
+      while (s.size() < head) {
+        if (!s.empty()) s.push_back('^');
+        s += i4_token(1 + static_cast<unsigned>(rng() % 4), true);
+      }
+      string t;
+      while (t.size() < tail) {
+        if (!t.empty() || rng() % 2) t.push_back(kSeps[rng() % 2]);
+        if (rng() % 10 == 0) continue;  // an empty token
+        t += rep % 3 == 0 ? any_token() : i4_token(1 + static_cast<unsigned>(rng() % 4), true);
+      }
+      t.resize(tail);
+      check_tiers(s + "~" + t, "i4 run and a tail");
+    }
+  // values and signs at the cap: the 8th / 9th token extreme, at every token width before it
+  for (const char* x : {"9999", "-999", "+999", "-0", "+0", "0", "-9", "+9"})
+    for (unsigned at = 6; at <= 10; ++at)
+      for (unsigned w = 1; w <= 3; ++w) {
+        string s;
+        for (unsigned i = 0; i < 40; ++i) {
+          if (i) s.push_back('~');
+          s += i == at || i == at + 8 ? string(x) : i4_token(w, w > 1);
+        }
+        check_tiers(s, "value at the cap");
+      }
+}
