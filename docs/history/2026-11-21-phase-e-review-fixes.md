@@ -5,7 +5,8 @@ DRAFT: the lead finalises this record after the timing results (placeholders mar
 Branch `phase-e`, commits `f09ea83..a274391` (about 130 commits; f09ea83 is the phase D close). Plans:
 `.frugal/plans/review-2026-11-19-code.md`, `review-2026-11-19-ops.md`, `abi8-nanobind.md`, `api-review-stages.md` (open work).
 Reviews: `docs/reviews/2026-11-19-*.md`; frugal issues seen: `docs/reviews/2026-11-21-frugal-issues.md`.
-frugal usage phase label: `phase-e` (176 tasks, 561,718,339 tokens; collected 2026-11-27, from dbb2c66 at 2026-11-20T01:40Z).
+frugal usage phase label: `phase-e` (246 tasks, 1,148,389,818 tokens; collected 2026-11-30, from dbb2c66 at 2026-11-20T01:40Z;
+176 tasks and 561,718,339 tokens at the 2026-11-27 collection).
 
 ## Scope and owner decisions
 - Phase E starts from phase D f09ea83 on a new branch (owner, 2026-11-19); starting commit dbb2c66 (REQ-077).
@@ -94,10 +95,10 @@ frugal usage phase label: `phase-e` (176 tasks, 561,718,339 tokens; collected 20
 |---|---|---|
 | ISS-412 I2 slice_field fallback dropped (e544674) | instructions B/A 0.999-1.000 on 9 rows; escape-heavy rows unmeasured | implemented |
 | ISS-422 O1 skip valid_utf8 for ASCII | bed rows over the 0.2% limit | dropped (7d5df60) |
-| ISS-415 I5 one Outcome per site (460ed7d) | instructions -0.4..-0.9% on Session rows (walk: -0.2..-0.6%); timed gate 1485b2b vs 460ed7d: TBD | implemented, gate pending |
-| ISS-416 I6 store binding cache per (binding, version, batch) (3d806af) | the store row arrived with ISS-435 (e708511); timed gate e708511 vs e708511 with ISS-416 reverted (0ca2c30, refs/gate/iss416-revert): TBD | implemented, gate pending |
-| ISS-436 find_segment 4-byte heads (772061f) | hl7-2-large get -75% instructions, parse +3.6% (HEAD vs f09ea83: get 0.363, parse 1.028; owner accepted the parse cost); timed gate 4419b97 vs 772061f: TBD | implemented, gate pending |
-Gate outcome after the timing batch: TBD.
+| ISS-415 I5 one Outcome per site (460ed7d) | instructions -0.4..-0.9% on Session rows (walk: -0.2..-0.6%); timed gate 1485b2b vs 460ed7d: no measurable cycle gain (Timing results); owner 2026-11-29: kept as a neutral simplification | implemented, gate closed |
+| ISS-416 I6 store binding cache per (binding, version, batch) (3d806af) | the store row arrived with ISS-435 (e708511); timed gate e708511 vs e708511 with ISS-416 reverted (0ca2c30, refs/gate/iss416-revert): store instructions 0.991, cycles inconclusive, no row worse; owner 2026-11-29: kept | implemented, gate closed |
+| ISS-436 find_segment 4-byte heads (772061f) | hl7-2-large get -75% instructions, parse +3.6% (HEAD vs f09ea83: get 0.363, parse 1.028; owner accepted the parse cost); timed gate 4419b97 vs 772061f: mixed get +7.4% (lost inlining of Message::field), cut in 43c2b98 (head scan out of line): mixed get 1.001 vs 4419b97, hl7-2-large get 0.377 | implemented, gate closed |
+Gate outcome (2026-11-29): no item reverted; ISS-391 closed (dcab1a8).
 
 ## Benchmarks
 - tree/4: every contestant times parse plus visit; `--reuse-parsed` removed from tree; earlier tree rows superseded (8625bfb, ISS-437).
@@ -114,10 +115,12 @@ Gate outcome after the timing batch: TBD.
 - d8aa045: `session_test` modified `n` twice in one expression (`-Wsequence-point` UB), fixed.
 
 ## Open and why
-- ISS-415, ISS-416, ISS-436: timed item gates (running 2026-11-29); ISS-391 and ISS-447 close after them.
-- REQ-083 (Python targets) and ISS-220 (kernel record): the overnight benchmark part of the timing.
-- ISS-558: the owner's real-feed counts set the adt_closed_window_ns and adt_max_groups defaults.
-- Stage 12 (spec YAML update) waits for the hl7 spec update; ISS-220 (kernel record) waits for a quiet-machine slot.
+- ISS-558: the owner's real-feed counts set the adt_closed_window_ns (24 h) and adt_max_groups (0) defaults; the script is
+  in eval/stats/adt_feed_counts.py.
+- Stage 12 (spec YAML update) waits for the hl7 spec update; ISS-460 (NTE ownership) waits for it too.
+- REQ-083's bound 2 passed with a thin margin (0.398 vs 1/3) on a host slightly over the busy limit; a fully quiet rerun of
+  eval/benches/results/req083_2026-11-29_quiet.json would firm it up.
+- Phase F queue: .frugal/plans/phase-f.md (owner decisions 2026-11-29).
 - Waiting for the owner: ISS-108, ISS-275 (see `frugal plan status`).
 
 ## Timing results
@@ -127,7 +130,10 @@ Gate outcome after the timing batch: TBD.
 | ISS-415 item gate, 1485b2b vs 460ed7d (keep, Session rows) | instructions -0.2..-0.6%; cycles not lower (mixed g1 med 1.011, vitals g1 1.018: FAIL clear after 5 pairs); other rows equal instructions. Host busy 3-33% during pairs |
 | ISS-436 item gate, 4419b97 vs 772061f (keep, get rows) | hl7-2-large get instructions 0.366 (cycles 0.374); mixed get 1.074 (FAIL screen: short messages pay about 96 instructions more per get); hl7-2-large parse 1.047 (accepted by the owner), mixed parse 1.003 |
 | ISS-416 item gate, 0ca2c30 (e708511 with ISS-416 reverted) vs e708511 (keep, store rows) | mixed store instructions 0.991, cycles med 0.996 (inconclusive at 9 pairs); hl7-2-large store 1.000; every other row equal instructions, cycles within the layout band or unclear |
-| tree/4 and hl7core-py rows rerun | TBD |
+| Benchmark run t4, 2026-11-29 (Xeon E3-1230 v5, dcab1a8, calibration OFF; eval/benches/results/operations_class_t4.md) | changed rows only: get hl7-2-large (hl7core 3,533,906 msg/s), validate, hl7core-py get, tree/4 (24 contestants x 6 classes). Equivalence 0 mismatches except the 4 known hl7lite tree rejects. t3 was on the i7, so t3 -> t4 is not an A/B. cpp-split-baseline rows were missing_runner (manifest typo since a5dfb3b, fixed in 3ed29f1) |
+| REQ-034 (C++ hl7core), req034_2026-11-29.json | PASS on every bound: min 28.8x hl7lite (lab), 23.8x the fastest third party (waveform), waveform RSS 5.17x lower. Host busy (3.0-3.7 vs limit 1.75) |
+| REQ-083 (hl7core-py), req083_2026-11-29_quiet.json, req083_lab_2026-11-29.md | t4 run: lab missed bounds 1 and 2 under host load; instruction counts per message equal f1888ef vs HEAD (lab +-0.07%), so no regression. Near-quiet rerun (1.7-2.4 busy): PASS, min 12.73x hl7lite, min 0.398 of C++, waveform RSS 3.64x lower. Closed (827cf3a) |
+| ISS-220 kernel record, kernel_2026-11-29_v3/v2.jsonl | Xeon record added beside the i7 one in docs/KERNEL_SELECTION.md (--check 0 mismatches); lower tier wins on both machines for valid_utf8_as short, for_each_split short, number_walk_f64 na_list (v3), find_boundary message (v3): measurements only (CON-007) |
 | test_matrix.sh (7 presets), slow, bench, packaging | 2026-11-27 on the Xeon E3-1230 v5 LXC machine, GCC 15.2, cores 0-3: matrix 7/7 PASS (scalar, sse2, x86-64-v2, asan, tsan 720; asan-avx2 721; test-avx2 684, after the GCC 15 false-positive fixes in c9c7754); full suite 2226 passed; slow pytest 13 passed, slow ctest 6/6; bench 923 passed, 1 failed (`test_records_row_carries_the_checksum[java]`, passes alone: load-sensitive at `--budget 0.05`); packaging PASS; `--remap-due` done |
 
 ## Process lessons
