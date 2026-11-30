@@ -2,13 +2,14 @@
 
 Closed stages (1-7, 9-11, competitor benchmarks, fast dev loop, ISS-238) and the full status at close are recorded in
 `docs/history/2026-11-19-phase-d-api-review.md` (phase-d-api-review, closed 2026-11-19). This file keeps the open work.
-Phase E (review fixes, validate, ISS-390) started 2026-11-19 on branch `phase-e`, from phase-d f09ea83 (owner).
+Phase E (review fixes, validate, ISS-390) started 2026-11-19 on branch `phase-e`, from phase-d f09ea83 (owner); closed 2026-11-30 at tag `phase-e-done`
+(record `docs/history/2026-11-21-phase-e-review-fixes.md`). Phase F runs on branch `phase-f` from that tag (plan `.frugal/plans/phase-f.md`).
 
 ## Stages
 
 | Stage | Items | Note |
 | --- | --- | --- |
-| 8. R14 + R24: kernel measurement record | ISS-220 | kernel_bench --check in (0144bce); the measured record waits for a quiet-machine slot (docs/KERNEL_SELECTION.md) |
+| 8. R14 + R24: kernel measurement record | ISS-220 | kernel_bench --check in (0144bce); measured records: i7-11850H (2026-11-17) and Xeon E3-1230 v5 (2026-11-29) (docs/KERNEL_SELECTION.md) |
 | 12. R15: spec YAML update | | waits for the hl7 spec update |
 | Deferred / scheduled (owner 2026-11-19) | ISS-300, ISS-388 | ISS-388 decided: runner flag skips the lexical check in gate runs (benchmark runs keep it); ISS-300 moved into phase E (owner 2026-11-22): option A after the step-0 profile (C fallback), rewrite from .frugal/plans/iss300-open-needed-rows.md section 2, run-column member list (amortized O(1)), doubling growth, gate median of 9; g1 gain matters |
 | Code review 2026-11-19 (Fable): security, correctness, design, speed | ISS-391, ISS-392, ISS-393, ISS-394, ISS-395, ISS-396, ISS-397, ISS-398, ISS-399, ISS-400, ISS-401, ISS-402, ISS-403, ISS-404, ISS-405, ISS-406, ISS-407, ISS-408, ISS-409, ISS-410, ISS-411, ISS-412, ISS-413, ISS-414, ISS-415, ISS-416, ISS-417, ISS-418, ISS-419, ISS-420, ISS-421, ISS-422, ISS-423, ISS-390, ISS-428, ISS-429, ISS-430 | plan review-2026-11-19-code.md (owner walkthrough 2026-11-19); order: security, S1 matcher, correctness, framing out of core (D9), design (D2 last), speed (gated), docs; ISS-390 nanobind C-ABI binding (S2, I7) after |
@@ -30,4 +31,4 @@ Phase E (review fixes, validate, ISS-390) started 2026-11-19 on branch `phase-e`
 | Python slowdown since f1e5bcf (phase E timing 2026-11-25) | ISS-540 | python-slowdown-items.json; cause eval/benches/results/iss540-cause.md, final eval/benches/results/iss540-final.md |
 | ISS-540 follow-ups (owner 2026-11-26) | ISS-541, ISS-542, ISS-543, ISS-544, ISS-545 | plan iss540-fixes.md; ISS-544 retired (owner criterion failed) |
 | Screen cycles band lookup (owner 2026-11-26) | ISS-546 | iss545-band-items.json |
-| Phase F queue (owner 2026-11-26; after phase E closes) | ISS-263, ISS-276, ISS-278, ISS-279, ISS-460, ISS-547, ISS-559, ISS-561, ISS-567, ISS-568 | ISS-263 retired (owner 2026-11-30, profile); ISS-567/568 profile first.  ISS-560 retired (owner 2026-11-30: ISS-486 kept).  REQ-047 rescoped to AVX-512 and deferred (owner 2026-11-30: R14 kept).  ISS-551, ISS-552 and ISS-558 moved to phase E (owner 2026-11-29: the ADT restart and merge work finishes in phase E). ISS-559 release builds wait (owner 2026-11-29); ISS-460 waits for the hl7 spec update (stage 12). un-deferred: S-series speed refactors (S5-R5, S4, S6, S7; instruction screen + cycles check each), NTE ownership from generated message structures (design first), runtime CPU dispatch; free-threaded CPython opt-in (retires ISS-121) |
+| Phase F queue (owner 2026-11-26; after phase E closes) | ISS-263, ISS-276, ISS-278, ISS-279, ISS-460, ISS-547, ISS-559, ISS-561, ISS-567, ISS-568 | ISS-263 retired (owner 2026-11-30, profile); ISS-567/568 profile first.  ISS-560 retired (owner 2026-11-30: ISS-486 kept).  REQ-047 rescoped to AVX-512 and deferred (owner 2026-11-30: R14 kept).  ISS-551, ISS-552 and ISS-558 moved to phase E (owner 2026-11-29: the ADT restart and merge work finishes in phase E). ISS-559 release builds wait (owner 2026-11-29); ISS-460 waits for the hl7 spec update (stage 12). un-deferred: S-series speed refactors (S5-R5, S4, S6, S7; instruction screen + cycles check each), NTE ownership from generated message structures (design first); free-threaded CPython opt-in (retires ISS-121) |
