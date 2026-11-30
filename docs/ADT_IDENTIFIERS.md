@@ -48,6 +48,11 @@ not known whether every feed receives every MRG message, so (owner 2026-11-28):
   See `docs/HL7CORE_PY.md` (visit_to_bed join key).
 - **Known gap.** A reader that already holds an ID in memory does not see a merge of that ID made later by the writer until
   it reloads; while every feed receives the MRG messages this does not arise.
+- **Real-feed counts (owner, 2026-11-30, ISS-558).** The real ADT feed (3.4 million messages over 173 days) carries no merge
+  events at all (A34..A50: 0). Merges made in the source system therefore never reach hl7core through that feed: its rows keep
+  the pre-merge IDs, and a consumer that needs merged identities must resolve them from the source system's merge records or a
+  feed that carries MRG messages. On that feed `adt_max_groups` stays 0 (nothing to evict). A13 corrections: 269 of 272 with an
+  earlier A03 came within 24 h (none in 1-3 d), so `adt_closed_window_ns` stays 24 h.
 
 ## Memory: what stays and what is dropped
 - Single entities (an ID never merged) are dropped by the sweep between messages (ISS-515) and re-derived from the next

@@ -115,8 +115,10 @@ Gate outcome (2026-11-29): no item reverted; ISS-391 closed (dcab1a8).
 - d8aa045: `session_test` modified `n` twice in one expression (`-Wsequence-point` UB), fixed.
 
 ## Open and why
-- ISS-558: the owner's real-feed counts set the adt_closed_window_ns (24 h) and adt_max_groups (0) defaults; the script is
-  in eval/stats/adt_feed_counts.py.
+- ISS-558 counts (owner, 2026-11-30): A13 within 24 h of its A03 for 269 of 272 (none in 1-3 d), so adt_closed_window_ns stays
+  24 h; no merge events in 173 days of the real ADT feed, so adt_max_groups stays 0. Open for later: merges made in the source
+  system do not reach hl7core through that feed (docs/ADT_IDENTIFIERS.md).
+- Optional quiet reruns of REQ-083 (24 rows) and REQ-034 (extract): waiting for the owner's okay.
 - Stage 12 (spec YAML update) waits for the hl7 spec update; ISS-460 (NTE ownership) waits for it too.
 - REQ-083's bound 2 passed with a thin margin (0.398 vs 1/3) on a host slightly over the busy limit; a fully quiet rerun of
   eval/benches/results/req083_2026-11-29_quiet.json would firm it up.
