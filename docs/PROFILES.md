@@ -383,7 +383,12 @@ level-1 answer (OBX.2 for OBX.5, else the generated table by HL7 version): `{"id
 must hold; a test on a field of the same segment as the decoded field reads that segment (OBX.2, OBX.3), a test on the segment's
 parent (OBR for an OBX, ISS-443) reads the nearest OBR before it (none: the test fails), any other reads the first segment with that
 tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the parse_plan of the first rule that holds, else
-the level-1 parse_plan; `plan_for(...).single_engine()` is its engine when the parse_plan is a single stream. An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
+the level-1 parse_plan; `plan_for(...).single_engine()` is its engine when the parse_plan is a single stream. `Resolver::rule_plan_for`
+(same arguments) returns only the first holding rule's parse_plan, or none (ISS-570): a ParsePlanExtractor with value rules takes the
+level-1 answer from its own caches (for OBX.5 the OBX.2 memo, which also counts ED / RP values, even when a rule overrides the plan)
+and asks the rules only for an override. It also memoizes the rules' answer (`Resolver::rule_plan_memo`): keyed by the decoded field,
+the component separator and the text of every field any rule tests (resolved as the tests read them), compared whole on a hit; off
+for a site with a test whose subject is not its field's text (a `test` with an `of` expression). An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
 reviewed approval of that use. No rules means no evaluation; `parse()` never calls the parse_plan_routing.
 
 ## Examples

@@ -408,6 +408,7 @@ void Resolver::begin_message(const Message& m) {
   cache_gen_ = m.generation();
   ptest_par_ = kNoParent, par_q_ = 0, par_at_ = kNoParent, par_tag_ = 0;   // frugal: ISS-443
   kind_msg_ = nullptr;   // frugal: ISS-451  another Message at the same address may share its generation
+  std::fill(rkey_first_.begin(), rkey_first_.end(), kNoParent);   // frugal: ISS-570
 }
 
 // frugal: ISS-443
@@ -424,12 +425,18 @@ std::size_t Resolver::parent_of(const Message& m, std::size_t seg, std::uint32_t
   return par_at_ == kNoParent ? m.segment_count() : par_at_;
 }
 
+// frugal: ISS-570
+std::optional<ParsePlanRef> Resolver::rule_plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
+  std::size_t at = 0;
+  const ValueRule* r = rule_for(m, seg, field, &at);
+  if (!r) return std::nullopt;
+  return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : ParsePlanRef{&rule_single_[at], 1, 255};
+}
+
 // frugal: DES-041
 // frugal: REQ-055
 ParsePlanRef Resolver::plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
-  std::size_t at = 0;
-  if (const ValueRule* r = rule_for(m, seg, field, &at))
-    return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : ParsePlanRef{&rule_single_[at], 1, 255};
+  if (const std::optional<ParsePlanRef> p = rule_plan_for(m, seg, field)) return *p;
   const PlanRoutingTable& rt = PlanRoutingTable::builtin();
   const unsigned v = rt.version_index(m.segment_count() ? m.field(0, 12) : std::string_view(), prof_->default_version_index());   // frugal: ISS-410
   const std::uint32_t tag = m.tag(seg);

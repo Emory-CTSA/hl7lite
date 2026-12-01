@@ -814,6 +814,29 @@ TEST_CASE("c abi: an ED / RP OBX value counts errors.ed_value / rp_value, hl7c_o
   hl7c_parse_plan_extractor_free(e);
 }
 
+// frugal: verifies ISS-570
+TEST_CASE("c abi: a plan extractor with value_rules counts ED / RP OBX values, also one a rule overrides", "[capi]") {
+  const char* site = R"j({"profile_format":1,"name":"r","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"edx","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"EDX"}}]},
+    {"id":"big","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]}]})j";
+  const std::string m = "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|C1|P|2.6\rOBX|1|ED|EDX||^AP^octet-stream^Base64^QUJD\r"
+                        "OBX|2|RP|R||http://img/1^IMG\rOBX|3|ED|A||^TEXT^^Base64^REVG\rOBX|4|NM|BIG||123456789012.25\r";
+  const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT64, HL7C_T_FLOAT64, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(site, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, 1).code == HL7C_OK);
+  hl7c_batch* cb = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 2, &cb).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, cb, m.data(), static_cast<int64_t>(m.size()), "OBX", 0).code == HL7C_OK);
+  CHECK(hl7c_batch_row_count(cb) == 4);
+  const std::map<std::string, int64_t> c = extractor_counters(e);
+  CHECK(c.at("ed_value") == 2);
+  CHECK(c.at("rp_value") == 1);
+  hl7c_batch_free(cb);
+  hl7c_parse_plan_extractor_free(e);
+}
+
 // ISS-145/146: the message_unrouted / message_error take slots and the visit_to_bed counters; ABI 6 has one take()
 // form, n = bed_count + HL7C_SESSION_TAKE_FIXED (the old bed_count + 2 form is HL7C_E_RANGE).
 // frugal: verifies ISS-146

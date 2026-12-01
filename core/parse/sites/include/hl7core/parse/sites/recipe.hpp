@@ -19,6 +19,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -109,6 +110,17 @@ class Resolver {
   // frugal: DES-041
   // frugal: REQ-055
   ParsePlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
+  // frugal: ISS-570  the rule part of plan_for alone: the plan of the first value_rule that names the field and whose tests hold,
+  // nullopt when none does (the caller keeps its own level-1 answer: ParsePlanExtractor takes it from its OBX-2 memo first)
+  std::optional<ParsePlanRef> rule_plan_for(const Message& m, std::size_t seg, std::uint32_t field);
+  // frugal: ISS-570  opt-in memo of rule_plan_for (ParsePlanExtractor turns it on): the answer keyed by the decoded segment tag and
+  // field, the component separator and the text of every field any value_rule tests (each resolved as rule_for reads it: the
+  // segment itself, its parent, else the first segment of its tag; a missing segment is its own key part), compared whole on a hit.
+  // Off (false) when a test's condition reads more than its field's text (an output or an expression subject). Used only for the
+  // message passed to begin_message; any other message goes to rule_plan_for.
+  bool enable_rule_memo();
+  std::optional<ParsePlanRef> rule_plan_memo(const Message& m, std::size_t seg, std::uint32_t field);
+  void clear_rule_memo();
   // Opt-in per-message cache: after begin_message(m), value_rule tests on a segment other than the queried one are evaluated once
   // for `m` (ParsePlanExtractor::begin calls it). Call again for every new message (or an edited one); without a call nothing is cached.
   // frugal: REQ-055
@@ -162,7 +174,20 @@ class Resolver {
   const Message* kind_msg_ = nullptr;
   std::uint64_t kind_gen_ = 0;
   std::vector<ParsePlanEntry> rule_single_;     // [value rule]: the single-stream plan of an `engine` rule
-  std::deque<Frame> frames_;                  // [call depth]
+  // frugal: ISS-570  rule_plan_memo: the distinct tested fields, the first segment of each one's tag in the begun message (kNoParent:
+  // not looked up), the direct-mapped slots (empty: memo off) and the key scratch
+  struct RuleSlot {
+    std::uint64_t h = 0;
+    bool used = false, hit = false;
+    ParsePlanRef plan;
+    std::string key;
+  };
+  static constexpr std::size_t kRuleSlots = 64;
+  std::vector<FieldRef> rkey_refs_;
+  std::vector<std::size_t> rkey_first_;
+  std::vector<RuleSlot> rslots_;
+  std::string rkey_;
+  std::deque<Frame> frames_;                 // [call depth]
   std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call
   std::unique_ptr<rx::Scratch> rx_;              // regex matcher state for this thread (frugal: ISS-392)
   std::size_t cap_;

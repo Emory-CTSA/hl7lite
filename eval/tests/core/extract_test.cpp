@@ -3839,6 +3839,130 @@ TEST_CASE("store: an OBX-5 of type ED or RP is not decoded, stored as before and
   }
 }
 
+namespace {
+// ISS-570 rules fixtures: OBX-5 rules on OBX-3 (one overrides an ED value), a rule on another field (OBX.7), a parent (OBR) test,
+// and a default_version so an empty / unknown MSH-12 takes the site's table
+const string kIss570Rules = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"options":{"default_version":"2.3"},"value_rules":[
+    {"id":"big","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"BIG"}}]},
+    {"id":"edx","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"EDX"}}]},
+    {"id":"wave","plan":"na_f32","tests":[{"field":"OBR.4","when":{"c1":"W"}},{"field":"OBX.2","when":{"c1":"NA"}}]},
+    {"id":"o7","plan":"nm_f64","fields":["OBX.7"],"tests":[{"field":"OBX.3","when":{"c1":"R"}}]}]})j";
+const string kIss570Body = "OBR|1|||W\rOBX|1|NM|BIG||123456789012.25|u|R\rOBX|2|NM|X||7\rOBX|3|ED|EDX||^AP^octet-stream^Base64^QUJD\r"
+                           "OBX|4|ED|A||^TEXT^^Base64^REVG\rOBX|5|RP|R||http://img/1^IMG|u|R\rOBX|6|NA|W||1^2\rOBX|7|ST|X||abc\r"
+                           "OBX|8|ABCDE|X||1\rOBX|9||X||2\rOBR|2|||V\rOBX|1|NA|W||1^2\rOBX|2|RP|BIG||x";
+}  // namespace
+
+// frugal: verifies ISS-570
+TEST_CASE("value_rules: plan() and plan_at() equal Resolver::plan_for for every field (memo default, rules override)") {
+  LoadResult lr = load_site(kIss570Rules);
+  REQUIRE(lr.ok());
+  Resolver res(lr.site, 0);
+  Rig r(lr.site);
+  r.ex.set_value_rules(lr.site);
+  REQUIRE(r.ex.has_rules());
+  const auto same = [](const ParsePlanRef& a, const ParsePlanRef& b) { return a.e == b.e && a.n == b.n && a.id == b.id; };
+  std::size_t ruled = 0, checked = 0;
+  for (const char* ver : {"2.6", "", "2.5.1", "9.9", "2.3", "2.6"})   // version changes flush the caches
+    for (int pass = 0; pass < 2; ++pass) {   // the second pass reads the warm caches
+      r.load(string("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|") + ver + "\rPID|1||123\r" + kIss570Body + "\r");
+      for (std::size_t s = 0; s < r.m.segment_count(); ++s)
+        for (unsigned f = 1; f <= 30; ++f) {
+          INFO(ver << " seg " << s << " field " << f);
+          const ParsePlanRef want = res.plan_for(r.m, s, f);
+          const ParsePlanRef got = r.ex.plan(r.m, s, f);
+          const ParsePlanRef got_at = r.ex.plan_at(r.m, s, r.m.tag(s), r.m.fields(s), f);
+          CHECK(same(got, want));
+          CHECK(same(got_at, want));
+          ruled += res.rule_plan_for(r.m, s, f).has_value();
+          ++checked;
+        }
+    }
+  CHECK(ruled == 6 * 2 * 5);   // per message: big (OBX 1), edx (OBX 3, ED), o7 (OBX 5's OBX-7), wave (OBX 6), big (RP|BIG)
+  CHECK(checked > 1000);
+}
+
+// frugal: verifies ISS-570
+TEST_CASE("value_rules memo: the key holds every tested field (own segment, parent, first of its tag) and the separator") {
+  // two OBX with the same OBX-2 / OBX-3 differ only by their parent OBR, MSH-9, a PV1 field or the component separator: a key
+  // that left out any tested field would answer the second from the first one's slot
+  const string doc = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"par","plan":"nm_f64","tests":[{"field":"OBR.4","when":{"c1":"B"}},{"field":"OBX.3","when":{"c1":"X"}}]},
+    {"id":"msg","plan":"na_f32","tests":[{"field":"MSH.9","when":{"c2":"R30"}},{"field":"OBX.2","when":{"c1":"NA"}}]},
+    {"id":"pv1","plan":"nm_f64","tests":[{"field":"PV1.3","when":{"c2":"ICU"}},{"field":"OBX.2","when":{"c1":"NM"}}]},
+    {"id":"sep","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c2":"S"}}]}]})j";
+  LoadResult lr = load_site(doc);
+  REQUIRE(lr.ok());
+  Resolver res(lr.site, 0);
+  Rig r(lr.site);
+  r.ex.set_value_rules(lr.site);
+  REQUIRE(r.ex.rule_memo());
+  const auto same = [](const ParsePlanRef& a, const ParsePlanRef& b) { return a.e == b.e && a.n == b.n && a.id == b.id; };
+  const string msgs[] = {
+      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||A\rOBX|1|NM|X||1\rOBR|2|||B\rOBX|1|NM|X||1\rOBX|2|NA|X||1",
+      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R30|1|P|2.6\rOBR|1|||A\rOBX|1|NM|X||1\rOBR|2|||B\rOBX|1|NM|X||1\rOBX|2|NA|X||1",
+      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rPV1|1|I|W^ICU\rOBR|1|||A\rOBX|1|NM|X||1\rOBX|2|NA|X||1",
+      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rPV1|1|I|W^WARD\rOBR|1|||A\rOBX|1|NM|X||1\rOBX|2|NA|X^S||1",
+      "MSH|#~\\&|A|F|R|R|20240102030405||ORU#R01|1|P|2.6\rOBR|1|||A\rOBX|1|NM|X^S||1\rOBX|2|NA|X#S||1",
+      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X||1\rOBX|2|NA|X^S||1",
+      "MSH|^~\\&|A|F|R|R|20240102030405||ORU|1|P|2.6\rOBX|1|NA|X^S||1",   // the same tested texts, only the separator differs
+      "MSH|#~\\&|A|F|R|R|20240102030405||ORU|1|P|2.6\rOBX|1|NA|X^S||1"};
+  std::size_t f64 = 0;
+  for (int pass = 0; pass < 3; ++pass)
+    for (const string& t : msgs) {
+      r.load(t + "\r");
+      for (std::size_t s = 0; s < r.m.segment_count(); ++s)
+        for (unsigned f = 1; f <= 8; ++f) {
+          INFO(t << " seg " << s << " field " << f);
+          const ParsePlanRef got = r.ex.plan(r.m, s, f);
+          CHECK(same(got, res.plan_for(r.m, s, f)));
+          f64 += f == 5 && PlanRoutingTable::builtin().plan_name(got.id) == "nm_f64";
+        }
+    }
+  CHECK(f64 == 3 * 9);   // per pass: par (msgs 0, 1: both OBX under OBR B), pv1 (msg 2, the NM OBX), sep (msgs 3, 4 by '#', 5, 6)
+  // the same pairs back to back, OBX-5 only (no other query between them can take the slot): each answer is the message's own
+  for (const auto& [a, b] : {std::pair{0, 2}, std::pair{1, 0}, std::pair{2, 3}, std::pair{6, 7}, std::pair{7, 6}})
+    for (const int i : {a, b, a, b}) {
+      r.load(msgs[i] + "\r");
+      for (std::size_t s = 0; s < r.m.segment_count(); ++s)
+        if (r.m.is_segment(s, kObx)) {
+          INFO(msgs[i] << " seg " << s);
+          CHECK(same(r.ex.plan(r.m, s, 5), res.plan_for(r.m, s, 5)));
+        }
+    }
+  // a test whose subject is not its field's text (an expression) turns the memo off; the answers stay plan_for's
+  LoadResult ex = load_site(R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"e","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"test":{"of":"x","starts_with":"x"}}}]}]})j");
+  REQUIRE(ex.ok());
+  {
+    Rig q(ex.site);
+    q.ex.set_value_rules(ex.site);
+    CHECK_FALSE(q.ex.rule_memo());
+  }
+}
+
+// frugal: verifies ISS-570
+TEST_CASE("value_rules: an ED / RP OBX-5 is counted on the rules path too, also when a rule overrides its plan") {
+  LoadResult lr = load_site(kIss570Rules);
+  REQUIRE(lr.ok());
+  Rig r(lr.site);
+  r.ex.set_value_rules(lr.site);
+  r.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\r" + kIss570Body + "\r");
+  const PlanRoutingTable& rt = PlanRoutingTable::builtin();
+  std::size_t edx = 0;
+  for (; edx < r.m.segment_count(); ++edx)
+    if (r.m.is_segment(edx, kObx) && r.m.field(edx, 3) == "EDX") break;
+  CHECK(rt.plan_name(r.ex.plan(r.m, edx, 5).id) == "nm_f64");   // the rule overrides the ED default (none)
+  ParsePlanExtractor::StoreBinding sb;
+  sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
+  sb.extras_col = 1;
+  RecordBatch b{std::span<const ColumnDesc>(kF64X)};
+  REQUIRE_NOTHROW(r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0));
+  REQUIRE(b.rows() == 11);
+  CHECK(cell<double>(b, 0, 0) == 123456789012.25);   // the BIG rule: a double
+  CHECK(r.rep.undecoded_type[0] == 2);   // ED: EDX (rule overridden) and A (default)
+  CHECK(r.rep.undecoded_type[1] == 2);   // RP: R (default) and BIG (rule overridden)
+}
+
 // frugal: verifies ISS-271
 TEST_CASE("untrusted text: an invalid UTF-8 cell is counted and stored null (or empty), the rest of the message stores") {
   const string bad = "\xff\xfe";

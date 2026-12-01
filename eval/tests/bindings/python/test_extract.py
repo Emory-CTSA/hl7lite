@@ -272,6 +272,30 @@ def test_extractor_profile_value_rules_route_to_float64():
         assert e2.report()["too_wide"] == 1 and e2.report()["error"]
 
 
+ED_RP = (
+    "MSH|^~\\&|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\rOBX|1|ED|EDX||^AP^octet-stream^Base64^QUJD\r"
+    "OBX|2|RP|R||http://img/1^IMG\rOBX|3|ED|A||^TEXT^^Base64^REVG\rOBX|4|NM|X||123456789012.25\r"
+)
+
+
+# frugal: verifies ISS-570
+def test_extractor_value_rules_count_ed_and_rp_values_also_when_a_rule_overrides():
+    rules = (
+        '{"profile_format":1,"name":"r","tz":{"zone":"UTC"},"value_rules":['
+        '{"id":"nm64","plan":"nm_f64","tests":[{"field":"OBX.2","when":{"c1":"NM"}}]},'
+        '{"id":"edx","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c1":"EDX"}}]}]}'
+    )
+    e = hl7core.ParsePlanExtractor(rules)
+    e.bind("OBX", 5, 0)
+    e.set_extras(1)
+    b = hl7core.new_batch([("d", "float64", True), ("ex", "extras")])
+    e.store_rows(b, ED_RP.encode(), "OBX")
+    assert b.rows == 4
+    r = e.report()
+    assert (r["ed_value"], r["rp_value"]) == (2, 1)
+    assert b.data(0).view("float64")[3] == 123456789012.25  # the NM rule still holds
+
+
 # frugal: verifies ISS-233
 # frugal: verifies ISS-211
 def test_na_list_keeps_positions_nan_for_bad_and_null_tokens():
