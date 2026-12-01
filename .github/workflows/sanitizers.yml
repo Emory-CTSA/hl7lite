@@ -1,0 +1,103 @@
+# ISS-247: the stage-end test matrix (eval/perf/test_matrix.sh: seven presets, slow tests included), one job per preset, nightly
+# and on demand. Synthetic data only: the corpus tests (ctest label `slow`) skip themselves when no corpus is present, and no real
+# data is ever copied to CI. System packages as tools/migrate_setup.sh --store installs them; the store is ON (the presets'
+# HL7CORE_BUILD_STORE) with the DuckDB C library at the release pinned in tools/migrate_setup.sh (DUCKDB_VERSION).
+name: sanitizers
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # nightly, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash   # -eo pipefail: the tee below keeps test_matrix.sh's exit status
+
+jobs:
+  matrix:
+    name: ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [scalar, sse2, x86-64-v2, test-avx2, asan, asan-avx2, tsan]
+    env:
+      CC: gcc-14
+      CXX: g++-14
+      HL7_MATRIX_SLOW: "1"   # the stage-end matrix: slow tests included (test_matrix.sh's default, stated here)
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: System packages (tools/migrate_setup.sh step 1, with --store)
+        run: |
+          core="git build-essential g++-14 cmake ninja-build pkg-config libyaml-cpp-dev catch2 python3 python3-venv python3-dev ccache xz-utils curl ca-certificates rsync"
+          sudo apt-get update -q
+          # as migrate_setup.sh: where libcatch2-dev exists (Ubuntu 26.04), it holds the headers and CMake config
+          if apt-cache show libcatch2-dev >/dev/null 2>&1; then core="${core/catch2/libcatch2-dev}"; fi
+          sudo apt-get install -y -q $core libsqlite3-dev unzip
+
+      - name: DuckDB C library (tools/migrate_setup.sh step 11, pinned DUCKDB_VERSION, into ~/.local)
+        run: |
+          ver=$(sed -n 's/^DUCKDB_VERSION=\([^ ]*\).*/\1/p' tools/migrate_setup.sh)
+          test -n "$ver"
+          tmp=$(mktemp -d)
+          curl -fsSL -o "$tmp/libduckdb.zip" "https://github.com/duckdb/duckdb/releases/download/$ver/libduckdb-linux-amd64.zip"
+          unzip -q -o "$tmp/libduckdb.zip" -d "$tmp/x"
+          mkdir -p "$HOME/.local/include" "$HOME/.local/lib"
+          cp "$tmp/x/duckdb.h" "$HOME/.local/include/"
+          cp "$tmp/x/libduckdb.so" "$HOME/.local/lib/"
+          echo "$ver" > "$HOME/.local/lib/duckdb.version"
+          echo "duckdb $ver"
+
+      - name: Python venv (the presets' Python3_EXECUTABLE is .venv/bin/python; no packages needed by the matrix)
+        run: python3 -m venv .venv
+
+      - name: ASLR entropy for the sanitizers (test_matrix.sh also wraps them in setarch -R)
+        if: startsWith(matrix.preset, 'asan') || matrix.preset == 'tsan'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Restore ccache (.ccache, the CMakeLists default HL7CORE_CCACHE_DIR)
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.preset }}-
+
+      - name: eval/perf/test_matrix.sh ${{ matrix.preset }}
+        run: |
+          export HL7_TEST_JOBS=$(nproc)
+          export TMPDIR="$RUNNER_TEMP/matrix-logs"   # the script's mktemp build logs land here
+          mkdir -p "$TMPDIR"
+          echo "HL7_TEST_JOBS=$HL7_TEST_JOBS"
+          eval/perf/test_matrix.sh "${{ matrix.preset }}" 2>&1 | tee "$TMPDIR/summary.txt"
+
+      - name: ccache statistics
+        if: always()
+        run: CCACHE_DIR=.ccache ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.preset }}
+          path: |
+            ${{ runner.temp }}/matrix-logs/
+            build/*/Testing/Temporary/*.log
+            build/*/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+          retention-days: 14

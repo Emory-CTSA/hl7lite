@@ -1,0 +1,149 @@
+# ISS-559 (release wheels: manylinux_2_28 x86_64 with cibuildwheel), ISS-486 / ISS-547 (per-version cp312 cp313 cp314 cp314t plus the
+# cp312-abi3 fallback), ISS-561 (the hl7core-store distribution, libduckdb and libsqlite3 bundled by auditwheel). Builds and uploads
+# the wheels and both sdists as workflow artifacts; never publishes to PyPI. Synthetic data only (smoke imports, no corpus).
+#
+# Tags: the per-version runs take [tool.cibuildwheel] of each pyproject (build, enable, config-settings: wheel.py-api="" and
+# HL7CORE_PY_STABLE_ABI=OFF). The abi3 run is the pyproject default (wheel.py-api = "cp312", HL7CORE_PY_STABLE_ABI's default ON) on
+# CPython 3.12: CIBW_CONFIG_SETTINGS replaces the table's config-settings with that default, CIBW_BUILD narrows it to cp312.
+name: wheels
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CIBW_ARCHS_LINUX: x86_64
+  CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+  CIBW_SKIP: "*-musllinux_*"
+  CIBW_BUILD_VERBOSITY: "1"
+  # auditwheel repair (the image's policy, manylinux_2_28_x86_64), then auditwheel show on the repaired wheel
+  CIBW_REPAIR_WHEEL_COMMAND_LINUX: "auditwheel repair -w {dest_dir} {wheel} && auditwheel show {dest_dir}/*.whl"
+
+jobs:
+  hl7core:
+    name: hl7core wheels
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CIBW_TEST_COMMAND: python -c "import hl7core, hl7core._core as c; print(hl7core.__file__, c.abi_version())"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Per-version wheels (cp312 cp313 cp314 cp314t; [tool.cibuildwheel] in bindings/python/pyproject.toml)
+        uses: pypa/cibuildwheel@v3.2.1
+        with:
+          package-dir: bindings/python
+          output-dir: wheelhouse/hl7core
+
+      - name: cp312-abi3 wheel (the pyproject default)
+        uses: pypa/cibuildwheel@v3.2.1
+        env:
+          CIBW_BUILD: cp312-manylinux_x86_64
+          CIBW_CONFIG_SETTINGS: wheel.py-api=cp312
+        with:
+          package-dir: bindings/python
+          output-dir: wheelhouse/hl7core
+
+      - name: Check tags (five wheels, all manylinux_2_28, one cp312-abi3)
+        run: |
+          ls -l wheelhouse/hl7core
+          n=$(ls wheelhouse/hl7core/*.whl | wc -l)
+          test "$n" -eq 5 || { echo "expected 5 wheels, found $n"; exit 1; }
+          if ls wheelhouse/hl7core/*.whl | grep -v manylinux_2_28_x86_64; then echo "not manylinux_2_28 (above)"; exit 1; fi
+          ls wheelhouse/hl7core/*.whl | grep -q -- -cp312-abi3- || { echo "no cp312-abi3 wheel"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-hl7core
+          path: wheelhouse/hl7core/*.whl
+          if-no-files-found: error
+
+  hl7core-store:
+    name: hl7core-store wheels
+    needs: hl7core   # the smoke import installs the matching hl7core wheel (hl7core-store pins hl7core to its version)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      # sqlite-devel from the image's dnf; the DuckDB C library at the release tools/migrate_setup.sh pins (DUCKDB_VERSION), into
+      # /usr/local where tools/store/CMakeLists.txt's find_path/find_library and auditwheel's loader lookup find it
+      CIBW_BEFORE_ALL_LINUX: >-
+        dnf install -y sqlite-devel unzip &&
+        ver=$(sed -n 's/^DUCKDB_VERSION=\([^ ]*\).*/\1/p' /project/tools/migrate_setup.sh) &&
+        test -n "$ver" &&
+        curl -fsSL -o /tmp/libduckdb.zip "https://github.com/duckdb/duckdb/releases/download/$ver/libduckdb-linux-amd64.zip" &&
+        rm -rf /tmp/duckdb && unzip -q -o /tmp/libduckdb.zip -d /tmp/duckdb &&
+        cp /tmp/duckdb/duckdb.h /usr/local/include/ && cp /tmp/duckdb/libduckdb.so /usr/local/lib/ &&
+        echo /usr/local/lib > /etc/ld.so.conf.d/duckdb.conf && ldconfig &&
+        echo "duckdb $ver in /usr/local"
+      # the test venv resolves hl7core==<version> from the wheels the hl7core job built (copied into the project, so in the container)
+      CIBW_ENVIRONMENT_LINUX: PIP_FIND_LINKS=/project/wheelhouse-core
+      CIBW_TEST_COMMAND: python -c "import hl7core_store as s, hl7core.store; assert s.HAS_DUCKDB and s.HAS_SQLITE, 'store wheel without both engines'; print(s.__file__)"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-hl7core
+          path: wheelhouse-core
+
+      - name: Per-version wheels (cp312 cp313 cp314 cp314t; [tool.cibuildwheel] in bindings/python-store/pyproject.toml)
+        uses: pypa/cibuildwheel@v3.2.1
+        with:
+          package-dir: bindings/python-store
+          output-dir: wheelhouse/store
+
+      - name: cp312-abi3 wheel (the pyproject default)
+        uses: pypa/cibuildwheel@v3.2.1
+        env:
+          CIBW_BUILD: cp312-manylinux_x86_64
+          CIBW_CONFIG_SETTINGS: wheel.py-api=cp312
+        with:
+          package-dir: bindings/python-store
+          output-dir: wheelhouse/store
+
+      - name: Check tags and bundled libraries (libduckdb, libsqlite3 in hl7core_store.libs)
+        run: |
+          ls -l wheelhouse/store
+          n=$(ls wheelhouse/store/*.whl | wc -l)
+          test "$n" -eq 5 || { echo "expected 5 wheels, found $n"; exit 1; }
+          if ls wheelhouse/store/*.whl | grep -v manylinux_2_28_x86_64; then echo "not manylinux_2_28 (above)"; exit 1; fi
+          ls wheelhouse/store/*.whl | grep -q -- -cp312-abi3- || { echo "no cp312-abi3 wheel"; exit 1; }
+          python3 -c "import sys, zipfile; bad = [w for w in sys.argv[1:] if not all(any(n.startswith('hl7core_store.libs/' + l) for n in zipfile.ZipFile(w).namelist()) for l in ('libduckdb', 'libsqlite3'))]; sys.exit('missing a bundled engine library: ' + ' '.join(bad) if bad else 0)" wheelhouse/store/*.whl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-hl7core-store
+          path: wheelhouse/store/*.whl
+          if-no-files-found: error
+
+  sdists:
+    name: sdists
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build both sdists (tools/stage_sdist.py, as tools/build_store_wheel.sh --core does)
+        run: |
+          python -m pip install -q scikit_build_core==1.1.2   # requirements.txt's pin
+          python tools/stage_sdist.py --sdist core dist/sdist
+          python tools/stage_sdist.py --sdist store dist/sdist
+          ls -l dist/sdist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdists
+          path: dist/sdist/*.tar.gz
+          if-no-files-found: error
