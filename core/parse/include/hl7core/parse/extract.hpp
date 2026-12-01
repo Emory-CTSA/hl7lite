@@ -198,7 +198,7 @@ class ParsePlanExtractor {
   // OBX.5 by the OBX.2 text the caller already has (what the hot loop of an extractor uses): the plan, and whether it is the single
   // float32 stream plan (the NM default) so that a loop tests one byte.
   struct Routed {
-    std::uint32_t key = 0;   // cache key of the type text, 0 = empty slot
+    std::uint32_t key = 0;   // cache key of the type text, 0 = empty slot; ISS-570: | kUndecodedMark for ED / RP
     bool f32_stream = false;
     ParsePlanRef plan;
   };
@@ -212,17 +212,43 @@ class ParsePlanExtractor {
     return obx5_slow(ty);
   }
 
+  // frugal: ISS-570  the OBX-2 types hl7core does not decode (ED, RP: kUndecodedTypes) keep the plan the router gives (none: the value
+  // is stored as before) in a memo slot whose key carries kUndecodedMark, so the fast compare in obx5() never matches it: every
+  // lookup of such a type takes obx5_slow, which counts it during a store call (UndecodedScope). Any other type costs nothing more;
+  // plan_at and obx5 are as before (their inlining into the field loops is sensitive, ISS-569). With site value_rules the OBX-5 plan
+  // comes from the Resolver, not this memo: not counted there.
+  static constexpr std::uint32_t kUndecodedMark = 0x80000000u;
+  // type_key of "ED" / "RP" (kUndecodedTypes order; a two-letter key is the bytes as a little-endian uint16, as type_key reads them)
+  static constexpr std::uint32_t kEdKey = 'E' | ('D' << 8), kRpKey = 'R' | ('P' << 8);
+
  private:
   [[gnu::noinline]] const Routed& obx5_slow(std::string_view ty) {
     const std::uint32_t k = type_key(ty);
     Routed& s = types_[(k ^ (k >> 8)) & (kSlots - 1)];
-    if (s.key != k || k == 0) {
+    if ((s.key & ~kUndecodedMark) != k || k == 0) {
       s.key = k;
       s.plan = k ? rt_->plan(rt_->type_plan_id(ver_, ty)) : ParsePlanRef{};
       s.f32_stream = s.plan.n == 1 && s.plan.e[0].comp == 0 && s.plan.e[0].engine == static_cast<std::uint8_t>(EngineId::f32);
+      if (k == kEdKey || k == kRpKey) s.key |= kUndecodedMark;   // frugal: ISS-570
     }
+    if (k == kEdKey || k == kRpKey) note_undecoded_type(k == kRpKey ? 1 : 0, ty.data());   // frugal: ISS-570
     return s;
   }
+  // frugal: ISS-570  counts an ED (0) / RP (1) OBX in BatchReport::undecoded_type of the running store call (none outside one: not
+  // counted), once per OBX segment: `at` is its OBX-2 text, the same for every plan item of the segment's OBX-5
+  [[gnu::cold, gnu::noinline]] void note_undecoded_type(std::size_t type, const char* at) {
+    if (!undecoded_rep_ || at == undecoded_at_) return;
+    undecoded_at_ = at;
+    ++undecoded_rep_->undecoded_type[type];
+  }
+  // frugal: ISS-570  a store call's report for note_undecoded_type, from the call's start to its end (any return or throw)
+  struct UndecodedScope {
+    ParsePlanExtractor& ex;
+    UndecodedScope(ParsePlanExtractor& e, BatchReport& rep) : ex(e) { ex.undecoded_rep_ = &rep, ex.undecoded_at_ = nullptr; }
+    ~UndecodedScope() { ex.undecoded_rep_ = nullptr; }
+    UndecodedScope(const UndecodedScope&) = delete;
+    UndecodedScope& operator=(const UndecodedScope&) = delete;
+  };
 
  public:
   // Decodes `field` per `plan` into columns [col, col + ncols) of `b` (exactly one value per column; the caller ends the row).
@@ -704,6 +730,9 @@ class ParsePlanExtractor {
   ParsePlanRef scratch_;
   std::unique_ptr<Resolver> rules_;   // set only when the site has value_rules
   ParsePlanRef ruled_;                     // plan() result of the rule path
+  // frugal: ISS-570  the running store call's report (UndecodedScope) and the OBX-2 text note_undecoded_type counted last
+  BatchReport* undecoded_rep_ = nullptr;
+  const char* undecoded_at_ = nullptr;
   EngineContext ctx_;
   // The extractor's fold-resolution stream (ISS-119): every stored dt value, in message order. Unset without a time parser.
   // frugal: REQ-020

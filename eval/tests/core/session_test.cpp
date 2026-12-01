@@ -889,6 +889,45 @@ TEST_CASE("bed rows: OBX-5 is typed by OBX-2 in a vitals row", "[bed_rows][r25]"
   CHECK(str(v, "value_text", 4) == "1^2");
 }
 
+// ISS-570: an OBX-2 of ED (encapsulated data) or RP (reference pointer) is not decoded: the row is stored as for any untyped value
+// (value null, OBX-5 whole in value_text), counted errors.ed_value / errors.rp_value per OBX and in the outcome's warn counts.
+// frugal: verifies ISS-570
+TEST_CASE("bed rows: an ED or RP OBX value is stored as text and counted ed_value / rp_value", "[bed_rows][iss570]") {
+  Session rb(emory());
+  const string ok = msh("ORU^R01", "2.6") + kPid + kPv1 + vitals_obr() + "OBX|1|NM|1^A^MDC||7\rOBX|2|ST|1^B^MDC||abc\r";
+  const SessionOutcome& o0 = rb.add(ok);
+  REQUIRE(o0.err == SessionErr::ok);
+  for (const auto w : o0.warn) CHECK(w == 0);   // no ED / RP: no warning
+  const string m = msh("ORU^R01", "2.6", "20240102030405-0500", "C2") + kPid + kPv1 + vitals_obr() +
+                   "OBX|1|ED|1^A^MDC||^AP^octet-stream^Base64^QUJD\r"
+                   "OBX|2|RP|1^B^MDC||http://img/1^IMG^image^jpeg\r"
+                   "OBX|3|ED|1^C^MDC||^TEXT^^Base64^REVG\r"
+                   "OBX|4|NM|1^D^MDC||8\r";
+  const SessionOutcome& o = rb.add(m);
+  REQUIRE(o.err == SessionErr::ok);
+  CHECK(o.warn[static_cast<std::size_t>(WarnKind::ed_value)] == 2);
+  CHECK(o.warn[static_cast<std::size_t>(WarnKind::rp_value)] == 1);
+  CHECK(o.warn[static_cast<std::size_t>(WarnKind::errors)] == 0);
+  CHECK(err(rb, SessionErr::ed_value) == 2);
+  CHECK(err(rb, SessionErr::rp_value) == 1);
+  CHECK(string(session_err_name(SessionErr::ed_value)) == "ed_value");
+  CHECK(string(kWarnNames[static_cast<std::size_t>(WarnKind::rp_value)]) == "rp_value");
+  const RecordBatch& v = *bed_of(rb.outputs(), "vitals");
+  REQUIRE(v.rows() == 6);
+  CHECK(f32(v, "value", 2) == std::nullopt);
+  CHECK(str(v, "value_text", 2) == "^AP^octet-stream^Base64^QUJD");
+  CHECK(str(v, "value_text", 3) == "http://img/1^IMG^image^jpeg");
+  CHECK(str(v, "value_text", 4) == "^TEXT^^Base64^REVG");
+  CHECK(f32(v, "value", 5) == 8.0f);
+  bool seen = false;   // the report enumeration names them errors.ed_value / errors.rp_value
+  for_each_counter(rb.report(), rb.site(), [&](const char* g, std::string_view k, std::int64_t n) {
+    if (string(g) == "errors" && k == "ed_value") seen = n == 2;
+  });
+  CHECK(seen);
+  rb.reset_report();
+  CHECK(err(rb, SessionErr::ed_value) == 0);
+}
+
 // G2: a service type outside the three IHE codes is handled by a profile layer, with no code change.
 // frugal: verifies REQ-068
 // frugal: verifies ISS-234

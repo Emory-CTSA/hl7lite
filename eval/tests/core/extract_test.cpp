@@ -3781,6 +3781,64 @@ TEST_CASE("store_lean: a throw mid-row leaves every column at rows(); the next s
   check_closed(b);
 }
 
+// frugal: verifies ISS-570
+TEST_CASE("store: an OBX-5 of type ED or RP is not decoded, stored as before and counted undecoded_type per OBX") {
+  const string text = "MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rPID|1||123\r"
+                      "OBX|1|ED|A||^AP^octet-stream^Base64^QUJD\rOBX|2|NM|B||7\rOBX|3|RP|C||http://img/1^IMG\r"
+                      "OBX|4|ED|D||^TEXT^^Base64^REVG\rOBX|5|ST|E||abc";
+  const auto names = [](const BatchReport& rep) {
+    std::vector<std::pair<string, std::int64_t>> v;
+    for_each_counter(rep, [&](const char*, std::string_view k, std::int64_t n) {
+      if (k == "ed_value" || k == "rp_value") v.emplace_back(string(k), n);
+    });
+    return v;
+  };
+  SECTION("with an extras column: the field whole in extras, as any value with no plan") {
+    Rig r;
+    r.load(text);
+    ParsePlanExtractor::StoreBinding sb;
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
+    sb.extras_col = 1;
+    RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+    REQUIRE_NOTHROW(r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0));
+    REQUIRE(b.rows() == 5);
+    CHECK_FALSE(valid(b, 0, 0));
+    CHECK(cell<float>(b, 0, 1) == 7.0f);
+    CHECK_FALSE(valid(b, 0, 2));
+    std::vector<string> obx5;   // the row's OBX-5 extras (the message's unbound fields are there too)
+    for (const Ex& x : extras_of(b, 1, 0))
+      if (x.seg == "OBX" && x.field == 5) obx5.push_back(x.raw);
+    CHECK(obx5 == std::vector<string>{"^AP^octet-stream^Base64^QUJD"});
+    CHECK(r.rep.undecoded_type[0] == 2);   // ED
+    CHECK(r.rep.undecoded_type[1] == 1);   // RP
+    CHECK(names(r.rep) == std::vector<std::pair<string, std::int64_t>>{{"ed_value", 2}, {"rp_value", 1}});
+  }
+  SECTION("no extras column (the field program): the cell null, counted") {
+    Rig r;
+    r.load(text);
+    ParsePlanExtractor::StoreBinding sb;
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
+    sb.extras_col = ParsePlanExtractor::StoreBinding::kNoExtras;
+    RecordBatch b{std::span<const ColumnDesc>(kF32)};
+    REQUIRE_NOTHROW(r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0));
+    REQUIRE(b.rows() == 5);
+    CHECK_FALSE(valid(b, 0, 3));
+    CHECK(cell<float>(b, 0, 1) == 7.0f);
+    CHECK(r.rep.undecoded_type[0] == 2);
+    CHECK(r.rep.undecoded_type[1] == 1);
+  }
+  SECTION("no ED / RP: zero counts") {
+    Rig r;
+    r.load("MSH|^~\\&|APP|FAC|A|B|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|B||7\rOBX|2|ST|E||abc");
+    ParsePlanExtractor::StoreBinding sb;
+    sb.items = {{.tag = kObx, .field = 5, .col = 0, .ncols = 1}};
+    sb.extras_col = 1;
+    RecordBatch b{std::span<const ColumnDesc>(kF32X)};
+    REQUIRE_NOTHROW(r.ex.store_rows(r.m, b, sb, kObx, r.rep, 0));
+    CHECK(names(r.rep) == std::vector<std::pair<string, std::int64_t>>{{"ed_value", 0}, {"rp_value", 0}});
+  }
+}
+
 // frugal: verifies ISS-271
 TEST_CASE("untrusted text: an invalid UTF-8 cell is counted and stored null (or empty), the rest of the message stores") {
   const string bad = "\xff\xfe";

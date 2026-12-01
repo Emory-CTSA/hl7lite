@@ -1072,6 +1072,7 @@ ParsePlanExtractor::StoreResult ParsePlanExtractor::store_rows_impl(const Messag
   // the anchor and the sender entry back to the mark (a message the caller had begun already stays begun: begin is idempotent)
   FoldGuard fguard{own_tres_ && tres_ == &*own_tres_ ? tres_ : nullptr, tres_ ? tres_->mark() : TimeResolver::Mark{}};
   begin(m);
+  const UndecodedScope uscope(*this, rep);   // frugal: ISS-570  this call's report for an ED / RP OBX-5 lookup (obx5_slow)
   const std::size_t ni = sb.items.size();
   done_.assign(ni, 0);
   // frugal: ISS-231  effective scopes, the per-scope item lists and the field index depend only on the binding and the row tag

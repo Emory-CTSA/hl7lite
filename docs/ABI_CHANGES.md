@@ -152,6 +152,16 @@ the header; compat baseline `eval/tests/core/compat/abi10/` pinned (ctest `abi_c
   return `HL7C_E_STORE` (position = the code; `*out` not written) when find_group or find_closed failed (the message rolled back)
   or when put_merge, put_closed or a `checkpoint_every` save failed (the message committed); `hl7c_session_add_many` stops there with `HL7C_E_STORE`,
   position = the message index. With no store attached nothing changes.
+- Changed before ABI 10 shipped (ISS-570, REQ-015; owner 2026-11-30): an OBX whose OBX-2 is ED (encapsulated data, base64) or RP
+  (reference pointer) is counted, since hl7core does not decode it; the value is stored as before (as any value with no plan).
+  Session error codes `ed_value` = 19 and `rp_value` = 20 (counted, not rejects; `HL7C_SESSION_ED_VALUE` /
+  `HL7C_SESSION_RP_VALUE`; counters `errors.ed_value` / `errors.rp_value`, per OBX stored); `HL7C_WARN_COUNT` 5 -> 7 with
+  `HL7C_ENUM_WARN` 5 "ed_value", 6 "rp_value", so `hl7c_outcome` grows by 16 bytes (`warn[7]`: a layout change); the plan
+  extractor's counters end with `ed_value`, `rp_value` (after time.*; per OBX with a bound OBX-5). C++ `SessionErr::ed_value` /
+  `rp_value`, `WarnKind::ed_value` / `rp_value`, `BatchReport::undecoded_type[2]` (`kUndecodedTypes`, `kUndecodedTypeNames`).
+  Python: `Outcome.warnings` is a 7-tuple, `Outcomes.warnings` (n, 7); the one Hl7CoreWarning per call names `ed_value=N`,
+  `rp_value=N`. `abi_surface.txt` regenerated with `abi_surface_update_breaking`, `compat/abi10/` re-pinned (the live header
+  copied).
 
 ## ABI 9 (frozen; `HL7C_ABI_VERSION` 9; ISS-506, ISS-507; plan `.frugal/plans/adt-state-redesign.md` stage 2, X2)
 One ABI step for the visit-to-bed rows (owner 2026-11-24, `adt-end-row.md` Q9). Snapshot `eval/tests/core/abi_surface.txt`

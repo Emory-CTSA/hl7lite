@@ -40,7 +40,7 @@ _WARN_NAMES = tuple(_core.warn_names())
 
 def _warn(where: str, counts):
     """One Hl7CoreWarning with the nonzero counts (dropped_no_pid, pid_conflict, no_period, unknown = unknown_kind
-    dispatches, errors = rejected messages)."""
+    dispatches, errors = rejected messages, ed_value / rp_value = OBX values of type ED / RP, stored undecoded: ISS-570)."""
     if any(counts):
         warnings.warn(f"hl7core {where}: " + ", ".join(f"{k}={int(v)}" for k, v in zip(_WARN_NAMES, counts) if v),
                       Hl7CoreWarning, stacklevel=3)
@@ -59,7 +59,7 @@ class Outcome(NamedTuple):
     error: str | None  # a reject code (utf8, parse, multiple_msh, missing_pid, too_large, adt_chain_limit), else None
     rows: int          # bed and adt_event rows stored (visit_to_bed rows not included)
     control_id: str
-    warnings: tuple = ()  # frugal: ISS-242  this message's counts, in _WARN_NAMES order (dropped_no_pid, pid_conflict, no_period, unknown, errors)
+    warnings: tuple = ()  # frugal: ISS-242  this message's counts, in _WARN_NAMES order (dropped_no_pid, pid_conflict, no_period, unknown, errors, ed_value, rp_value)
 
 
 class Outcomes(NamedTuple):
@@ -69,7 +69,7 @@ class Outcomes(NamedTuple):
     rows: list             # bed and adt_event rows stored
     visit_to_bed: list
     control_ids: list
-    warnings: object = None  # frugal: ISS-242  int64 array (n, 5): per message, in _WARN_NAMES order
+    warnings: object = None  # frugal: ISS-242  int64 array (n, 7): per message, in _WARN_NAMES order
 
     def outcome(self, i: int) -> Outcome:
         return Outcome(self.kinds[i], self.errors[i], self.rows[i], self.control_ids[i], tuple(int(x) for x in self.warnings[i]))

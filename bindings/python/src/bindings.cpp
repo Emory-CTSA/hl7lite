@@ -294,15 +294,15 @@ nb::dict report(const hl7c_session* s) {
   return report_of([s](int32_t i, const char** n, int64_t* v) { return hl7c_session_counter(s, i, n, v); });
 }
 
-// -> (kind, error code, rows, control_id, warn counts (5-tuple, HL7C_ENUM_WARN order; ISS-242), None when all zero (ISS-294))
+// -> (kind, error code, rows, control_id, warn counts (7-tuple, HL7C_ENUM_WARN order; ISS-242, ISS-570), None when all zero (ISS-294))
 // frugal: ISS-358  Session.add's and ParsePlanExtractor.store_outputs' result
 nb::tuple outcome_tuple(const hl7c_outcome& o) {
   // frugal: ISS-294  None when every count is zero (Session.add maps it to a shared zero tuple): no tuple built per clean message
   nb::object w = nb::none();
   bool any = false;
   for (int i = 0; i < HL7C_WARN_COUNT; ++i) any = any || o.warn[i] != 0;
-  static_assert(HL7C_WARN_COUNT == 5, "outcome_tuple: one warn count per HL7C_ENUM_WARN name");
-  if (any) w = nb::make_tuple(o.warn[0], o.warn[1], o.warn[2], o.warn[3], o.warn[4]);
+  static_assert(HL7C_WARN_COUNT == 7, "outcome_tuple: one warn count per HL7C_ENUM_WARN name");   // frugal: ISS-570  + ed_value, rp_value
+  if (any) w = nb::make_tuple(o.warn[0], o.warn[1], o.warn[2], o.warn[3], o.warn[4], o.warn[5], o.warn[6]);
   return nb::make_tuple(nb::str(o.kind, static_cast<size_t>(o.kind_len)), o.error, o.rows,
                         nb::str(o.control_id, static_cast<size_t>(o.control_id_len)), w);
 }
@@ -831,7 +831,7 @@ NB_MODULE(_core, m) {
       }, nb::arg("message"), nb::arg("source_offset") = 0)
       // frugal: ISS-138
       // Batch add: messages (sequence of str/bytes/buffers), source_offsets (sequence of int, or None = message index + base) ->
-      // (kinds [str], errors [int], rows [int], visit_to_bed rows [int], control_ids [str], warn counts int64 (n, 5)); one C++ loop, no per-message
+      // (kinds [str], errors [int], rows [int], visit_to_bed rows [int], control_ids [str], warn counts int64 (n, 7)); one C++ loop, no per-message
       // Python call; the visit_to_bed count comes from each hl7c_outcome (ABI 6), so a caller can split taken rows by message.
       .def("add_list", [](Session& s, nb::sequence msgs, nb::handle offsets, int64_t base) {
         const Session::Busy busy(s);   // frugal: ISS-463

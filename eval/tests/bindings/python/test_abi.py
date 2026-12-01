@@ -16,7 +16,8 @@ def test_enum_name_groups_are_exposed():
     assert c.item_kind_names()[0] == "none" and "partition_key" in c.item_kind_names()
     assert not any(hasattr(c, n) for n in ("split_names", "split_buffer"))  # ISS-409: hl7core_testing.split_buffer
     assert not hasattr(c.Session, "add_buffer") and not hasattr(hl7core.Session, "add_buffer")
-    assert c.warn_names() == ["dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"]  # frugal: ISS-242
+    assert c.warn_names() == ["dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors", "ed_value",
+                              "rp_value"]  # frugal: ISS-242, verifies ISS-570
     assert c.type_names()[:2] == ["bool", "int8"] and "extras" in c.type_names()
     assert c.site_error_names()[0] == "ok" and "json_syntax" in c.site_error_names()
     t = c.time_error_names()  # index = TimeErr; retired slots 7 and 8 are None

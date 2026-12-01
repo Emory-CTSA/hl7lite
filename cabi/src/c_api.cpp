@@ -242,6 +242,8 @@ static_assert(HL7C_SESSION_MULTIPLE_MSH == static_cast<int>(hl7core::SessionErr:
 static_assert(HL7C_SESSION_UNKNOWN_KIND == static_cast<int>(hl7core::SessionErr::unknown_kind));
 static_assert(HL7C_SESSION_MISSING_PID == static_cast<int>(hl7core::SessionErr::missing_pid));
 static_assert(HL7C_SESSION_ADT_CHAIN_LIMIT == static_cast<int>(hl7core::SessionErr::adt_chain_limit));   // frugal: ISS-523
+static_assert(HL7C_SESSION_ED_VALUE == static_cast<int>(hl7core::SessionErr::ed_value) &&                // frugal: ISS-570
+              HL7C_SESSION_RP_VALUE == static_cast<int>(hl7core::SessionErr::rp_value));
 
 // The one counter enumeration (ABI 6, R9): messages, numbers.*, rows.*, errors.*, time.*, visit_to_bed.*; keys sorted
 // within a group. frugal: ISS-208, ISS-145

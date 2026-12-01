@@ -44,7 +44,9 @@ namespace hl7core {
   X(too_large, 1) /* reject (ISS-397): a message over SessionOptions::max_message_bytes (opt-in), before any parse */ \
   X(duplicate_segment, 0) /* counted (ISS-439), per segment: a bed message's repeated MSH, PID, PV1 or EVN (values not extracted); an ADT message's repeated MSH or a pair's second MRG (ISS-478: a repeated PID/PV1/EVN of an ADT message is a pair or event of its own) */ \
   X(mrg_ignored, 0) /* counted (ISS-439): an MRG segment of an ADT message (A34/A40 merges are not applied), per segment */ \
-  X(adt_chain_limit, 1) /* reject (ISS-523): an ID or bed text whose ADT-state hash chain passes the probe bound (crafted collisions); the message is rolled back, one message_error row */
+  X(adt_chain_limit, 1) /* reject (ISS-523): an ID or bed text whose ADT-state hash chain passes the probe bound (crafted collisions); the message is rolled back, one message_error row */ \
+  X(ed_value, 0) /* counted (ISS-570), per OBX: a stored OBX whose OBX-2 is ED (encapsulated data: base64 is not decoded); the value is stored as before */ \
+  X(rp_value, 0) /* counted (ISS-570), per OBX: a stored OBX whose OBX-2 is RP (reference pointer: not resolved); the value is stored as before */
 // frugal: ISS-225
 enum class SessionErr : int {
 #define HL7CORE_X(n, rej) n,
@@ -67,9 +69,14 @@ constexpr bool session_err_is_reject(SessionErr e) {  // frugal: ISS-242
 }
 
 // frugal: ISS-242  the per-message warning counts, in ABI order (HL7C_ENUM_WARN names; SessionOutcome::warn).
-enum class WarnKind : int { dropped_no_pid, pid_conflict, no_period, unknown, errors };
-inline constexpr int kWarnCount = 5;
-inline constexpr const char* kWarnNames[kWarnCount] = {"dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors"};
+// frugal: ISS-570  ed_value, rp_value appended (errors.ed_value / errors.rp_value: OBX values of a type hl7core does not decode)
+enum class WarnKind : int { dropped_no_pid, pid_conflict, no_period, unknown, errors, ed_value, rp_value };
+inline constexpr int kWarnCount = 7;
+inline constexpr const char* kWarnNames[kWarnCount] = {"dropped_no_pid", "pid_conflict", "no_period", "unknown", "errors", "ed_value",
+                                                       "rp_value"};
+static_assert(static_cast<int>(SessionErr::rp_value) == static_cast<int>(SessionErr::ed_value) + 1 &&
+              static_cast<int>(WarnKind::rp_value) == static_cast<int>(WarnKind::ed_value) + 1,
+              "ISS-570: ED, RP in kUndecodedTypes order (batch_report.hpp)");
 
 // visit_to_bed `source` values.
 enum class V2bSource : std::uint8_t { adt = 0, pid = 1, obx = 2 };
@@ -140,13 +147,15 @@ struct SessionReport {
 // frugal: ISS-294  four counters only: a reject raises its own counter by exactly 1 and sets o.err, so `errors` comes from the outcome
 struct WarnSnap {
   // ISS-476: visit_to_bed = the rows stored (visit_to_bed.rows; the batch's rows), no longer the observations (obs)
+  // frugal: ISS-570  ed_value / rp_value are not read here: the site layer adds them to the outcome where it counts them (rare), so a
+  // message without them costs nothing more (warn[5], warn[6] keep what add() wrote)
   static constexpr std::size_t kN = 5;  // dropped_no_pid, pid_conflict, no_period, unknown, visit_to_bed.rows
   std::array<std::uint64_t, kN> v{};
   static WarnSnap of(const SessionReport& r) {
     return {{r.visit_to_bed.dropped_no_pid, r.visit_to_bed.pid_conflict, r.errors[static_cast<std::size_t>(SessionErr::no_period)],
              r.errors[static_cast<std::size_t>(SessionErr::unknown_kind)], r.visit_to_bed.rows}};
   }
-  // The deltas since *this, into warn[kWarnCount] and v2b; a reject (err) counts 1 in errors.
+  // The deltas since *this, into warn[0..4] and v2b; a reject (err) counts 1 in errors.
   void diff(const SessionReport& r, SessionErr err, std::array<std::int64_t, kWarnCount>& warn, std::int64_t& v2b) const {
     const WarnSnap now = of(r);
     for (std::size_t i = 0; i < 4; ++i) warn[i] = static_cast<std::int64_t>(now.v[i] - v[i]);

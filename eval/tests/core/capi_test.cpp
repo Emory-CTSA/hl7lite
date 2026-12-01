@@ -267,7 +267,9 @@ TEST_CASE("c abi extractor: store (per message, per row segment) equals the C++ 
       CHECK(c["bad_utf8"] == 0);   // frugal: ISS-271
       CHECK(c["first_bad_utf8_index"] == -1);
       CHECK(c["first_bad_utf8_pos"] == -1);
-      CHECK(c.size() == 16);
+      CHECK(c.at("ed_value") == 0);   // frugal: ISS-570
+      CHECK(c.at("rp_value") == 0);
+      CHECK(c.size() == 18);
       const char* nm = nullptr;
       int64_t v = 0;
       CHECK(hl7c_parse_plan_extractor_counter(nullptr, 0, &nm, &v).code == HL7C_E_ARG);
@@ -720,9 +722,10 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
   const std::string good = fixture_text("vitals.hl7");
   const std::string* all[] = {&bad, &orm, &nopid, &good};
   const char* const keys[HL7C_WARN_COUNT] = {"visit_to_bed.dropped_no_pid", "visit_to_bed.pid_conflict", "errors.no_period",
-                                             "errors.unknown_kind", nullptr};
+                                             "errors.unknown_kind", nullptr, "errors.ed_value", "errors.rp_value"};   // ISS-570
   auto snap = [&](int64_t* c) {
-    for (int i = 0; i < 4; ++i) c[i] = counter(s, keys[i]);
+    for (int i = 0; i < HL7C_WARN_COUNT; ++i)
+      if (keys[i]) c[i] = counter(s, keys[i]);
     c[4] = 0;
     for (const char* r : {"utf8", "parse", "multiple_msh", "missing_pid"}) c[4] += counter(s, std::string("errors.") + r);
   };
@@ -765,6 +768,52 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
   hl7c_site_free(p);
 }
 
+// frugal: verifies ISS-570
+TEST_CASE("c abi: an ED / RP OBX value counts errors.ed_value / rp_value, hl7c_outcome.warn and the extractor counters", "[capi][bed]") {
+  const std::string head = "MSH|^~\\&|A|F|R|R|20240102030405-0500||ORU^R01|C1|P|2.6\rPID|1||MRN7\rPV1|1|I|EUH-4TN-T434\r"
+                           "OBR|1||X|182777000^monitoring of patient^SCT|||20240102030405-0500\r";
+  const std::string ed = head + "OBX|1|ED|1^HR^MDC||^AP^octet-stream^Base64^QUJD\rOBX|2|RP|1^RR^MDC||http://img/1^IMG\r"
+                                "OBX|3|ED|1^SP^MDC||^TEXT^^Base64^REVG\r";
+  const std::string nm = head + "OBX|1|NM|1^HR^MDC||72\r";
+  hl7c_site* p = load_emory();
+  hl7c_session* s = nullptr;
+  REQUIRE(hl7c_session_create(p, nullptr, 0, 0, &s).code == HL7C_OK);
+  hl7c_outcome o;
+  REQUIRE(hl7c_session_add(s, nm.data(), static_cast<int64_t>(nm.size()), 0, &o).code == HL7C_OK);
+  CHECK(o.warn[5] == 0);
+  CHECK(o.warn[6] == 0);
+  REQUIRE(hl7c_session_add(s, ed.data(), static_cast<int64_t>(ed.size()), 1, &o).code == HL7C_OK);
+  CHECK(o.error == HL7C_SESSION_OK);
+  CHECK(o.rows == 3);   // stored as before
+  CHECK(o.warn[5] == 2);
+  CHECK(o.warn[6] == 1);
+  CHECK(counter(s, "errors.ed_value") == 2);
+  CHECK(counter(s, "errors.rp_value") == 1);
+  hl7c_session_free(s);
+  hl7c_site_free(p);
+
+  // the plan extractor: OBX-5 bound, one row per OBX
+  const hl7c_column_spec cols[] = {{"value", HL7C_T_FLOAT32, HL7C_T_FLOAT32, 1}, {"ex", HL7C_T_EXTRAS, HL7C_T_EXTRAS, 0}};
+  hl7c_parse_plan_extractor* e = nullptr;
+  REQUIRE(hl7c_parse_plan_extractor_create(nullptr, -1, &e).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_bind(e, "OBX", 5, 0, 1).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_set_extras(e, 1).code == HL7C_OK);
+  hl7c_batch* cb = nullptr;
+  REQUIRE(hl7c_batch_create_columns(cols, 2, &cb).code == HL7C_OK);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, cb, ed.data(), static_cast<int64_t>(ed.size()), "OBX", 0).code == HL7C_OK);
+  CHECK(hl7c_batch_row_count(cb) == 3);
+  std::map<std::string, int64_t> c = extractor_counters(e);
+  CHECK(c.at("ed_value") == 2);
+  CHECK(c.at("rp_value") == 1);
+  hl7c_parse_plan_extractor_reset_report(e);
+  REQUIRE(hl7c_parse_plan_extractor_store(e, cb, nm.data(), static_cast<int64_t>(nm.size()), "OBX", 0).code == HL7C_OK);
+  c = extractor_counters(e);
+  CHECK(c.at("ed_value") == 0);
+  CHECK(c.at("rp_value") == 0);
+  hl7c_batch_free(cb);
+  hl7c_parse_plan_extractor_free(e);
+}
+
 // ISS-145/146: the message_unrouted / message_error take slots and the visit_to_bed counters; ABI 6 has one take()
 // form, n = bed_count + HL7C_SESSION_TAKE_FIXED (the old bed_count + 2 form is HL7C_E_RANGE).
 // frugal: verifies ISS-146
@@ -774,7 +823,7 @@ TEST_CASE("c abi 6: hl7c_outcome.warn equals the counter deltas per message (add
 // frugal: verifies ISS-439
 TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retired gap)", "[capi]") {
   const struct { hl7c_enum_group g; uint32_t n; } want[] = {
-      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_ADT_CHAIN_LIMIT + 1},{HL7C_ENUM_SITE_ERROR, 20}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
+      {HL7C_ENUM_RECORD, HL7C_RECORD_COUNT}, {HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_RP_VALUE + 1},{HL7C_ENUM_SITE_ERROR, 20}, {HL7C_ENUM_TYPE, HL7C_T_UINT32 + 1},
       {HL7C_ENUM_ITEM_KIND, 12}, {HL7C_ENUM_TAKE, HL7C_SESSION_TAKE_FIXED},
       {HL7C_ENUM_WARN, HL7C_WARN_COUNT}, {HL7C_ENUM_FAMILY, 3}, {HL7C_ENUM_VALIDATE, 15}, {HL7C_ENUM_PARSE_ERROR, 6}};
   // ABI 8: group 5 (was SPLIT, ISS-409) is retired; the coding_* names left SITE_ERROR (ISS-403)
@@ -798,6 +847,10 @@ TEST_CASE("c abi 6: enum groups are contiguous and non-empty (TIME has the retir
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TYPE, 11)) == "extras");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 0)) == "dropped_no_pid");  // frugal: ISS-242
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 4)) == "errors");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 5)) == "ed_value");   // frugal: verifies ISS-570
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_WARN, 6)) == "rp_value");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_ED_VALUE)) == "ed_value");
+  CHECK(std::string(hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, HL7C_SESSION_RP_VALUE)) == "rp_value");
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_FAMILY, 2)) == "patient");
   for (uint32_t i = 0; i < 10; ++i) CHECK((hl7c_enum_name(HL7C_ENUM_TIME, i) == nullptr) == (i == 7 || i == 8));
   CHECK(std::string(hl7c_enum_name(HL7C_ENUM_TIME, 9)) == "no_zone");

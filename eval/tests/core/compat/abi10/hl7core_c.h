@@ -131,7 +131,9 @@ typedef enum hl7c_enum_group {
   HL7C_ENUM_SN_SEPARATOR = 9,  /* SN.3 separator/suffix codes: 0 "" (none; an empty SN.3 is stored null), 1 "-", 2 "+",
                                   3 "/", 4 ".", 5 ":" */
   HL7C_ENUM_WARN = 10,         /* the per-message warning counts of hl7c_outcome.warn (HL7C_WARN_COUNT of them): 0 "dropped_no_pid",
-                                  1 "pid_conflict", 2 "no_period", 3 "unknown" (unknown kind), 4 "errors" (rejects) */
+                                  1 "pid_conflict", 2 "no_period", 3 "unknown" (unknown kind), 4 "errors" (rejects),
+                                  5 "ed_value", 6 "rp_value" (errors.ed_value / errors.rp_value: OBX values of type ED / RP,
+                                  not decoded; ISS-570, ABI 10) */
   HL7C_ENUM_FAMILY = 11,       /* hl7c_kind_info.family: 0 "bed", 1 "adt", 2 "patient" */
   HL7C_ENUM_VALIDATE = 12,     /* hl7c_validate_issue.code names (ABI 8): 0 "unknown_version" .. 14 "bad_cq" */
   HL7C_ENUM_PARSE_ERROR = 13   /* hl7c_message_error codes (ABI 8): 0 "ok", "empty", "not_msh", "msh_too_short", "bad_separators",
@@ -210,7 +212,8 @@ HL7C_API hl7c_status hl7c_parse_plan_extractor_store(hl7c_parse_plan_extractor* 
  * message with a too_wide value, -1 none; first_too_wide_pos: byte offset of its field in that message, -1 none), then (ISS-271,
  * additive) bad_utf8 (string cells with invalid UTF-8 under untrusted text, stored null or empty), first_bad_utf8_index and
  * first_bad_utf8_pos (as the first_too_wide pair, -1 none), then (ISS-269, additive) time.<name> for every nonzero time counter
- * (the hl7c_session_counter time group: TimeErr names, gap_shifted, fold_second, fold_*), sorted by name.
+ * (the hl7c_session_counter time group: TimeErr names, gap_shifted, fold_second, fold_*), sorted by name, then (ISS-570, ABI 10)
+ * ed_value and rp_value (OBX segments with a bound OBX-5 whose OBX-2 is ED / RP: the value is not decoded, stored as before).
  * *name is valid until the next store, reset_report or counter call
  * that rebuilds the list. Added in ABI 6 (additive). */
 HL7C_API hl7c_status hl7c_parse_plan_extractor_counter(const hl7c_parse_plan_extractor* e, int32_t i, const char** name, int64_t* value);
@@ -280,7 +283,7 @@ HL7C_API int32_t hl7c_session_bed_count(const hl7c_session* s);   /* bed kinds e
 HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, const char** name);
 
 /* Session error codes (SessionErr; names: hl7c_enum_name(HL7C_ENUM_SESSION_ERROR, code)): 0 ok, 1..3, 11, 15 (too_large) and 18
- * rejects (nothing stored but one message_error row, the fold stream unchanged), the rest counted only. */
+ * rejects (nothing stored but one message_error row, the fold stream unchanged), the rest counted only (19, 20: ISS-570). */
 #define HL7C_SESSION_OK 0
 #define HL7C_SESSION_UTF8 1
 #define HL7C_SESSION_PARSE 2
@@ -290,7 +293,11 @@ HL7C_API hl7c_status hl7c_session_bed_kind(const hl7c_session* s, int32_t i, con
 #define HL7C_SESSION_ADT_CHAIN_LIMIT 18  /* ISS-523 (ABI 9 additive): an ID or bed text past the ADT state's hash probe bound (crafted
                                             collisions): a reject, the message rolled back */
 
-#define HL7C_WARN_COUNT 5 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors */
+#define HL7C_SESSION_ED_VALUE 19  /* ISS-570 (ABI 10): counted per stored OBX whose OBX-2 is ED (encapsulated data; base64 is not
+                                     decoded, the value is stored as before) */
+#define HL7C_SESSION_RP_VALUE 20  /* ISS-570 (ABI 10): counted per stored OBX whose OBX-2 is RP (reference pointer; not resolved) */
+
+#define HL7C_WARN_COUNT 7 /* HL7C_ENUM_WARN names: dropped_no_pid, pid_conflict, no_period, unknown, errors, ed_value, rp_value */
 
 typedef struct hl7c_outcome {
   const char* kind;        /* the message's kind name (not NUL-terminated); valid until the next add on the session */

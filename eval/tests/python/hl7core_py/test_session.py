@@ -167,11 +167,40 @@ def test_add_list_and_add_many_warn_once_for_a_batch_with_rejects(prof, recwarn)
 def test_add_all_zero_counts_no_warning_and_reject_outcome_warnings(prof, recwarn):
     s = hc.Session(prof)
     o = s.add(oru())
-    assert o.warnings == (0, 0, 0, 0, 0) and isinstance(o, hc.Outcome) and o._fields[-1] == "warnings"
+    assert o.warnings == (0, 0, 0, 0, 0, 0, 0) and isinstance(o, hc.Outcome) and o._fields[-1] == "warnings"
     assert not [x for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
     o = s.add("garbage")
-    assert o.error and o.warnings == (0, 0, 0, 0, 1)
+    assert o.error and o.warnings == (0, 0, 0, 0, 1, 0, 0)
     assert [str(x.message) for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)] == ["hl7core add: errors=1"]
+
+
+# frugal: verifies ISS-570
+def test_ed_and_rp_values_warn_once_per_call_and_are_stored_as_text(prof, recwarn):
+    def warned():
+        w = [str(x.message) for x in recwarn if issubclass(x.category, hc.Hl7CoreWarning)]
+        recwarn.clear()
+        return w
+
+    def typed(msg, i, t):
+        return msg.replace(f"OBX|{i}|NM|", f"OBX|{i}|{t}|")
+
+    obx = ("1^A^MDC||^AP^octet-stream^Base64^QUJD|", "1^B^MDC||http://img/1^IMG|", "1^C^MDC||^TEXT^^Base64^REVG|",
+           "1^D^MDC||72|bpm")
+    m = typed(typed(typed(oru(obx=obx), 1, "ED"), 2, "RP"), 3, "ED")
+    s = hc.Session(prof)
+    o = s.add(oru())
+    assert warned() == [] and o.warnings == (0,) * 7
+    o = s.add(m)
+    assert warned() == ["hl7core add: ed_value=2, rp_value=1"]
+    assert o.error is None and o.warnings[5:] == (2, 1)
+    r = s.report()
+    assert r.errors["ed_value"] == 2 and r.errors["rp_value"] == 1
+    rows = [x for x in s.take().bed["vitals"].to_row_dicts()]
+    assert [x["value_text"] for x in rows[1:4]] == ["^AP^octet-stream^Base64^QUJD", "http://img/1^IMG", "^TEXT^^Base64^REVG"]
+    assert [x["value"] for x in rows[1:4]] == [None, None, None] and rows[4]["value"] == 72.0
+    for call in ("add_list", "add_many"):
+        getattr(hc.Session(prof), call)([m, oru(), m])
+        assert warned() == [f"hl7core {call}: ed_value=4, rp_value=2"]  # one warning per call, the call's counts
 
 
 # frugal: verifies ISS-145
@@ -186,15 +215,15 @@ def test_one_warning_per_call_with_the_calls_counts_none_at_take(prof, recwarn):
     s = hc.Session(prof)
     o = s.add_list(msgs)
     assert warned() == ["hl7core add_list: dropped_no_pid=1, unknown=1, errors=1"]
-    assert o.warnings.shape == (3, 5) and o.warnings.sum(axis=0).tolist() == [1, 0, 0, 1, 1]
-    assert o.outcome(1).warnings == (0, 0, 0, 0, 1)
+    assert o.warnings.shape == (3, 7) and o.warnings.sum(axis=0).tolist() == [1, 0, 0, 1, 1, 0, 0]
+    assert o.outcome(1).warnings == (0, 0, 0, 0, 1, 0, 0)
     s.take()
     assert warned() == []  # take counts nothing
     s.add_list([oru()])
     assert warned() == []
     assert issubclass(hc.Hl7CoreWarning, UserWarning)
     o = s.add(oru(mrn=""))
-    assert warned() == ["hl7core add: dropped_no_pid=1"] and o.warnings == (1, 0, 0, 0, 0)
+    assert warned() == ["hl7core add: dropped_no_pid=1"] and o.warnings == (1, 0, 0, 0, 0, 0, 0)
     s.reset_report()
     s.add(oru(mrn=""))
     assert warned() == ["hl7core add: dropped_no_pid=1"]  # per message, not since the last warning

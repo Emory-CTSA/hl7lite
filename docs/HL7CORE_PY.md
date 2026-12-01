@@ -252,7 +252,9 @@ ADT-state hash chain passes the probe bound, i.e. crafted collisions; the messag
 ISS-145); `pid_conflict`: PID-3 and the OBX mrn both present and different, both kept (DV-11); `null_pid`: always 0).
 Per-message problems are values (Outcome/Report), never exceptions. `add()` (that message), and `add_many()`, `add_list()` (once per call)
 issue at most one `hc.Hl7CoreWarning(UserWarning)` with the nonzero counts of that call: `dropped_no_pid`, `pid_conflict`,
-`no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
+`no_period`, `unknown` (`unknown_kind`), `errors` (rejected messages), `ed_value` / `rp_value` (OBX values whose OBX-2 is ED or
+RP: base64 / reference data is not decoded, the value is stored as text as before; report `errors.ed_value` / `errors.rp_value`,
+ISS-570), e.g. `hl7core add_list: dropped_no_pid=2, unknown=1`;
 `take()` does not warn (ISS-242; per-message counts are `Outcome.warnings` / `Outcomes.warnings`).
 Errors: `hc.Error(ValueError)`; `hc.SiteError(Error)` with `.code` / `.path` (load and validation, incl. a
 profile without `kinds` for a dispatched kind); `hc.MessageError(Error)` from `parse_message(..., strict=True)` and from `Message`, with `.name` (the error name), `.code` (its HL7C int: the session error

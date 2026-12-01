@@ -665,6 +665,16 @@ struct ParsePlanExtractor::SiteLayer {
       }
   }
 
+  // frugal: ISS-570  the extractor's ED / RP OBX counts into errors.ed_value / errors.rp_value (rolled back with the errors by mark())
+  // and into this message's outcome warn counts (WarnSnap does not read them; roll_back clears them)
+  [[gnu::cold, gnu::noinline]] void merge_undecoded_type(const BatchReport& r) {
+    static_assert(kUndecodedTypeCount == 2);
+    for (std::size_t j = 0; j < kUndecodedTypeCount; ++j) {
+      rep_.errors[static_cast<std::size_t>(SessionErr::ed_value) + j] += r.undecoded_type[j];
+      out_.warn[static_cast<std::size_t>(WarnKind::ed_value) + j] += static_cast<std::int64_t>(r.undecoded_type[j]);
+    }
+  }
+
   // Session time rule (ISS-119, ISS-199): errors.shape when the field repeats; component 1 of the first repetition.
   // frugal: ISS-234  REQ-055  ISS-199  a site-written time through the dt engine (decode_time: the field's plan, TimeErr counters,
   // gap_shifted, fold_second, the session's fold stream), as the bound time items of the bed rows
@@ -1305,6 +1315,7 @@ struct ParsePlanExtractor::SiteLayer {
       meta.ordinal += static_cast<std::int32_t>(refs_.size());
       rep_.numbers.add(xrep_.values);
       rep_.bad_utf8 += xrep_.bad_utf8;   // frugal: ISS-321
+      if (xrep_.undecoded_type[0] | xrep_.undecoded_type[1]) merge_undecoded_type(xrep_);   // frugal: ISS-570
       if (xrep_.first_too_wide.seen()) rep_.first_too_wide.note(xrep_.first_too_wide.index, xrep_.first_too_wide.pos);
       merge_time(xrep_);
       refs_.clear();
@@ -1530,6 +1541,8 @@ struct ParsePlanExtractor::SiteLayer {
     rep_.messages = m.messages, rep_.bad_utf8 = m.bad_utf8, rep_.errors = m.errors, rep_.numbers = m.numbers;
     rep_.first_too_wide = m.first_too_wide, rep_.visit_to_bed = m.visit_to_bed;
     for (std::size_t i = 0; i < kFoldN; ++i) rep_.time[static_cast<std::size_t>(TimeCounter::fold_out_of_order) + i] = m.fold[i];   // frugal: ISS-499
+    // frugal: ISS-570  the message's ED / RP counts went with errors.ed_value / rp_value
+    out_.warn[static_cast<std::size_t>(WarnKind::ed_value)] = out_.warn[static_cast<std::size_t>(WarnKind::rp_value)] = 0;
   }
   // frugal: ISS-465  ... and the rows and counters the message added (closed rows of any output, report counters) as at its start;
   // the exception then goes to the caller as before

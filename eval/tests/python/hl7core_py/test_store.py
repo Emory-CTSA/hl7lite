@@ -536,7 +536,7 @@ def test_add_list_store_error_outcomes_resume(prof, tmp_path):
         except hc.StoreError as e:
             assert e.committed is True and e.code is None and e.detail.startswith("put_merge: ")
             o, n = e.outcomes, e.index
-            assert isinstance(o, hc.session.Outcomes) and len(o.kinds) == n and o.warnings.shape == (n, 5)
+            assert isinstance(o, hc.session.Outcomes) and len(o.kinds) == n and o.warnings.shape == (n, 7)
             failed.append(i + n)
         for j in range(n):
             got[i + j] = o.outcome(j)
