@@ -216,3 +216,24 @@ TEST_CASE("emory: obx_3 and obx_6 are total over standard component counts (ISS-
   CHECK(get("pid_5", "DOE^JANE^Q^JR", "first_name") == "JANE");
   CHECK(!r.resolve("pid_5", "A^B^C^D^E^F^G^H^I^J^K^L^M^N^O").ok());
 }
+
+// frugal: verifies ISS-023
+// frugal: verifies REQ-021
+TEST_CASE("emory: a PACU bed in the hospital-suffix form is a bed of that hospital's PACU (ISS-023, DV-46)", "[emory][iss023]") {
+  const auto p = emory();
+  Resolver r(p);
+  auto loc = [&](const string& in) {
+    const Result& res = r.resolve("pv1_3", in);
+    REQUIRE(res.ok());
+    return string(res.get("hospital")) + "/" + string(res.get("unit")) + "/" + string(res.get("bed"));
+  };
+  // owner decision 2026-11-30: legacy gave ""/""/JC12 and ""/""/SJ12 (the JC/SJ bed never matched a wildcard)
+  CHECK(loc("PACU^^12^Emory Johns Creek Hospital") == "EJCH/EJCH_PACU/12");
+  CHECK(loc("PACU^^12^Emory St Joseph's Hospital") == "ESJH/ESJH_PACU/12");
+  CHECK(loc("PACU^^12^Emory Johns Creek Hospital^R") == "EJCH/EJCH_PACU/12");
+  CHECK(loc("PACU^^CV12^Emory St Joseph's Hospital") == "ESJH/ESJH_PACU/CV12-01");  // the bed canonicalisation of other units
+  CHECK(!r.resolve("pv1_3", "PACU^^CV1^Emory St Joseph's Hospital").ok());           // short CV bed fails like other units
+  // unchanged: another hospital, and the neighbouring ED rule
+  CHECK(loc("PACU^^12^Some Other Hospital") == "//12");
+  CHECK(loc("ED^^EDH2^Emory St Joseph's Hospital") == "ESJH/ESJH_ED/EDH2");
+}

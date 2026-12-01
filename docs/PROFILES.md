@@ -590,7 +590,9 @@ the error list because the tool uses them and `hl7c_site_error.code` (ABI 7) car
 `profiles/sites/emory.yaml` extends `base`, `vendors/default`, `vendors/ge_carescape`, `vendors/ge_unity`, `vendors/philips_iic`,
 `vendors/ihe_pcd`, `emory_tables` and `emory_examples`, and is committed compiled as `profiles/sites/emory.profile.json` (a ctest recompiles the
 YAML and requires the identical file, which holds no examples; regenerate with `hl7core-profile compile profiles/sites/emory.yaml -o
-profiles/sites/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with rules only (no C++ code of its own).
+profiles/sites/emory.profile.json`). It reproduces the legacy Python on synthetic cases exactly (REQ-021) with rules only (no C++ code of its own),
+except the owner's documented differences: golden cases tagged `diff` (`docs/HL7LITE_HL7CORE_DIVERGENCES.md`; for `pv1_3`
+DV-46, ISS-023: a PACU bed of Johns Creek / St Joseph's in the hospital-suffix form gets unit `EJCH_PACU` / `ESJH_PACU`).
 
 | file | content |
 |---|---|

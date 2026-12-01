@@ -11,8 +11,8 @@ examples:
   - {id: neuron_other, set: pv1_3, in: "X^Y^Z^W^^^^^MON", code: rule_failed}
   - {id: sj_icu_suffix, set: pv1_3, in: "ICU^^ICU 7^Emory Johns Creek Hospital", out: {hospital: "EJCH", unit: "3S", bed: "ICU 7"}}
   - {id: sj_ed, set: pv1_3, in: "ED^^EDH2^Emory St Joseph's Hospital", out: {hospital: "ESJH", unit: "ESJH_ED", bed: "EDH2"}}
-  - {id: sj_pacu_jc, set: pv1_3, in: "PACU^^12^Emory Johns Creek Hospital", out: {hospital: "", unit: "", bed: "JC12"}}
-  - {id: sj_pacu_sj, set: pv1_3, in: "PACU^^12^Emory St Joseph's Hospital", out: {hospital: "", unit: "", bed: "SJ12"}}
+  - {id: sj_pacu_jc, set: pv1_3, in: "PACU^^12^Emory Johns Creek Hospital", out: {hospital: "EJCH", unit: "EJCH_PACU", bed: "12"}}
+  - {id: sj_pacu_sj, set: pv1_3, in: "PACU^^12^Emory St Joseph's Hospital", out: {hospital: "ESJH", unit: "ESJH_PACU", bed: "12"}}
   - {id: sj_icuw, set: pv1_3, in: "ICUW^^ICU231^Emory St Joseph's Hospital", out: {hospital: "ESJH", unit: "ICUW", bed: "231-01"}}
   - {id: sj_aru, set: pv1_3, in: "ARU^^ARU5^Emory St Joseph's Hospital", out: {hospital: "ESJH", unit: "ARU", bed: "ARU5"}}
   - {id: sj_cv_short_bed, set: pv1_3, in: "CV^^CV1^Emory St Joseph's Hospital", code: rule_failed}

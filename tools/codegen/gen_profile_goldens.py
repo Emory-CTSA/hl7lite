@@ -227,6 +227,31 @@ def legacy_location(s):
     return run(C.extract_bed_id, arg)
 
 
+PACU_UNIT = {"Emory Johns Creek Hospital": "EJCH_PACU", "Emory St Joseph's Hospital": "ESJH_PACU"}
+
+
+# frugal: ISS-023
+def owner_location(s):
+    """ISS-023 (owner 2026-11-30, DV-46): a PACU bed in the hospital-suffix form (PACU^^bed^<Johns Creek | St Joseph's>)
+    is a bed of the hospital's PACU unit, bed kept: the legacy result for the same value with the unit EJCH_PACU or
+    ESJH_PACU (legacy prefixed the bed with JC/SJ and lost hospital and unit). None for every other input."""
+    cs = s.split("^")
+    if len(cs) in (4, 5) and cs[0] == "PACU" and cs[3] in PACU_UNIT:
+        return legacy_location("^".join([PACU_UNIT[cs[3]]] + cs[1:]))
+    return None
+
+
+def location_case(s):
+    """The location.json record: the legacy result, or the owner rule tagged `diff` with the legacy result kept."""
+    legacy = legacy_location(s)
+    want = owner_location(s)
+    if want is None or want == legacy:
+        return rec(s, legacy)
+    c = rec(s, want) | {"diff": "DV-46"}
+    c["legacy"] = "error" if legacy[0] == "error" else list(legacy[1])
+    return c
+
+
 # ---- the other files -------------------------------------------------------------------------------------------------
 
 def build_wildcard_cases(rng):
@@ -345,7 +370,7 @@ def build_vendor_cases():
     return cases
 
 
-EXAMPLE_LOCATIONS = [  # (id, PV1.3): one or more per shape; expected values come from the legacy code
+EXAMPLE_LOCATIONS = [  # (id, PV1.3): one or more per shape; expected values come from the legacy code (ISS-023 aside)
     ("epic_ward", "10001021^EUH B462^B462-01^10001^R^^^^EUH 4B NORTH^^DEPID"),
     ("epic_icu", "10001041^EUH E512^E512-01^10001^R^^^^EUH 5E ICU^^DEPID"),
     ("epic_not_depid", "10001021^EUH B462^B462-01^10001^R^^^^EUH 4B NORTH^^XXXXX"),
@@ -399,7 +424,7 @@ def write_examples(path):
            "# Executable examples of profiles/sites/emory.yaml (hl7core-profile examples); one or more per PV1.3 shape.",
            "examples:"]
     for i, s in EXAMPLE_LOCATIONS:
-        kind, val = legacy_location(s)
+        kind, val = owner_location(s) or legacy_location(s)  # ISS-023: sj_pacu_jc, sj_pacu_sj follow the owner rule
         if kind == "error":
             out.append(f"  - {{id: {i}, set: pv1_3, in: {q(s)}, code: rule_failed}}")
         else:
@@ -627,7 +652,7 @@ def main():
     rng = random.Random(20261021)
 
     loc_in = build_location_inputs(rng)
-    loc = [rec(s, legacy_location(s)) for s in loc_in]
+    loc = [location_case(s) for s in loc_in]
     n_err = sum(1 for c in loc if c.get("error"))
     sz = write(os.path.join(a.out, "location.json"), "pv1_3", loc)
     print(f"location.json: {len(loc)} cases ({n_err} errors), {sz // 1024} KB")

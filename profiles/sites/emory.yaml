@@ -72,17 +72,14 @@ recipes:
       - {id: epic, when: {components: 11, c11: DEPID}, take: {hospital: "$4", unit: "$9", bed: "$3"}}
       - {id: epic_bad, when: {components: 11}, fail: true}
       # The hospital-suffix form (also for a 9-component value that starts 100): the legacy canonicalisation of a CV or
-      # ICU bed indexes bed[3], which raised IndexError for a bed of 2 or 3 characters; kept as an error.
+      # ICU bed indexes bed[3], which raised IndexError for a bed of 2 or 3 characters; kept as an error. Since ISS-023 a
+      # PACU bed is no longer prefixed (JC/SJ), so it fails here like any other unit's.
       - id: hospital_short_bed
         when:
           all:
             - {c4: {ends_with: Hospital}}
             - any: [{components: [4, 5]}, {components: 9, c1: {starts_with: "100"}}]
             - {c3: {regex: "^(?:CV.?|ICU)$"}}
-            - not:
-                all:
-                  - {c1: PACU}
-                  - {c4: {one_of: ["Emory Johns Creek Hospital", "Emory St Joseph's Hospital"]}}
         fail: true
       - id: hospital
         when:
@@ -91,8 +88,10 @@ recipes:
             - any: [{components: [4, 5]}, {components: 9, c1: {starts_with: "100"}}]
         take: {hospital: "$4", unit: "$1", bed: "$3"}
         then:
-          - {when: {unit: PACU, hospital: "Emory Johns Creek Hospital"}, set: {bed: "JC{bed}"}}
-          - {when: {unit: PACU, hospital: "Emory St Joseph's Hospital"}, set: {bed: "SJ{bed}"}}
+          # frugal: ISS-023 -- PACU beds go to the hospital's PACU unit, bed kept (owner decision 2026-11-30; legacy
+          # prefixed the bed with JC/SJ and lost hospital and unit: a documented golden difference)
+          - {when: {unit: PACU, hospital: "Emory Johns Creek Hospital"}, set: {unit: EJCH_PACU}}
+          - {when: {unit: PACU, hospital: "Emory St Joseph's Hospital"}, set: {unit: ESJH_PACU}}
           - when: {unit: ED}
             set: {unit: "{bed} | recipe('bed_wildcard', 'wild') | table_lookup('bed_wildcard_to_unit', '{hospital}_ED')"}
           # _canonicalize_bed_id_sj: CV.. or ICU beds without a -NN suffix get one (CV12 -> CV12-01, ICU231 -> 231-01)
