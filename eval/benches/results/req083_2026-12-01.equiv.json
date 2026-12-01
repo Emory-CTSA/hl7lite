@@ -1,0 +1,269 @@
+{
+ "mismatches": [],
+ "prefix_checks": [
+  {
+   "contestant": "hl7lite",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7lite",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "adt",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 1614,
+    "obx": 0,
+    "values": 0
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "lab",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 3739,
+    "obx": 2673,
+    "values": 2672
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "vitals",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 11461,
+    "obx": 10748,
+    "values": 10745
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  },
+  {
+   "contestant": "hl7core-py",
+   "class": "waveform",
+   "task": "extract",
+   "threads": 1,
+   "prefix_checks": {
+    "segments": 171,
+    "obx": 91,
+    "values": 280062
+   }
+  }
+ ]
+}

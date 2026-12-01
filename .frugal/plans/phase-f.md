@@ -73,3 +73,10 @@ instruction screen first and on cycles only on a quiet machine.
 - Done: ISS-547, ISS-561, ISS-567, ISS-568. Retired: ISS-560, ISS-263, ISS-276, ISS-278, ISS-279 (profiles in eval/benches/results/).
 - New: ISS-569 (extract path with extras: field-to-item matching and plan lookup), profile first.
 - Waiting: ISS-559 (container tool), ISS-460 (hl7 spec update).
+
+## Update 2026-12-01 (phase close)
+- Done: ISS-569 (kept after its cycles investigation; V1 dropped), ISS-570 (ED/RP warning on both plan paths, rule-result memo),
+  ISS-571 (JCC alignment flag, default ON by the owner after the quiet measurement), ISS-023, ISS-247 (not pushed).
+- Housekeeping 2026-11-30: ISS-155, ISS-082, ISS-083 retired; ISS-179 closed.
+- Carried to phase G (owner 2026-12-01): ISS-559, ISS-460, ISS-022, ISS-247 (push).
+- Phase record: `docs/history/2026-11-30-phase-f.md`; tag `phase-f-done`.
