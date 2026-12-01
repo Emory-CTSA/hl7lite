@@ -52,10 +52,8 @@ The REQ-083 run (adt, lab, vitals, waveform) agrees within 1-3% (hl7core wavefor
 Third-party contestants, same rows, 2026-12-01 / 2026-11-30: median 1.001 (216 rows, 0.64-2.05: the slow interpreted
 contestants run few passes in 3 s), so host drift is small.
 
-Reading: waveform +19% (ISS-567 float kernels), adt and alarm +4-7%; vitals -2..-3% and hl7core lab -3..-4%. The vitals loss
-matches the ISS-571 flag's cost on vitals extraction (iss571-gate-2026-12-01.md: vitals new g1 1.053 cycles with the flag);
-the phase record above (section 1) has vitals new g1 0.922 and new g100 0.997 cycles against phase E, so the per-message
-extractor is not slower; the bench rows include file reading and the Session path.
+Reading: waveform +19%, adt and alarm +4-7%; vitals -2..-3% and hl7core lab -3..-4%. Section 4 shows the vitals and lab
+losses are not the ISS-571 flag (an earlier reading here said they were).
 
 ## 3. Operations (msg/s; t5 vs t4 2026-11-29, one message per call)
 
@@ -83,3 +81,24 @@ extractor is not slower; the bench rows include file reading and the Session pat
 
 hl7core and hl7core-py have no tree operation (n/a in t4 and t5); parse rows have no t4 counterpart (they are in the t5 json). The t4 base is
 dcab1a8 (phase E, before its final fixes), so these ratios mix phase E's last commits with phase F.
+
+## 4. Follow-up: the alignment flag ON vs OFF on the benchmark rows (same day, 15:12-15:23)
+
+HEAD, build/release toggled ON, OFF, ON (`tmp/jcc_bench_ab.sh`; jccab_extract_*_2026-12-01.json). Extract, msg/s, ON = mean of
+the two ON runs; ON2/ON1 is the drift check.
+
+| row | OFF | ON | ON/OFF | ON2/ON1 |
+|---|---|---|---|---|
+| hl7core adt g1 / g100 | 1,433,033 / 1,457,300 | 1,547,289 / 1,606,518 | 1.080 / 1.102 | 1.011 / 1.001 |
+| hl7core lab g1 / g100 | 226,820 / 227,382 | 247,749 / 248,622 | 1.092 / 1.093 | 1.000 / 1.002 |
+| hl7core mixed g1 / g100 | 241,619 / 242,034 | 263,135 / 264,874 | 1.089 / 1.094 | 1.003 / 1.002 |
+| hl7core vitals g1 / g100 | 68,445 / 68,320 | 75,895 / 76,142 | 1.109 / 1.114 | 1.002 / 1.002 |
+| hl7core waveform g1 / g100 | 16,431 / 16,431 | 17,043 / 17,066 | 1.037 / 1.039 | 1.003 / 1.000 |
+| hl7core-py, all classes | | | 0.99-1.06 | 0.93-1.03 |
+| get / validate (waveform, hl7-2-small) | | | 0.97-1.04 | 0.91-1.01 |
+
+Reading: on the benchmark's extract task the flag is a gain (hl7core +4..+11%), unlike the pstat extraction rows (+0.6..+5.3%
+cycles). So the vitals and lab losses against phase E are **not** the flag: built without it, HEAD's hl7core vitals extract is
+68,4xx msg/s against phase E's 77,5xx (about -12%) and lab 227k against 253k (-10%); the flag hides most of it. The cause is
+somewhere in phase F's commits and not found yet (the pstat phase record shows no such loss on its rows). The two operation
+rows that dropped against t4 are not the flag either (ON/OFF 0.97-1.03).

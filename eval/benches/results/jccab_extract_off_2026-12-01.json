@@ -1,0 +1,812 @@
+[
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "adt",
+  "messages": 20085,
+  "bytes": 21960788,
+  "passes": 141,
+  "seconds": 0.014016,
+  "msgs_per_s": 1433032.64,
+  "mb_per_s": 1566.87,
+  "p50_us": 0.672,
+  "p99_us": 1.13,
+  "peak_rss_kb": 49016,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 321213,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22000956
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "adt",
+  "messages": 20085,
+  "bytes": 21960788,
+  "passes": 144,
+  "seconds": 0.013782,
+  "msgs_per_s": 1457300.13,
+  "mb_per_s": 1593.4,
+  "p50_us": 68.14,
+  "p99_us": 74.634,
+  "peak_rss_kb": 27100,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 321213,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22000956
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "lab",
+  "messages": 8833,
+  "bytes": 21983901,
+  "passes": 51,
+  "seconds": 0.038943,
+  "msgs_per_s": 226820.04,
+  "mb_per_s": 564.52,
+  "p50_us": 4.38,
+  "p99_us": 6.317,
+  "peak_rss_kb": 29840,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 330641,
+   "obx": 238772,
+   "values": 238534
+  },
+  "prefix_checks": {
+   "segments": 3739,
+   "obx": 2673,
+   "values": 2672
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22001565
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "lab",
+  "messages": 8833,
+  "bytes": 21983901,
+  "passes": 51,
+  "seconds": 0.038847,
+  "msgs_per_s": 227381.99,
+  "mb_per_s": 565.92,
+  "p50_us": 439.974,
+  "p99_us": 500.553,
+  "peak_rss_kb": 26516,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 330641,
+   "obx": 238772,
+   "values": 238534
+  },
+  "prefix_checks": {
+   "segments": 3739,
+   "obx": 2673,
+   "values": 2672
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22001565
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 2602,
+  "bytes": 22000134,
+  "passes": 52,
+  "seconds": 0.038016,
+  "msgs_per_s": 68444.74,
+  "mb_per_s": 578.71,
+  "p50_us": 14.422,
+  "p99_us": 22.265,
+  "peak_rss_kb": 27356,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 287142,
+   "obx": 268769,
+   "values": 268645
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22010538
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 2602,
+  "bytes": 22000134,
+  "passes": 53,
+  "seconds": 0.038085,
+  "msgs_per_s": 68320.15,
+  "mb_per_s": 577.65,
+  "p50_us": 1457.284,
+  "p99_us": 1578.798,
+  "peak_rss_kb": 26528,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 287142,
+   "obx": 268769,
+   "values": 268645
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22010538
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 305,
+  "bytes": 22051275,
+  "passes": 107,
+  "seconds": 0.018563,
+  "msgs_per_s": 16430.73,
+  "mb_per_s": 1187.93,
+  "p50_us": 60.019,
+  "p99_us": 100.869,
+  "peak_rss_kb": 26600,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 3333,
+   "obx": 1808,
+   "values": 5395095
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22052491
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 305,
+  "bytes": 22051275,
+  "passes": 106,
+  "seconds": 0.018562,
+  "msgs_per_s": 16431.18,
+  "mb_per_s": 1187.96,
+  "p50_us": 6190.093,
+  "p99_us": 6210.89,
+  "peak_rss_kb": 26352,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 3333,
+   "obx": 1808,
+   "values": 5395095
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22052491
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 6912,
+  "bytes": 22015900,
+  "passes": 70,
+  "seconds": 0.028607,
+  "msgs_per_s": 241618.53,
+  "mb_per_s": 769.6,
+  "p50_us": 0.913,
+  "p99_us": 22.696,
+  "peak_rss_kb": 30128,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 234879,
+   "obx": 145621,
+   "values": 1251524
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22036634
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core",
+  "version": "hl7core g++-15.2 -O3 -march=x86-64-v3 f32",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 6912,
+  "bytes": 22015900,
+  "passes": 69,
+  "seconds": 0.028558,
+  "msgs_per_s": 242034.49,
+  "mb_per_s": 770.92,
+  "p50_us": 406.379,
+  "p99_us": 617.674,
+  "peak_rss_kb": 26516,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 234879,
+   "obx": 145621,
+   "values": 1251524
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux 6.18.42-production+truenas"
+  },
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "stream_files": 1,
+  "stream_bytes": 22036634
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "adt",
+  "messages": 20085,
+  "bytes": 21960788,
+  "passes": 11,
+  "seconds": 0.026169,
+  "msgs_per_s": 767505.05,
+  "mb_per_s": 839.184,
+  "p50_us": 1.07,
+  "p99_us": 1.52,
+  "peak_rss_kb": 106912,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 321213,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 64716,
+  "rss_above_floor_kb": 42196,
+  "stream_files": 1,
+  "stream_bytes": 22000956
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "adt",
+  "messages": 20085,
+  "bytes": 21960788,
+  "passes": 11,
+  "seconds": 0.021402,
+  "msgs_per_s": 938463.23,
+  "mb_per_s": 1026.109,
+  "p50_us": 104.44,
+  "p99_us": 132.65,
+  "peak_rss_kb": 106292,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 321213,
+   "obx": 0,
+   "values": 0
+  },
+  "prefix_checks": {
+   "segments": 1614,
+   "obx": 0,
+   "values": 0
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 64716,
+  "rss_above_floor_kb": 41576,
+  "stream_files": 1,
+  "stream_bytes": 22000956
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "lab",
+  "messages": 8833,
+  "bytes": 21983901,
+  "passes": 10,
+  "seconds": 0.091468,
+  "msgs_per_s": 96569.14,
+  "mb_per_s": 240.345,
+  "p50_us": 10.05,
+  "p99_us": 12.4,
+  "peak_rss_kb": 83904,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 330641,
+   "obx": 238772,
+   "values": 238534
+  },
+  "prefix_checks": {
+   "segments": 3739,
+   "obx": 2673,
+   "values": 2672
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63820,
+  "rss_above_floor_kb": 20084,
+  "stream_files": 1,
+  "stream_bytes": 22001565
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "lab",
+  "messages": 8833,
+  "bytes": 21983901,
+  "passes": 9,
+  "seconds": 0.087509,
+  "msgs_per_s": 100937.83,
+  "mb_per_s": 251.218,
+  "p50_us": 986.43,
+  "p99_us": 1061.81,
+  "peak_rss_kb": 83700,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 330641,
+   "obx": 238772,
+   "values": 238534
+  },
+  "prefix_checks": {
+   "segments": 3739,
+   "obx": 2673,
+   "values": 2672
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63820,
+  "rss_above_floor_kb": 19880,
+  "stream_files": 1,
+  "stream_bytes": 22001565
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 2602,
+  "bytes": 22000134,
+  "passes": 11,
+  "seconds": 0.060223,
+  "msgs_per_s": 43206.35,
+  "mb_per_s": 365.313,
+  "p50_us": 22.54,
+  "p99_us": 32.23,
+  "peak_rss_kb": 83004,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 287142,
+   "obx": 268769,
+   "values": 268645
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63080,
+  "rss_above_floor_kb": 19924,
+  "stream_files": 1,
+  "stream_bytes": 22010538
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "vitals",
+  "messages": 2602,
+  "bytes": 22000134,
+  "passes": 11,
+  "seconds": 0.059574,
+  "msgs_per_s": 43676.97,
+  "mb_per_s": 369.293,
+  "p50_us": 2262.26,
+  "p99_us": 2474.28,
+  "peak_rss_kb": 83148,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 287142,
+   "obx": 268769,
+   "values": 268645
+  },
+  "prefix_checks": {
+   "segments": 11461,
+   "obx": 10748,
+   "values": 10745
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63080,
+  "rss_above_floor_kb": 20068,
+  "stream_files": 1,
+  "stream_bytes": 22010538
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 305,
+  "bytes": 22051275,
+  "passes": 12,
+  "seconds": 0.037751,
+  "msgs_per_s": 8079.22,
+  "mb_per_s": 584.122,
+  "p50_us": 122.0,
+  "p99_us": 196.37,
+  "peak_rss_kb": 83240,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 3333,
+   "obx": 1808,
+   "values": 5395095
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63036,
+  "rss_above_floor_kb": 20204,
+  "stream_files": 1,
+  "stream_bytes": 22052491
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "waveform",
+  "messages": 305,
+  "bytes": 22051275,
+  "passes": 12,
+  "seconds": 0.037616,
+  "msgs_per_s": 8108.17,
+  "mb_per_s": 586.215,
+  "p50_us": 12439.82,
+  "p99_us": 12514.59,
+  "peak_rss_kb": 83136,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 3333,
+   "obx": 1808,
+   "values": 5395095
+  },
+  "prefix_checks": {
+   "segments": 171,
+   "obx": 91,
+   "values": 280062
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63036,
+  "rss_above_floor_kb": 20100,
+  "stream_files": 1,
+  "stream_bytes": 22052491
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 6912,
+  "bytes": 22015900,
+  "passes": 11,
+  "seconds": 0.051294,
+  "msgs_per_s": 134752.64,
+  "mb_per_s": 429.21,
+  "p50_us": 1.48,
+  "p99_us": 38.67,
+  "peak_rss_kb": 105236,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 234879,
+   "obx": 145621,
+   "values": 1251524
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 1,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63560,
+  "rss_above_floor_kb": 41676,
+  "stream_files": 1,
+  "stream_bytes": 22036634
+ },
+ {
+  "schema": "hl7bench/1",
+  "contestant": "hl7core-py",
+  "version": "hl7core-py 0.1.0 abi10",
+  "task": "extract",
+  "class": "mixed",
+  "messages": 6912,
+  "bytes": 22015900,
+  "passes": 11,
+  "seconds": 0.04956,
+  "msgs_per_s": 139467.45,
+  "mb_per_s": 444.228,
+  "p50_us": 714.46,
+  "p99_us": 1086.48,
+  "peak_rss_kb": 105248,
+  "threads": 1,
+  "errors": 0,
+  "checks": {
+   "segments": 234879,
+   "obx": 145621,
+   "values": 1251524
+  },
+  "prefix_checks": {
+   "segments": 3186,
+   "obx": 1906,
+   "values": 43940
+  },
+  "machine": {
+   "cpu_model": "Intel(R) Xeon(R) CPU E3-1230 v5 @ 3.40GHz",
+   "cores": 8,
+   "os": "Linux-6.18.42-production+truenas-x86_64-with-glibc2.43"
+  },
+  "msgs_subset": false,
+  "warmup_skipped": false,
+  "group": 100,
+  "layer": "lib+accessors",
+  "semantics": "extract/5",
+  "wall_capped": true,
+  "rss_floor_kb": 63560,
+  "rss_above_floor_kb": 41688,
+  "stream_files": 1,
+  "stream_bytes": 22036634
+ }
+]
