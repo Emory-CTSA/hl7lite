@@ -42,6 +42,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     list(APPEND CMAKE_PREFIX_PATH ${_nb_dir})
     find_package(nanobind CONFIG REQUIRED)
     add_compile_options(-Wall -Wextra)
+    include(${HL7CORE_SRC_ROOT}/cmake/JccAlign.cmake)  # ISS-571: HL7CORE_JCC_ALIGN, as the root build
     add_subdirectory(${HL7CORE_SRC_ROOT}/tools/store ${CMAKE_CURRENT_BINARY_DIR}/hl7store)
     if(NOT TARGET hl7store)
         message(FATAL_ERROR "hl7core-store: neither SQLite (libsqlite3-dev) nor DuckDB (HL7STORE_DUCKDB_INCLUDE_DIR, "

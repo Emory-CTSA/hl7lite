@@ -60,6 +60,7 @@ if(NOT HL7CORE_MARCH)
     set(HL7CORE_MARCH "x86-64-v3")
 endif()
 add_compile_options(-march=${HL7CORE_MARCH})
+include(cmake/JccAlign.cmake)  # ISS-571: HL7CORE_JCC_ALIGN (default ON on x86-64 GNU/Clang) pads branches off 32-byte boundaries
 # frugal: ISS-329  Debug (dev and sanitizer trees) is -O1 -g with asserts: ctest and ASan/TSan run several times faster than at
 # -O0; the debug-o0 preset (HL7CORE_DEBUG_OPT=0) keeps a plain -O0 tree for stepping in a debugger.
 set(HL7CORE_DEBUG_OPT "1" CACHE STRING "Debug -O level: 1 (dev loop, sanitizers) or 0 (debugger, debug-o0 preset)")

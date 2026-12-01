@@ -22,7 +22,7 @@ file(GLOB HL7_CORE_INC ${REPO}/core/generated/*/include ${REPO}/core/parse/inclu
 # the static hl7core of HL7CORE_C_BUILD linked in and hidden by a version script (ELF) or an exported-symbols list (Mach-O).
 # Not core's own hl7core_c_shared: the glue keeps its name libhl7core_c (cffi_glue.py, run_bench.py, glue_bench.py load it from
 # build/glue). c_api.cpp takes the core tree's -march / HL7CORE_FORCE_SCALAR so its inline kernels match libhl7core.a. Windows: untested.
-load_cache(${HL7CORE_C_BUILD} READ_WITH_PREFIX CORE_ HL7CORE_MARCH HL7CORE_FORCE_SCALAR)
+load_cache(${HL7CORE_C_BUILD} READ_WITH_PREFIX CORE_ HL7CORE_MARCH HL7CORE_FORCE_SCALAR HL7CORE_JCC_ALIGN HL7CORE_HAVE_JCC_ALIGN)
 if(NOT CORE_HL7CORE_MARCH)
     set(CORE_HL7CORE_MARCH "x86-64-v3")  # the root CMakeLists.txt default (ISS-291)
 endif()
@@ -30,6 +30,9 @@ endif()
 add_library(hl7core_c_shared SHARED ${REPO}/cabi/src/c_api.cpp)
 target_include_directories(hl7core_c_shared PUBLIC ${HL7_INC} ${REPO}/tools/io/include PRIVATE ${HL7_CORE_INC} ${REPO}/cabi/src)
 target_compile_options(hl7core_c_shared PRIVATE -march=${CORE_HL7CORE_MARCH})
+if(CORE_HL7CORE_JCC_ALIGN AND CORE_HL7CORE_HAVE_JCC_ALIGN)   # ISS-571: the core tree's branch padding
+    target_compile_options(hl7core_c_shared PRIVATE -Wa,-mbranches-within-32B-boundaries)
+endif()
 if(CORE_HL7CORE_FORCE_SCALAR)
     target_compile_definitions(hl7core_c_shared PRIVATE HL7CORE_FORCE_SCALAR=1)
 endif()

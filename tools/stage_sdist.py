@@ -11,7 +11,8 @@ into a new tree whose pyproject points inside it.
 core:  hl7core (bindings/python): core/, cabi/, eval/benches/c, cmake/ and the root CMakeLists.txt; no store code.
 store: hl7core-store (bindings/python-store): its pyproject, CMakeLists.txt and hl7core_store/, plus under hl7src/ (the repo
        layout, so tools/store/CMakeLists.txt finds the headers at ../..) tools/store without its tests, bindings/python/src/store.cpp,
-       the hl7core headers hl7store uses (types only: no libhl7core code) and hl7core's pyproject.toml (the version source).
+       the hl7core headers hl7store uses (types only: no libhl7core code), hl7core's pyproject.toml (the version source) and
+       cmake/JccAlign.cmake (HL7CORE_JCC_ALIGN, ISS-571).
 """
 # frugal: ISS-561
 import argparse
@@ -65,7 +66,7 @@ def stage_store(dst: Path):
     (dst / "pyproject.toml").write_text(pp.replace(old, 'input = "hl7src/bindings/python/pyproject.toml"'))
     src = dst / "hl7src"
     shutil.copytree(ROOT / "tools/store", src / "tools/store", ignore=shutil.ignore_patterns("__pycache__", "tests"))
-    for f in STORE_HEADERS + ("bindings/python/src/store.cpp", "bindings/python/pyproject.toml"):
+    for f in STORE_HEADERS + ("bindings/python/src/store.cpp", "bindings/python/pyproject.toml", "cmake/JccAlign.cmake"):
         (src / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / f, src / f)
 

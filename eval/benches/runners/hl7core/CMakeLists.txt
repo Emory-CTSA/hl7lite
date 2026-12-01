@@ -2,6 +2,9 @@
 find_package(Threads REQUIRED)
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(HL7CORE_RUNNER_FLAGS "-O3 -march=${HL7CORE_MARCH}")
+    if(HL7CORE_JCC_ALIGN_FLAG)
+        string(APPEND HL7CORE_RUNNER_FLAGS " ${HL7CORE_JCC_ALIGN_FLAG}")   # ISS-571: provenance in the runner's header
+    endif()
 else()
     set(HL7CORE_RUNNER_FLAGS "${CMAKE_BUILD_TYPE}")
 endif()
