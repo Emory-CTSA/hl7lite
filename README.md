@@ -16,11 +16,11 @@ rules are site data. Architecture: `docs/ARCHITECTURE.md`; Python API: `docs/HL7
 The Python package is built with scikit-build-core (venv first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`): `pip install bindings/python` (needs a C++ compiler, CMake). The ADT store adapters (`hl7core.store`, DuckDB and SQLite) are the separate distribution `hl7core-store` (`bindings/python-store`), installed by `pip install hl7core[store]`; `tools/build_store_wheel.sh --core OUT_DIR` builds both wheels locally (docs/HL7CORE_PY.md 3.7).
 
 Build options of note: `HL7CORE_MARCH` (default `x86-64-v3`, AVX2; `x86-64` or `native` on a CPU without AVX2) and
-`HL7CORE_JCC_ALIGN` (ISS-571; default OFF, pending a quiet-machine gate): when ON (x86-64 GCC/Clang, if the assembler accepts it)
+`HL7CORE_JCC_ALIGN` (ISS-571; default OFF): when ON (x86-64 GCC/Clang, if the assembler accepts it)
 every C/C++ compile gets `-Wa,-mbranches-within-32B-boundaries`, which pads code so no jump crosses or ends on a 32-byte boundary.
 Skylake-derived Intel cores with the JCC-erratum microcode otherwise run such jumps from the legacy decoder instead of the uop
-cache; elsewhere the flag only grows the code by about 3%. Measured on a Skylake Xeon: parse and validate 5-11% fewer cycles,
-extraction rows flat. Opt in with `-DHL7CORE_JCC_ALIGN=ON` (CMake) or
+cache; elsewhere the flag only grows the code by about 3%. Measured on a Skylake Xeon: parse and validate 4-12% fewer cycles,
+extraction rows 0-5% more (quiet-machine measurement 2026-12-01), hence OFF. Opt in with `-DHL7CORE_JCC_ALIGN=ON` (CMake) or
 `pip install bindings/python --config-settings=cmake.define.HL7CORE_JCC_ALIGN=ON` (wheel).
 
 # hl7lite (legacy)

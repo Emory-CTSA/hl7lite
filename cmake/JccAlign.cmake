@@ -2,7 +2,8 @@
 # boundary. Skylake-derived Intel cores with the JCC-erratum microcode keep such jumps out of the decoded-uop cache (DSB), which
 # makes the extractor frontend bound; on Ice Lake and later and on AMD Zen the flag only grows the code (a few percent).
 # HL7CORE_JCC_ALIGN: default OFF (owner 2026-11-30: the screen showed parse/validate -5..-11% cycles but flat-to-worse extraction
-# rows; a quiet-machine gate decides the default); -DHL7CORE_JCC_ALIGN=ON opts in on x86-64 GNU/Clang when the assembler accepts the
+# rows; a quiet-machine gate decides the default). 2026-12-01 quiet measurement (eval/benches/results/iss571-gate-2026-12-01.md):
+# extraction rows +0.6..+5.3% cycles, parse/validate -4..-12%: default stays OFF; -DHL7CORE_JCC_ALIGN=ON opts in on x86-64 GNU/Clang when the assembler accepts the
 # flag. Applied with add_compile_options, so every C/C++ target configured after the include gets it.
 include_guard(GLOBAL)
 include(CheckCXXCompilerFlag)
