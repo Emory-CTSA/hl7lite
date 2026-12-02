@@ -3853,7 +3853,7 @@ const string kIss570Body = "OBR|1|||W\rOBX|1|NM|BIG||123456789012.25|u|R\rOBX|2|
 }  // namespace
 
 // frugal: verifies ISS-570
-TEST_CASE("value_rules: plan() and plan_at() equal Resolver::plan_for for every field (memo default, rules override)") {
+TEST_CASE("value_rules: plan() and plan_at() equal Resolver::plan_for for every field (OBX-2 default, rules override)") {
   LoadResult lr = load_site(kIss570Rules);
   REQUIRE(lr.ok());
   Resolver res(lr.site, 0);
@@ -3882,62 +3882,40 @@ TEST_CASE("value_rules: plan() and plan_at() equal Resolver::plan_for for every 
 }
 
 // frugal: verifies ISS-570
-TEST_CASE("value_rules memo: the key holds every tested field (own segment, parent, first of its tag) and the separator") {
-  // two OBX with the same OBX-2 / OBX-3 differ only by their parent OBR, MSH-9, a PV1 field or the component separator: a key
-  // that left out any tested field would answer the second from the first one's slot
-  const string doc = R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
-    {"id":"par","plan":"nm_f64","tests":[{"field":"OBR.4","when":{"c1":"B"}},{"field":"OBX.3","when":{"c1":"X"}}]},
-    {"id":"msg","plan":"na_f32","tests":[{"field":"MSH.9","when":{"c2":"R30"}},{"field":"OBX.2","when":{"c1":"NA"}}]},
-    {"id":"pv1","plan":"nm_f64","tests":[{"field":"PV1.3","when":{"c2":"ICU"}},{"field":"OBX.2","when":{"c1":"NM"}}]},
-    {"id":"sep","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c2":"S"}}]}]})j";
-  LoadResult lr = load_site(doc);
+TEST_CASE("value_rules: a text-only test's cached answer follows its text and the component separator, across messages") {
+  // one Resolver kept across messages (its per-test answers warm) against a fresh one per query: an answer reused for another
+  // text, or for the same text under another component separator, would differ
+  LoadResult lr = load_site(R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
+    {"id":"c2","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"c2":"S"}},{"field":"OBR.4","when":{"c1":"P"}}]},
+    {"id":"ty","plan":"na_f32","tests":[{"field":"OBX.2","when":{"text":"NA"}}]}]})j");
   REQUIRE(lr.ok());
-  Resolver res(lr.site, 0);
+  Resolver warm(lr.site, 0);
   Rig r(lr.site);
-  r.ex.set_value_rules(lr.site);
-  REQUIRE(r.ex.rule_memo());
-  const auto same = [](const ParsePlanRef& a, const ParsePlanRef& b) { return a.e == b.e && a.n == b.n && a.id == b.id; };
-  const string msgs[] = {
-      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rOBR|1|||A\rOBX|1|NM|X||1\rOBR|2|||B\rOBX|1|NM|X||1\rOBX|2|NA|X||1",
-      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R30|1|P|2.6\rOBR|1|||A\rOBX|1|NM|X||1\rOBR|2|||B\rOBX|1|NM|X||1\rOBX|2|NA|X||1",
-      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rPV1|1|I|W^ICU\rOBR|1|||A\rOBX|1|NM|X||1\rOBX|2|NA|X||1",
-      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rPV1|1|I|W^WARD\rOBR|1|||A\rOBX|1|NM|X||1\rOBX|2|NA|X^S||1",
-      "MSH|#~\\&|A|F|R|R|20240102030405||ORU#R01|1|P|2.6\rOBR|1|||A\rOBX|1|NM|X^S||1\rOBX|2|NA|X#S||1",
-      "MSH|^~\\&|A|F|R|R|20240102030405||ORU^R01|1|P|2.6\rOBX|1|NM|X||1\rOBX|2|NA|X^S||1",
-      "MSH|^~\\&|A|F|R|R|20240102030405||ORU|1|P|2.6\rOBX|1|NA|X^S||1",   // the same tested texts, only the separator differs
-      "MSH|#~\\&|A|F|R|R|20240102030405||ORU|1|P|2.6\rOBX|1|NA|X^S||1"};
-  std::size_t f64 = 0;
-  for (int pass = 0; pass < 3; ++pass)
-    for (const string& t : msgs) {
-      r.load(t + "\r");
-      for (std::size_t s = 0; s < r.m.segment_count(); ++s)
-        for (unsigned f = 1; f <= 8; ++f) {
-          INFO(t << " seg " << s << " field " << f);
-          const ParsePlanRef got = r.ex.plan(r.m, s, f);
-          CHECK(same(got, res.plan_for(r.m, s, f)));
-          f64 += f == 5 && PlanRoutingTable::builtin().plan_name(got.id) == "nm_f64";
-        }
-    }
-  CHECK(f64 == 3 * 9);   // per pass: par (msgs 0, 1: both OBX under OBR B), pv1 (msg 2, the NM OBX), sep (msgs 3, 4 by '#', 5, 6)
-  // the same pairs back to back, OBX-5 only (no other query between them can take the slot): each answer is the message's own
-  for (const auto& [a, b] : {std::pair{0, 2}, std::pair{1, 0}, std::pair{2, 3}, std::pair{6, 7}, std::pair{7, 6}})
-    for (const int i : {a, b, a, b}) {
-      r.load(msgs[i] + "\r");
-      for (std::size_t s = 0; s < r.m.segment_count(); ++s)
-        if (r.m.is_segment(s, kObx)) {
-          INFO(msgs[i] << " seg " << s);
-          CHECK(same(r.ex.plan(r.m, s, 5), res.plan_for(r.m, s, 5)));
-        }
-    }
-  // a test whose subject is not its field's text (an expression) turns the memo off; the answers stay plan_for's
-  LoadResult ex = load_site(R"j({"profile_format":1,"name":"t","tz":{"zone":"UTC"},"value_rules":[
-    {"id":"e","plan":"nm_f64","tests":[{"field":"OBX.3","when":{"test":{"of":"x","starts_with":"x"}}}]}]})j");
-  REQUIRE(ex.ok());
-  {
-    Rig q(ex.site);
-    q.ex.set_value_rules(ex.site);
-    CHECK_FALSE(q.ex.rule_memo());
-  }
+  const char* hdr[] = {"MSH|^~\\&|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\r", "MSH|&~\\^|A|B|C|D|20240102030405||ORU^R01|1|P|2.6\r"};
+  const char* obx3[] = {"A^S", "A^T", "A&S", "S"};
+  const char* obr4[] = {"P^x", "Q^x", "P&x"};
+  const char* ty[] = {"NM", "NA"};
+  std::size_t n = 0, hits = 0;
+  for (int round = 0; round < 2; ++round)   // the separator varies innermost: the same text comes next under the other one
+    for (const char* b : obr4)
+      for (const char* c : obx3)
+        for (const char* t2 : ty)
+          for (const char* h : hdr) {
+            r.load(string(h) + "OBR|1||1|" + b + "\rOBX|1|" + t2 + "|" + c + "||1.5\rOBX|2|NM|" + c + "||2\r");
+            warm.begin_message(r.m);
+            for (std::size_t s = 0; s < r.m.segment_count(); ++s) {
+              INFO(h << " OBR-4 " << b << " OBX-3 " << c << " OBX-2 " << t2 << " seg " << s);
+              Resolver fresh(lr.site, 0);
+              const std::optional<ParsePlanRef> want = fresh.rule_plan_for(r.m, s, 5), got = warm.rule_plan_for(r.m, s, 5);
+              REQUIRE(got.has_value() == want.has_value());
+              if (want) CHECK(got->id == want->id);
+              hits += want.has_value();
+              ++n;
+            }
+          }
+  CHECK(n == 2 * 2 * 3 * 4 * 2 * 4);   // 2 rounds, 2 separators, 3 OBR-4, 4 OBX-3, 2 OBX-2; 4 segments each
+  CHECK(hits > 0);
+  CHECK(hits < n / 2);
 }
 
 // frugal: verifies ISS-570

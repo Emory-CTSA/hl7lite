@@ -14,7 +14,7 @@ add_library(hl7core parse/parsers/message.cpp parse/parsers/time.cpp
             parse/plan_extractor_holder.cpp parse/parsers/time_format.cpp
             parse/records/batch.cpp parse/records/batch_runs.cpp parse/records/batch_pool.cpp
             parse/sites/json.cpp parse/sites/site.cpp parse/sites/recipe_compile.cpp parse/sites/recipe.cpp
-            parse/sites/rule_memo.cpp parse/sites/matcher.cpp)
+            parse/sites/value_rules.cpp parse/sites/matcher.cpp)
 set(HL7CORE_MODULE_INCLUDE_DIRS parse/include parse/records/include parse/sites/include parse/dispatch/include
     parse/dispatch/engines/include parse/parsers/include)
 list(TRANSFORM HL7CORE_MODULE_INCLUDE_DIRS PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)

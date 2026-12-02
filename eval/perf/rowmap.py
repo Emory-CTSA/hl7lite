@@ -32,7 +32,8 @@ RULES = (
 
 
 # frugal: ISS-435  the pstat row kinds a class reaches ("all" reaches every row; "python" none)
-CLASS_ROWS = {"session": {"new"}, "extract": {"new", "bed", "store"}, "store": {"store"}, "validate": {"validate"}}
+# frugal: ISS-570  the plan extractor also reaches the rules row (ParsePlanExtractor::plan with value_rules); the site rule files are "all"
+CLASS_ROWS = {"session": {"new"}, "extract": {"new", "bed", "store", "rules"}, "store": {"store"}, "validate": {"validate"}}
 
 
 def file_class(path):

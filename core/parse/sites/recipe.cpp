@@ -21,6 +21,13 @@ const char* code_name(Code c) {
 }
 
 namespace {
+// frugal: ISS-570  a condition whose answer depends only on its field's text (and the component separator)
+bool text_only(const Cond& c) {
+  if (c.type == Cond::Type::term) return c.term.src == Term::Src::text || c.term.src == Term::Src::component;
+  for (const Cond& k : c.kids)
+    if (!text_only(k)) return false;
+  return true;
+}
 
 inline char lc(char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
 
@@ -72,10 +79,15 @@ Resolver::Resolver(std::shared_ptr<const Site> profile, std::size_t memo_entries
       default: break;
     }
     rule_single_.push_back(e);
+    for (const ValueTest& t : r.tests) ttext_.push_back(text_only(t.when) ? 1 : 0);   // frugal: ISS-570  per-test text memo
+    for (const FieldRef& fr : r.fields)   // frugal: ISS-570  names_field: the distinct (tag, field) pairs any rule names
+      if (std::none_of(named_.begin(), named_.end(), [&](const FieldRef& n) { return n.tag == fr.tag && n.field == fr.field; }))
+        named_.push_back(fr);
     test_base_.push_back(static_cast<std::uint32_t>(ntests_));
     ntests_ += r.tests.size();
   }
   test_cache_.assign(ntests_, 0);
+  tanswer_.assign(ntests_, TextAnswer{});   // frugal: ISS-570
   ptest_cache_.assign(ntests_, 0);   // frugal: ISS-443
   frames_.resize(2 + prof_->max_call_depth());  // +1: a dispatch `test` may call recipe()
   for (std::size_t i = 0; i < frames_.size(); ++i) frames_[i].depth = i;
@@ -343,72 +355,12 @@ std::string_view Resolver::kind_for(const Message& m, std::size_t seg) {
   return {};
 }
 
-// frugal: DES-041
-// frugal: REQ-055
-const ValueRule* Resolver::rule_for(const Message& m, std::size_t seg, std::uint32_t field, std::size_t* index) {
-  const std::uint32_t tag = m.tag(seg);
-  const std::uint32_t ptag = parent_segment_tag(tag);   // frugal: ISS-443  a test on it reads the segment's own parent (OBX -> OBR)
-  const bool cached = cache_msg_ == &m && cache_gen_ == m.generation();
-  Frame& f = frames_[0];
-  for (const ValueRule& r : prof_->value_rules) {
-    bool named = false;
-    for (const FieldRef& fr : r.fields) named = named || (fr.tag == tag && fr.field == field);
-    if (!named) continue;
-    bool all = true;
-    const std::size_t ri = static_cast<std::size_t>(&r - prof_->value_rules.data());
-    for (const ValueTest& t : r.tests) {
-      std::size_t at = m.segment_count();
-      std::uint8_t* memo = nullptr;   // tests on another segment depend only on the message: once per message (begin_message)
-      const std::size_t slot = test_base_[ri] + static_cast<std::size_t>(&t - r.tests.data());
-      const bool parent = ptag && t.field.tag == ptag;
-      if (t.field.tag == tag) {
-        at = seg;
-      } else if (parent) {   // frugal: ISS-443  once per parent: the memo holds the tests of one parent at a time
-        at = parent_of(m, seg, ptag);
-        if (cached) {
-          if (ptest_par_ != at) std::fill(ptest_cache_.begin(), ptest_cache_.end(), std::uint8_t{0}), ptest_par_ = at;
-          memo = &ptest_cache_[slot];
-        }
-      } else if (cached) {
-        memo = &test_cache_[slot];
-      }
-      if (memo && *memo) {
-        all = *memo == 1;
-        if (!all) break;
-        continue;
-      }
-      if (t.field.tag != tag && !parent) {
-        for (std::size_t i = 0; i < m.segment_count(); ++i)
-          if (m.is_segment(i, t.field.tag)) {
-            at = i;
-            break;
-          }
-      }
-      if (at == m.segment_count()) {
-        all = false;
-        if (memo) *memo = 2;
-        break;
-      }
-      split(f, m.field(at, t.field.field), m.separators().comp);
-      all = f.ncomp <= kMaxComponents && eval(t.when, f, false);
-      if (memo) *memo = all ? 1 : 2;
-      if (!all) break;
-    }
-    if (all) {
-      *index = static_cast<std::size_t>(&r - prof_->value_rules.data());
-      return &r;
-    }
-  }
-  return nullptr;
-}
-
 void Resolver::begin_message(const Message& m) {
   if (ntests_) std::fill(test_cache_.begin(), test_cache_.end(), std::uint8_t{0});
   cache_msg_ = &m;
   cache_gen_ = m.generation();
   ptest_par_ = kNoParent, par_q_ = 0, par_at_ = kNoParent, par_tag_ = 0;   // frugal: ISS-443
   kind_msg_ = nullptr;   // frugal: ISS-451  another Message at the same address may share its generation
-  std::fill(rkey_first_.begin(), rkey_first_.end(), kNoParent);   // frugal: ISS-570
 }
 
 // frugal: ISS-443
@@ -423,14 +375,6 @@ std::size_t Resolver::parent_of(const Message& m, std::size_t seg, std::uint32_t
   for (; par_q_ < seg; ++par_q_)
     if (m.tag(par_q_) == ptag) par_at_ = par_q_;
   return par_at_ == kNoParent ? m.segment_count() : par_at_;
-}
-
-// frugal: ISS-570
-std::optional<ParsePlanRef> Resolver::rule_plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
-  std::size_t at = 0;
-  const ValueRule* r = rule_for(m, seg, field, &at);
-  if (!r) return std::nullopt;
-  return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : ParsePlanRef{&rule_single_[at], 1, 255};
 }
 
 // frugal: DES-041

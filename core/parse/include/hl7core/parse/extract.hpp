@@ -154,13 +154,8 @@ class ParsePlanExtractor {
   void set_value_rules(std::shared_ptr<const Site> profile) {
     rules_.reset();
     if (profile) set_default_version(profile->default_version_index());   // frugal: ISS-410
-    if (profile && !profile->value_rules.empty()) {
-      rules_ = std::make_unique<Resolver>(std::move(profile));
-      rule_memo_ = rules_->enable_rule_memo();   // frugal: ISS-570  off when a rule test reads more than its field's text
-    }
+    if (profile && !profile->value_rules.empty()) rules_ = std::make_unique<Resolver>(std::move(profile));
   }
-  // frugal: ISS-570  whether the rules' answers are memoized (Resolver::rule_plan_memo); false without rules
-  bool rule_memo() const { return rules_ && rule_memo_; }
   bool has_rules() const { return rules_ != nullptr; }
   static std::uint64_t pack8(const char* p, std::size_t n) {   // n <= 8; reads only inside [p, p + n)
     if (n >= 4) {
@@ -189,7 +184,7 @@ class ParsePlanExtractor {
   // plan() instead.
   const ParsePlanRef& plan(const Message& m, std::size_t seg, unsigned field) {
     const std::uint32_t tag = m.tag(seg);
-    if (rules_) return plan_ruled(m, seg, tag, field);
+    if (rules_) return plan_ruled(m, seg, tag, field, nullptr);
     if (tag == kObxTag && field == 5) return obx5(m.field(seg, 2)).plan;
     return other(tag, field);
   }
@@ -197,7 +192,7 @@ class ParsePlanExtractor {
   // rules, the router version and, for OBX.5, the OBX.2 text: obx5() is the direct-mapped memo keyed by that text and flushed by
   // clear_caches on a version change), without re-deriving the tag and the OBX.2 slice from the message.
   const ParsePlanRef& plan_at(const Message& m, std::size_t seg, std::uint32_t tag, const Message::FieldCursor& fc, unsigned field) {
-    if (rules_) return plan_ruled(m, seg, tag, field);
+    if (rules_) return plan_ruled(m, seg, tag, field, &fc);
     if (tag == kObxTag && field == 5) return obx5(fc.field(2)).plan;
     return other(tag, field);
   }
@@ -232,16 +227,24 @@ class ParsePlanExtractor {
   // ED / RP count) from the OBX-2 memo first, a matching rule's plan overrides it (the value is still counted ED / RP); other
   // fields: a matching rule's plan, else the cached router answer (other()). Both use the begun message's version, which is the
   // Resolver's (default_ver_ is the site's default_version_index, set_value_rules). Out of line: plan_at stays small (ISS-569).
-  [[gnu::noinline]] const ParsePlanRef& plan_ruled(const Message& m, std::size_t seg, std::uint32_t tag, unsigned field) {
-    // the rule memo is flushed with the caches (a version change bumps gen_), here rather than in clear_caches: begin() stays as
-    // it was (its inlining; the rule answers do not depend on the version anyway)
-    if (rule_gen_ != gen_) rules_->clear_rule_memo(), rule_gen_ = gen_;
-    if (tag == kObxTag && field == 5) {
-      const ParsePlanRef& def = obx5(m.field(seg, 2)).plan;
-      if (const std::optional<ParsePlanRef> r = rules_->rule_plan_memo(m, seg, field)) return ruled_ = *r;
-      return def;
+  // fc: the segment's cursor when the caller has one (plan_at), else nullptr (OBX-2 read from the message). A field no rule names
+  // takes the no-rules answer directly.
+  [[gnu::noinline]] const ParsePlanRef& plan_ruled(const Message& m, std::size_t seg, std::uint32_t tag, unsigned field,
+                                                   const Message::FieldCursor* fc) {
+    const bool obx5f = tag == kObxTag && field == 5;
+    if (!rules_->names_field(tag, field)) return obx5f ? obx5(fc ? fc->field(2) : m.field(seg, 2)).plan : other(tag, field);
+    if (obx5f) {
+      // a matching rule's plan wins; an ED / RP value is still counted (a two-byte compare instead of the OBX-2 memo lookup, whose
+      // plan the rule overrides); with no match the OBX-2 memo answers and counts as on the no-rules path
+      const std::string_view ty = fc ? fc->field(2) : m.field(seg, 2);
+      if (const std::optional<ParsePlanRef> r = rules_->rule_plan_for(m, seg, field)) {
+        const std::uint32_t k = ty.size() == 2 ? type_key(ty) : 0;
+        if (k == kEdKey || k == kRpKey) note_undecoded_type(k == kRpKey ? 1 : 0, ty.data());
+        return ruled_ = *r;
+      }
+      return obx5(ty).plan;
     }
-    if (const std::optional<ParsePlanRef> r = rules_->rule_plan_memo(m, seg, field)) return ruled_ = *r;
+    if (const std::optional<ParsePlanRef> r = rules_->rule_plan_for(m, seg, field)) return ruled_ = *r;
     return other(tag, field);
   }
   [[gnu::noinline]] const Routed& obx5_slow(std::string_view ty) {
@@ -752,8 +755,6 @@ class ParsePlanExtractor {
   ParsePlanRef scratch_;
   std::unique_ptr<Resolver> rules_;   // set only when the site has value_rules
   ParsePlanRef ruled_;                     // plan() result of the rule path
-  bool rule_memo_ = false;                 // frugal: ISS-570  Resolver::enable_rule_memo's answer
-  std::uint32_t rule_gen_ = 0;             // frugal: ISS-570  gen_ when the rule memo was last flushed
   // frugal: ISS-570  the running store call's report (UndecodedScope) and the OBX-2 text note_undecoded_type counted last
   BatchReport* undecoded_rep_ = nullptr;
   const char* undecoded_at_ = nullptr;

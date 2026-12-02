@@ -112,15 +112,19 @@ class Resolver {
   ParsePlanRef plan_for(const Message& m, std::size_t seg, std::uint32_t field);
   // frugal: ISS-570  the rule part of plan_for alone: the plan of the first value_rule that names the field and whose tests hold,
   // nullopt when none does (the caller keeps its own level-1 answer: ParsePlanExtractor takes it from its OBX-2 memo first)
-  std::optional<ParsePlanRef> rule_plan_for(const Message& m, std::size_t seg, std::uint32_t field);
-  // frugal: ISS-570  opt-in memo of rule_plan_for (ParsePlanExtractor turns it on): the answer keyed by the decoded segment tag and
-  // field, the component separator and the text of every field any value_rule tests (each resolved as rule_for reads it: the
-  // segment itself, its parent, else the first segment of its tag; a missing segment is its own key part), compared whole on a hit.
-  // Off (false) when a test's condition reads more than its field's text (an output or an expression subject). Used only for the
-  // message passed to begin_message; any other message goes to rule_plan_for.
-  bool enable_rule_memo();
-  std::optional<ParsePlanRef> rule_plan_memo(const Message& m, std::size_t seg, std::uint32_t field);
-  void clear_rule_memo();
+  // Inline: ParsePlanExtractor::plan_ruled reaches rule_for in one call, as plan_for did before ISS-570 (2026-12-02 measurement).
+  std::optional<ParsePlanRef> rule_plan_for(const Message& m, std::size_t seg, std::uint32_t field) {
+    std::size_t at = 0;
+    const ValueRule* r = rule_for(m, seg, field, &at);
+    if (!r) return std::nullopt;
+    return r->plan_id != 255 ? PlanRoutingTable::builtin().plan(r->plan_id) : ParsePlanRef{&rule_single_[at], 1, 255};
+  }
+  // frugal: ISS-570  whether any value_rule names (tag, field): rule_plan_for answers nullopt for every other field
+  bool names_field(std::uint32_t tag, std::uint32_t field) const {
+    for (const FieldRef& n : named_)
+      if (n.tag == tag && n.field == field) return true;
+    return false;
+  }
   // Opt-in per-message cache: after begin_message(m), value_rule tests on a segment other than the queried one are evaluated once
   // for `m` (ParsePlanExtractor::begin calls it). Call again for every new message (or an edited one); without a call nothing is cached.
   // frugal: REQ-055
@@ -174,19 +178,16 @@ class Resolver {
   const Message* kind_msg_ = nullptr;
   std::uint64_t kind_gen_ = 0;
   std::vector<ParsePlanEntry> rule_single_;     // [value rule]: the single-stream plan of an `engine` rule
-  // frugal: ISS-570  rule_plan_memo: the distinct tested fields, the first segment of each one's tag in the begun message (kNoParent:
-  // not looked up), the direct-mapped slots (empty: memo off) and the key scratch
-  struct RuleSlot {
-    std::uint64_t h = 0;
-    bool used = false, hit = false;
-    ParsePlanRef plan;
-    std::string key;
+  std::vector<FieldRef> named_;
+  // frugal: ISS-570  per test slot (test_base_): whether its answer depends only on its field's text and the component separator
+  // (ttext_), and then that text's last answer (tanswer_; res 0: none yet, 1 true, 2 false). Kept across messages: a pure function.
+  struct TextAnswer {
+    std::string text;
+    char sep = 0;
+    std::uint8_t res = 0;
   };
-  static constexpr std::size_t kRuleSlots = 64;
-  std::vector<FieldRef> rkey_refs_;
-  std::vector<std::size_t> rkey_first_;
-  std::vector<RuleSlot> rslots_;
-  std::string rkey_;
+  std::vector<std::uint8_t> ttext_;
+  std::vector<TextAnswer> tanswer_;          // frugal: ISS-570  names_field
   std::deque<Frame> frames_;                 // [call depth]
   std::vector<detail::TextMemo<Result>> memos_;  // [set]: frugal: ISS-264  one table per set, probed once per call
   std::unique_ptr<rx::Scratch> rx_;              // regex matcher state for this thread (frugal: ISS-392)

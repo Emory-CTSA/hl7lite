@@ -386,9 +386,10 @@ tag (MSH.9). `Resolver::plan_for(message, segment, field)` returns the parse_pla
 the level-1 parse_plan; `plan_for(...).single_engine()` is its engine when the parse_plan is a single stream. `Resolver::rule_plan_for`
 (same arguments) returns only the first holding rule's parse_plan, or none (ISS-570): a ParsePlanExtractor with value rules takes the
 level-1 answer from its own caches (for OBX.5 the OBX.2 memo, which also counts ED / RP values, even when a rule overrides the plan)
-and asks the rules only for an override. It also memoizes the rules' answer (`Resolver::rule_plan_memo`): keyed by the decoded field,
-the component separator and the text of every field any rule tests (resolved as the tests read them), compared whole on a hit; off
-for a site with a test whose subject is not its field's text (a `test` with an `of` expression). An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
+and asks the rules only for an override, and only for a field some rule names. Besides the per-message and per-parent test caches,
+each test whose condition reads only its field's text keeps its last text's answer (with the component separator), across messages:
+OBX-2 types and OBR-4 codes repeat, so most tests are a compare (ISS-570, 2026-12-02; it replaced a memo of whole-rule answers keyed
+by every tested field, which cost more than it saved where one OBR covers many OBX). An unknown engine, `none`, or one not built (`i64`) is `bad_value`. Each rule that selects `f64` or `i64` is the
 reviewed approval of that use. No rules means no evaluation; `parse()` never calls the parse_plan_routing.
 
 ## Examples

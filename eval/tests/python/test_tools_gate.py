@@ -250,6 +250,7 @@ def test_pstat_screen_appends_one_ledger_line(tmp_path, monkeypatch, _ledger):
     monkeypatch.setattr(pstat, "engines", lambda r: {"new": [], "old": None})
     monkeypatch.setattr(pstat, "has_flag", lambda r: False)
     monkeypatch.setattr(pstat, "missing_tasks", lambda rs: ["get", "parse", "validate"])
+    monkeypatch.setattr(pstat, "OPS", [o for o in pstat.OPS if o[0] != "rules"])   # the extraction rows only (rules: task extract)
     monkeypatch.setattr(pstat, "build_tree", lambda r: None)
     monkeypatch.setattr(pstat, "Quiet", Q)
     monkeypatch.setattr(pstat, "stat", lambda core, runner, *a: (100.0, 50.0) if runner == "a" else (101.0, 49.0))
@@ -439,7 +440,7 @@ def test_operation_rows_defined_on_their_corpora():  # frugal: verifies ISS-435
     by = {}
     for r in rows:
         by.setdefault(r.name, set()).add(r.corpus)
-    for name in ("parse", "get", "validate", "store"):
+    for name in ("parse", "get", "validate", "store", "rules"):
         assert by[name] == set(pstat.OP_CORPORA) and "hl7-2-large" in by[name]
     assert by["new g1"] == set(gate.CORPORA) and by["bed g100"] == set(gate.CORPORA)   # extraction rows unchanged
     flags = dict(pstat.OPS)
@@ -448,6 +449,7 @@ def test_operation_rows_defined_on_their_corpora():  # frugal: verifies ISS-435
     assert pstat.reuses(flags["validate"]) and not pstat.reuses(flags["parse"]) and not pstat.reuses(flags["store"])
     assert flags["validate"][:2] == ["--task", "validate"] and "--reuse-parsed" in flags["validate"]
     assert flags["store"][:3] == ["--task", "extract", "--c-store"]
+    assert flags["rules"][:3] == ["--task", "extract", "--eq"] and not pstat.reuses(flags["rules"])   # frugal: verifies ISS-570
     assert all(a[a.index("--group") + 1] == "100" for a in flags.values())
     assert {r.key for r in gate.make_rows("keep", ["get"]) if r.target} == {"hl7-2-large/get", "mixed/get"}
 
@@ -546,8 +548,8 @@ def test_auto_rows_c_api_reaches_only_the_store_row():  # frugal: verifies ISS-4
 
 def test_auto_rows_extract_reaches_session_bed_and_store_not_operations():  # frugal: verifies ISS-435
     for f in ("core/parse/extract.cpp", "core/parse/include/hl7core/parse/extract.hpp", "core/parse/extract_put.cpp"):
-        assert _kinds([f]) == {"new", "bed", "store"}, f
-    assert _kinds(["core/parse/extract.cpp", "core/parse/validate.cpp"]) == {"new", "bed", "store", "validate"}
+        assert _kinds([f]) == {"new", "bed", "store", "rules"}, f
+    assert _kinds(["core/parse/extract.cpp", "core/parse/validate.cpp"]) == {"new", "bed", "store", "rules", "validate"}
 
 
 def test_auto_rows_message_parse_and_kernels_reach_parse_and_get_rows():  # frugal: verifies ISS-435

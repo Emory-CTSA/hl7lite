@@ -22,6 +22,7 @@ no band -> no flag) gets "cycles: needs gate.py timed pairs" (a screen is not a 
 ISS-438: counts are per message per pass: perf counts the whole process, the runner's warm-up pass included (stat).
 ISS-435: operation rows (OPS) on OP_CORPORA (hl7-2-large, mixed): runner --task parse, get and validate (group 100; get and validate with
 --reuse-parsed), and the C ABI store loop (--task extract --c-store); a runner without --c-store skips the store row.
+ISS-570: the rules row (runner --task extract --eq, group 100) times the value-rules path on OP_CORPORA.
 ISS-549: a completed screen appends one line (tool pstat.py, mode screen, no verdict) to eval/benches/results/gates.jsonl
 (gate_base.record_gate).
 frugal: ISS-301, ISS-323, ISS-518, ISS-519, ISS-367, ISS-378, ISS-435, ISS-438, ISS-545, ISS-546, ISS-549, ISS-566
@@ -70,7 +71,10 @@ OPS = [("parse", ["--task", "parse", "--group", "100"]),
        ("get", ["--task", "get", "--reuse-parsed", "--group", "100"]),
        ("validate", ["--task", "validate", "--reuse-parsed", "--group", "100"]),
        # the C ABI store loop (hl7c_parse_plan_extractor_store per message, bound once; ISS-416 / I6): runner --c-store, --group = batch swap interval
-       ("store", ["--task", "extract", "--c-store", "--group", "100"])]
+       ("store", ["--task", "extract", "--c-store", "--group", "100"]),
+       # frugal: ISS-570  the value-rules path: --eq loads the benchmark profile's value_rules (eval/benches/profiles/extract4), every
+       # NM / NA OBX-5 goes through ParsePlanExtractor::plan with rules (2026-12-02: ce73af0 cost this path 13% with no row watching it)
+       ("rules", ["--task", "extract", "--eq", "--group", "100"])]
 OP_CORPORA = ("hl7-2-large", "mixed")  # frugal: ISS-435  hl7-2-large: the hl7-2 benchmark ORU (200 OBR/OBX/NTE; eval/benches/gen_repro_corpus.py), synthetic
 STORE_FLAG = b"--c-store"  # a runner built before ISS-435 has no store row
 
@@ -260,7 +264,7 @@ def missing_tasks(runners, run=subprocess.run):
 
 
 def kind(name):
-    """frugal: ISS-435  'new' / 'old' / 'bed' (extraction rows) or 'parse' / 'get' / 'validate' / 'store' (operation rows)."""
+    """frugal: ISS-435  'new' / 'old' / 'bed' (extraction rows) or 'parse' / 'get' / 'validate' / 'store' / 'rules' (operation rows)."""
     return name.split()[0]
 
 

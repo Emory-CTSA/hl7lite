@@ -119,10 +119,10 @@ def test_rows_have_old_engine_and_nog1_drops_g1():
 
 def test_operation_rows_follow_the_extraction_rows_and_store_is_optional():  # frugal: verifies ISS-435
     names = [n for n, _ in pstat.rows(False)]
-    assert names[-4:] == ["parse", "get", "validate", "store"] and names[:len(pstat.CFG)] == [n for n, _ in pstat.CFG]
-    assert [n for n, _ in pstat.rows(True)][-4:] == ["parse", "get", "validate", "store"]   # nog1 drops only the g1 rows
+    assert names[-5:] == ["parse", "get", "validate", "store", "rules"] and names[:len(pstat.CFG)] == [n for n, _ in pstat.CFG]
+    assert [n for n, _ in pstat.rows(True)][-5:] == ["parse", "get", "validate", "store", "rules"]   # nog1 drops only the g1 rows
     assert "store" not in [n for n, _ in pstat.rows(False, store=False)]
-    assert [pstat.kind(n) for n in ("new g1", "old g100", "bed g100", "get", "store")] == ["new", "old", "bed", "get", "store"]
+    assert [pstat.kind(n) for n in ("new g1", "old g100", "bed g100", "get", "store", "rules")] == ["new", "old", "bed", "get", "store", "rules"]
     assert all(pstat.engine(n) is None for n, _ in pstat.OPS)   # no engine flags on an operation row
     for n, a in pstat.OPS:
         assert pstat.side_args(n, a, {"new": [], "old": ["--old-session"]}) == a
