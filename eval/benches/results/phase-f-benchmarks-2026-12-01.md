@@ -102,3 +102,27 @@ cycles). So the vitals and lab losses against phase E are **not** the flag: buil
 68,4xx msg/s against phase E's 77,5xx (about -12%) and lab 227k against 253k (-10%); the flag hides most of it. The cause is
 somewhere in phase F's commits and not found yet (the pstat phase record shows no such loss on its rows). The two operation
 rows that dropped against t4 are not the flag either (ON/OFF 0.97-1.03).
+
+## 5. Contestant rerun after the ISS-570 rules-path fix (2026-12-02, 655a433, JCC ON, 17:13-17:36)
+
+`req034_2026-12-02.json`: same rows as section 2, 240 rows, errors 0, equivalence mismatches 0. Third-party rows against 2026-12-01:
+median 1.001. msg/s, one message per call (g1) / 100 per call (g100), ratio against phase E (2026-11-30 quiet):
+
+| contestant | class | g1 | g100 | vs phase E g1 / g100 |
+|---|---|---|---|---|
+| hl7core | adt | 1,589,238 | 1,639,721 | 1.118 / 1.122 |
+| hl7core | alarm | 543,884 | 547,074 | 1.095 / 1.093 |
+| hl7core | lab | 296,498 | 296,164 | 1.174 / 1.168 |
+| hl7core | mixed | 304,474 | 306,351 | 1.178 / 1.182 |
+| hl7core | vitals | 94,186 | 96,175 | 1.214 / 1.240 |
+| hl7core | waveform | 17,079 | 17,099 | 1.192 / 1.193 |
+| hl7core-py | adt | 787,139 | 966,760 | 1.060 / 1.051 |
+| hl7core-py | alarm | 364,431 | 393,282 | 1.068 / 1.069 |
+| hl7core-py | lab | 103,703 | 108,128 | 1.016 / 1.055 |
+| hl7core-py | mixed | 151,934 | 155,951 | 1.065 / 1.070 |
+| hl7core-py | vitals | 52,467 | 53,116 | 1.110 / 1.126 |
+| hl7core-py | waveform | 8,249 | 8,208 | 1.103 / 1.093 |
+
+hl7core is first of 20 on every class (g1): 17-32x the best third-party contestant (node-health-level-seven-parser; waveform
+go-esequiel378-hl7), hl7core-py 8-20x; 1.8-5.2x cpp-split-baseline; 34-72x hl7lite. The vitals and lab losses of sections 2 and 4
+are gone: they were ce73af0's rules path, which the benchmark's extract task uses (--eq).
